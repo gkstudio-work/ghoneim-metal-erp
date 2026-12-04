@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B1A2A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GHONEIM METAL">
+<meta name="description" content="نظام إدارة مصنع GHONEIM METAL — إنتاج، عمالة، تكاليف، مخزن، مبيعات، خزنة وتقارير">
+<title>GHONEIM METAL — نظام إدارة المصنع</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<header class="topbar" id="topbar">
+  <button class="icon-btn" id="backBtn" aria-label="رجوع" hidden></button>
+  <div class="brand" id="brand">
+    <b>GHONEIM METAL</b>
+    <span>نظام إدارة المصنع</span>
+  </div>
+  <h1 id="pageTitle" hidden></h1>
+  <button class="icon-btn" id="menuBtn" aria-label="القائمة"></button>
+</header>
+
+<main id="view"></main>
+
+<nav class="tabbar" id="tabbar"></nav>
+
+<div class="drawer-back" id="drawerBack" hidden></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="dhead">
+    <b>GHONEIM METAL</b>
+    <span>نظام إدارة المصنع — المرحلة الثانية</span>
+  </div>
+  <nav id="drawerNav"></nav>
+  <div class="dfoot">البيانات محفوظة على هذا الجهاز فقط. اعمل نسخة احتياطية من الإعدادات.</div>
+</aside>
+
+<div id="toast"></div>
+<div id="modal-root"></div>
+
+<script src="js/db.js"></script>
+<script src="js/core.js"></script>
+<script src="js/prod-core.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/views-core.js"></script>
+<script src="js/views-buy.js"></script>
+<script src="js/views-sell.js"></script>
+<script src="js/views-money.js"></script>
+<script src="js/views-reports.js"></script>
+<script src="js/views-settings.js"></script>
+<script src="js/views-prod.js"></script>
+<script src="js/views-work.js"></script>
+<script src="js/views-cost.js"></script>
+<script src="js/views-admin.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
