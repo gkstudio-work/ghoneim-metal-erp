@@ -17,9 +17,9 @@ var GM = (function () {
       meta: { company: 'GHONEIM METAL', startDate: startDate || today() },
       items: [], whs: [{ id: 'w1', name: 'المخزن الرئيسي' }],
       partners: [], accounts: [{ id: 'a1', name: 'الخزنة', kind: 'cash', opening: 0 }],
-      docs: [], moves: [], audit: [], users: [],
-      roles: { admin: 'مدير', accountant: 'محاسب', store: 'مخزن', sales: 'مبيعات', viewer: 'قراءة فقط' },
-      seq: { PO: 0, GRN: 0, SO: 0, DN: 0, INV: 0, RC: 0, PY: 0, EX: 0, RET: 0, TR: 0, ST: 0, DM: 0, QT: 0 }
+      docs: [], moves: [], audit: [], users: [], stages: [], assets: [],
+      roles: { admin: 'مدير', accountant: 'محاسب', store: 'مخزن', sales: 'مبيعات', dataentry: 'داتا إنتري', viewer: 'قراءة فقط' },
+      seq: { PO: 0, GRN: 0, SO: 0, DN: 0, INV: 0, RC: 0, PY: 0, EX: 0, RET: 0, TR: 0, ST: 0, DM: 0, QT: 0, PR: 0, PD: 0, AC: 0 }
     };
     return d;
   }
