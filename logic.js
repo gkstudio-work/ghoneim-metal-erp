@@ -126,7 +126,7 @@ var GM = (function () {
   function receivePO(db, poId) {
     var po = db.docs.find(function (x) { return x.id === poId; });
     if (!po || po.status !== 'open') return null;
-    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { itemId: l.itemId, qty: l.qty, price: l.price }; }), ref: po.no, status: 'posted' };
+    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), ref: po.no, status: 'posted' };
     db.docs.push(grn);
     grn.lines.forEach(function (l) {
       addMove(db, { itemId: l.itemId, whId: 'w1', qty: l.qty, cost: l.price, kind: 'in', docId: grn.id, docNo: grn.no });
@@ -153,7 +153,7 @@ var GM = (function () {
         return { error: 'الكمية غير متاحة: ' + (it ? it.name : l.itemId) + ' — المتاح ' + fmt(available(db, l.itemId)) };
       }
     }
-    var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, lines: need.map(function (l) { return { itemId: l.itemId, qty: l.qty - (l.delivered || 0), price: l.price }; }), status: 'posted' };
+    var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, lines: need.map(function (l) { return { itemId: l.itemId, qty: l.qty - (l.delivered || 0), price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), status: 'posted' };
     db.docs.push(dn);
     dn.lines.forEach(function (l) {
       var c = avgCost(db, l.itemId);
@@ -174,7 +174,7 @@ var GM = (function () {
     var already = db.docs.filter(function (d) { return d.kind === 'invoice' && d.ref === so.no && !d.reversed; });
     if (already.length) return { error: 'الأمر مفوتر بالفعل: ' + already[0].no };
     var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted',
-      lines: dl.map(function (l) { return { itemId: l.itemId, qty: l.delivered, price: l.price }; }) };
+      lines: dl.map(function (l) { return { itemId: l.itemId, qty: l.delivered, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }) };
     db.docs.push(inv);
     if (so.lines.every(function (l) { return (l.delivered || 0) >= l.qty; })) so.status = 'invoiced';
     log(db, 'إصدار فاتورة', so.no + ' → ' + inv.no);
