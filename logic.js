@@ -49,14 +49,17 @@ var GM = (function () {
   function openSales(db) {
     return db.docs.filter(function (d) { return d.kind === 'sale' && !d.reversed && (d.status === 'open' || d.status === 'delivered'); });
   }
-  function reserved(db, itemId) {
+  function reserved(db, itemId, exceptDocId) {
     var r = 0;
     openSales(db).forEach(function (d) {
+      if (exceptDocId && d.id === exceptDocId) return;
       d.lines.forEach(function (l) { if (l.itemId === itemId) r += Math.max(0, l.qty - (l.delivered || 0)); });
     });
     return r;
   }
   function available(db, itemId) { return physical(db, itemId) - reserved(db, itemId); }
+  /* what this document can still take from stock: its own reservation is not held against it */
+  function availableFor(db, itemId, docId) { return physical(db, itemId) - reserved(db, itemId, docId); }
   function stockValue(db) {
     return db.items.reduce(function (s, it) { return s + physical(db, it.id) * avgCost(db, it.id); }, 0);
   }
@@ -119,14 +122,36 @@ var GM = (function () {
   /* ---------- documents ---------- */
   function addMove(db, m) { db.moves.push(Object.assign({ id: uid('m'), date: today() }, m)); }
 
+  /* every document line gets its own id so two lines of the same item stay separate */
+  function normLines(lines) {
+    return (lines || []).map(function (l) {
+      return {
+        id: l.id || uid('l'), itemId: l.itemId, qty: Number(l.qty) || 0,
+        pieces: Number(l.pieces) || 0, type: l.type || '', price: Number(l.price) || 0
+      };
+    });
+  }
+  /* price of one piece: the product's price for that type wins, else the product's main price */
+  function priceFor(db, itemId, type, kind) {
+    var it = db.items.find(function (i) { return i.id === itemId; }) || {};
+    if (kind === 'purchase') {
+      if (type === 'وسط' && Number(it.buyMid)) return Number(it.buyMid);
+      if (type === 'جانبي' && Number(it.buySide)) return Number(it.buySide);
+      return Number(it.buy || it.cost || 0);
+    }
+    if (type === 'وسط' && Number(it.priceMid)) return Number(it.priceMid);
+    if (type === 'جانبي' && Number(it.priceSide)) return Number(it.priceSide);
+    return Number(it.price || 0);
+  }
+
   function createPO(db, data) {
-    var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: data.lines, note: data.note || '', status: 'open' };
+    var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open' };
     db.docs.push(d); log(db, 'إنشاء أمر شراء', d.no); return d;
   }
   function receivePO(db, poId) {
     var po = db.docs.find(function (x) { return x.id === poId; });
     if (!po || po.status !== 'open') return null;
-    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), ref: po.no, status: 'posted' };
+    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { id: uid('l'), itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), ref: po.no, status: 'posted' };
     db.docs.push(grn);
     grn.lines.forEach(function (l) {
       addMove(db, { itemId: l.itemId, whId: 'w1', qty: l.qty, cost: l.price, kind: 'in', docId: grn.id, docNo: grn.no });
@@ -138,7 +163,7 @@ var GM = (function () {
     return grn;
   }
   function createSO(db, data) {
-    var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: data.lines, note: data.note || '', status: 'open' };
+    var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open' };
     db.docs.push(d); log(db, 'إنشاء أمر بيع', d.no); return d;
   }
   function deliverSO(db, soId) {
@@ -148,19 +173,19 @@ var GM = (function () {
     if (!need.length) return { error: 'تم تسليم الأمر بالكامل' };
     for (var i = 0; i < need.length; i++) {
       var l = need[i];
-      if (available(db, l.itemId) < (l.qty - (l.delivered || 0))) {
+      var want = l.qty - (l.delivered || 0);
+      if (availableFor(db, l.itemId, so.id) < want) {
         var it = db.items.find(function (x) { return x.id === l.itemId; });
-        return { error: 'الكمية غير متاحة: ' + (it ? it.name : l.itemId) + ' — المتاح ' + fmt(available(db, l.itemId)) };
+        return { error: 'الكمية غير متاحة: ' + (it ? it.name : l.itemId) + ' — المتاح ' + fmt(availableFor(db, l.itemId, so.id)) };
       }
     }
-    var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, lines: need.map(function (l) { return { itemId: l.itemId, qty: l.qty - (l.delivered || 0), price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), status: 'posted' };
+    var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, lines: need.map(function (l) { return { id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: l.qty - (l.delivered || 0), price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), status: 'posted' };
     db.docs.push(dn);
     dn.lines.forEach(function (l) {
       var c = avgCost(db, l.itemId);
       addMove(db, { itemId: l.itemId, whId: 'w1', qty: -l.qty, cost: c, kind: 'out', docId: dn.id, docNo: dn.no });
-      var sl = so.lines.find(function (x) { return x.itemId === l.itemId; });
-      sl.delivered = (sl.delivered || 0) + l.qty;
-      sl.cost = c;
+      var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) < x.qty; });
+      if (sl) { sl.delivered = (sl.delivered || 0) + l.qty; sl.cost = c; }
     });
     if (so.lines.every(function (l) { return (l.delivered || 0) >= l.qty; })) so.status = 'delivered';
     log(db, 'تسليم أمر بيع', so.no + ' → ' + dn.no);
@@ -174,7 +199,7 @@ var GM = (function () {
     var already = db.docs.filter(function (d) { return d.kind === 'invoice' && d.ref === so.no && !d.reversed; });
     if (already.length) return { error: 'الأمر مفوتر بالفعل: ' + already[0].no };
     var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted',
-      lines: dl.map(function (l) { return { itemId: l.itemId, qty: l.delivered, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }) };
+      lines: dl.map(function (l) { return { id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: l.delivered, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }) };
     db.docs.push(inv);
     if (so.lines.every(function (l) { return (l.delivered || 0) >= l.qty; })) so.status = 'invoiced';
     log(db, 'إصدار فاتورة', so.no + ' → ' + inv.no);
@@ -210,7 +235,7 @@ var GM = (function () {
     // if reversing a delivery, release the SO quantities
     if (d.kind === 'delivery' && d.ref) {
       var so = db.docs.find(function (x) { return x.no === d.ref; });
-      if (so) { d.lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.itemId === l.itemId; }); if (sl) sl.delivered = Math.max(0, (sl.delivered || 0) - l.qty); }); so.status = 'open'; }
+      if (so) { d.lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) > 0; }); if (sl) sl.delivered = Math.max(0, (sl.delivered || 0) - l.qty); }); so.status = 'open'; }
     }
     if (d.kind === 'production') d.status = 'open';
     if (d.kind === 'grn' && d.ref) {
@@ -248,7 +273,7 @@ var GM = (function () {
     if (data.fromWh === data.toWh) return { error: 'المخزن نفسه' };
     var bad = (data.lines || []).find(function (l) { return physical(db, l.itemId, data.fromWh) < l.qty; });
     if (bad) { var it = db.items.find(function (i) { return i.id === bad.itemId; }); return { error: 'الرصيد غير كافي: ' + (it ? it.name : '') }; }
-    var d = { id: uid('d'), kind: 'transfer', no: nextNo(db, 'TR'), date: data.date || today(), fromWh: data.fromWh, toWh: data.toWh, lines: data.lines, status: 'posted' };
+    var d = { id: uid('d'), kind: 'transfer', no: nextNo(db, 'TR'), date: data.date || today(), fromWh: data.fromWh, toWh: data.toWh, lines: normLines(data.lines), status: 'posted' };
     db.docs.push(d);
     d.lines.forEach(function (l) {
       var c = avgCost(db, l.itemId);
@@ -270,7 +295,7 @@ var GM = (function () {
   function createDamage(db, data) {
     var bad = (data.lines || []).find(function (l) { return physical(db, l.itemId, data.whId) < l.qty; });
     if (bad) return { error: 'الرصيد غير كافي للتالف' };
-    var d = { id: uid('d'), kind: 'damage', no: nextNo(db, 'DM'), date: data.date || today(), whId: data.whId, lines: data.lines, reason: data.reason || '', status: 'posted' };
+    var d = { id: uid('d'), kind: 'damage', no: nextNo(db, 'DM'), date: data.date || today(), whId: data.whId, lines: normLines(data.lines), reason: data.reason || '', status: 'posted' };
     db.docs.push(d);
     d.lines.forEach(function (l) { addMove(db, { itemId: l.itemId, whId: d.whId, qty: -l.qty, cost: avgCost(db, l.itemId), kind: 'damage', docId: d.id, docNo: d.no }); });
     log(db, 'تالف', d.no); return { ok: d };
@@ -278,14 +303,14 @@ var GM = (function () {
 
   /* ---------- quotations & returns ---------- */
   function createQuotation(db, data) {
-    var d = { id: uid('d'), kind: 'quotation', no: nextNo(db, 'QT'), date: data.date || today(), partnerId: data.partnerId, lines: data.lines, status: 'open' };
+    var d = { id: uid('d'), kind: 'quotation', no: nextNo(db, 'QT'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), status: 'open' };
     db.docs.push(d); log(db, 'عرض سعر', d.no); return d;
   }
   function quoteToSale(db, id) {
     var q = db.docs.find(function (x) { return x.id === id; });
     if (!q) return { error: 'العرض غير موجود' };
     if (q.convertedTo) return { error: 'اتحول بالفعل: ' + q.convertedTo };
-    var so = createSO(db, { partnerId: q.partnerId, date: today(), lines: q.lines.map(function (l) { return { itemId: l.itemId, qty: l.qty, price: l.price }; }) });
+    var so = createSO(db, { partnerId: q.partnerId, date: today(), lines: q.lines.map(function (l) { return { itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }) });
     q.convertedTo = so.no; q.status = 'closed';
     log(db, 'تحويل عرض سعر', q.no + ' → ' + so.no);
     return { ok: so };
@@ -296,7 +321,7 @@ var GM = (function () {
       var bad = (data.lines || []).find(function (l) { return physical(db, l.itemId, 'w1') < l.qty; });
       if (bad) return { error: 'الرصيد غير كافي للمرتجع' };
     }
-    var d = { id: uid('d'), kind: 'ret', no: nextNo(db, 'RET'), date: data.date || today(), partnerId: data.partnerId, dir: dir, lines: data.lines, status: 'posted' };
+    var d = { id: uid('d'), kind: 'ret', no: nextNo(db, 'RET'), date: data.date || today(), partnerId: data.partnerId, dir: dir, lines: normLines(data.lines), status: 'posted' };
     db.docs.push(d);
     d.lines.forEach(function (l) {
       addMove(db, { itemId: l.itemId, whId: 'w1', qty: dir === 'in' ? l.qty : -l.qty, cost: avgCost(db, l.itemId), kind: 'return-' + dir, docId: d.id, docNo: d.no });
@@ -306,7 +331,7 @@ var GM = (function () {
 
   return {
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
-    physical: physical, reserved: reserved, available: available, avgCost: avgCost, stockValue: stockValue,
+    physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
     accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
     addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, reverseDoc: reverseDoc, addMove: addMove,

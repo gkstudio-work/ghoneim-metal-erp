@@ -262,9 +262,9 @@
     var opts = partnerKind === 'supplier' ? suppOptions() : custOptions();
     if (!opts.length) { toast('أضف ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' أول', true); return; }
     if (!db.items.length) { toast('أضف صنف أول', true); return; }
-    function blank(i) { return { itemId: i.id, qty: 1, pieces: 0, type: '', price: hidePrices() ? 0 : (kind === 'purchase' ? (i.buy || i.cost || 0) : (i.price || 0)) }; }
+    function blank(i) { return { itemId: i.id, qty: 1, pieces: 0, type: '', price: hidePrices() ? 0 : GM.priceFor(db, i.id, '', kind) }; }
     var lines = existing
-      ? existing.lines.map(function (l) { return { itemId: l.itemId, qty: l.qty, pieces: l.pieces || 0, type: l.type || '', price: l.price }; })
+      ? existing.lines.map(function (l) { return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: l.pieces || 0, type: l.type || '', price: l.price, manual: true }; })
       : [blank(db.items[0])];
     var html = '<label class="fld"><span>' + (partnerKind === 'supplier' ? 'المورد' : 'العميل') + '</span><select id="dPartner">' +
       opts.map(function (o) { return '<option value="' + o.value + '"' + (existing && existing.partnerId === o.value ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select></label>' +
@@ -287,15 +287,16 @@
           '<div class="cell"><span class="lb">عدد القطع</span><input data-i="' + idx + '" class="lpc" type="number" min="0" step="1" value="' + (l.pieces || 0) + '"></div>' +
           '<div class="cell"><span class="lb">النوع</span><select data-i="' + idx + '" class="lt"><option value="">—</option>' +
             TYPES.map(function (t) { return '<option value="' + t + '"' + (l.type === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div>' +
+          '<div class="cell price"><span class="lb">السعر</span>' + (hidePrices() ? '<div class="lsum">•••</div>' : '<input data-i="' + idx + '" class="lp" type="number" min="0" step="0.01" value="' + l.price + '">') + '</div>' +
           '<div class="cell sum"><span class="lb">السعر × الكمية</span><div class="lsum" data-i="' + idx + '">' + (hidePrices() ? '•••' : GM.fmt(l.price) + ' × ' + GM.fmt(l.qty) + ' = ' + GM.fmt(l.price * l.qty)) + '</div></div>' +
           '<button class="icon-btn" data-del="' + idx + '">&#10005;</button>';
         box.appendChild(row);
       });
-      box.querySelectorAll('.li').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].itemId = s.value; var it = item(s.value); lines[+s.dataset.i].price = hidePrices() ? 0 : (kind === 'purchase' ? (it.buy || it.cost || 0) : (it.price || 0)); draw(); }; });
-      box.querySelectorAll('.lq').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].qty = Number(s.value) || 0; total(); }; });
+      box.querySelectorAll('.li').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.itemId = s.value; l.manual = false; l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind); draw(); }; });
+      box.querySelectorAll('.lq').forEach(function (s) { var h = function () { lines[+s.dataset.i].qty = Number(s.value) || 0; total(); }; s.onchange = h; s.oninput = h; });
       box.querySelectorAll('.lpc').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].pieces = Number(s.value) || 0; }; });
-      box.querySelectorAll('.lt').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].type = s.value; }; });
-      box.querySelectorAll('.lp').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].price = Number(s.value) || 0; total(); }; });
+      box.querySelectorAll('.lt').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.type = s.value; if (!l.manual) { l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind); draw(); } }; });
+      box.querySelectorAll('.lp').forEach(function (s) { var h = function () { var l = lines[+s.dataset.i]; l.price = Number(s.value) || 0; l.manual = true; total(); }; s.onchange = h; s.oninput = h; });
       box.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () { if (lines.length > 1) { lines.splice(+b.dataset.del, 1); draw(); } }; });
       total();
     }
@@ -306,10 +307,10 @@
         e.textContent = hidePrices() ? '•••' : GM.fmt(l.price) + ' × ' + GM.fmt(l.qty) + ' = ' + GM.fmt(l.price * l.qty);
       });
     }
-    $('#dAdd').onclick = function () { lines.push(blank(db.items[0])); draw(); };
+    $('#dAdd').onclick = function () { var last = lines[lines.length - 1]; var it = db.items.find(function (i) { return i.id === (last && last.itemId); }) || db.items[0]; lines.push(blank(it)); draw(); };
     $('#dSave').onclick = function () {
       var keep = lines.filter(function (l) { return l.qty > 0; }).map(function (l) {
-        return { itemId: l.itemId, qty: l.qty, pieces: Number(l.pieces) || 0, type: l.type || '', price: l.price };
+        return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: Number(l.pieces) || 0, type: l.type || '', price: l.price };
       });
       if (!keep.length) { toast('أضف كمية', true); return; }
       var data = { partnerId: $('#dPartner').value, date: $('#dDate').value || GM.today(), lines: keep };
@@ -1006,13 +1007,15 @@
     ];
     if (!hp) {
       flds.push({ name: 'buy', label: 'سعر الشراء', type: 'number', step: '0.01', value: it.buy || 0 });
-      flds.push({ name: 'price', label: 'سعر البيع', type: 'number', step: '0.01', value: it.price || 0 });
+      flds.push({ name: 'price', label: 'سعر البيع (أساسي)', type: 'number', step: '0.01', value: it.price || 0 });
+      flds.push({ name: 'priceMid', label: 'سعر بيع وسط (لو مختلف)', type: 'number', step: '0.01', value: it.priceMid || 0 });
+      flds.push({ name: 'priceSide', label: 'سعر بيع جانبي (لو مختلف)', type: 'number', step: '0.01', value: it.priceSide || 0 });
     }
     flds.push({ name: 'min', label: 'حد التنبيه', type: 'number', step: '0.01', value: it.min });
     formModal(id ? 'تعديل صنف' : 'صنف جديد', flds, 'حفظ', function (d) {
       if (!d.name.trim()) return toast('الاسم مطلوب', true);
       var patch = { code: d.code, name: d.name.trim(), unit: d.unit, min: Number(d.min) || 0, cat: d.cat || 'product' };
-      if (!hp) { patch.buy = Number(d.buy) || 0; patch.price = Number(d.price) || 0; }
+      if (!hp) { patch.buy = Number(d.buy) || 0; patch.price = Number(d.price) || 0; patch.priceMid = Number(d.priceMid) || 0; patch.priceSide = Number(d.priceSide) || 0; }
       if (id) { Object.assign(it, patch); GM.log(db, 'تعديل صنف', d.name); }
       else { patch.id = GM.uid('i'); patch.cost = 0; patch.price = patch.price || 0; patch.buy = patch.buy || 0; db.items.push(patch); GM.log(db, 'إضافة صنف', d.name); }
       save(); render(); toast('تم الحفظ');
