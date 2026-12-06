@@ -699,9 +699,10 @@
   }
 
   /* ---------- boot ---------- */
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', function () { document.body.classList.remove('nav-open'); render(); });
   $('#menuBtn').onclick = function () { document.body.classList.toggle('nav-open'); };
   $('#navBack').onclick = function () { document.body.classList.remove('nav-open'); };
+  $('#navSide').addEventListener('click', function (e) { if (e.target.closest('a')) document.body.classList.remove('nav-open'); });
   if (db.users.length && !SESSION) loginScreen();
   if (location.search.indexOf('demo') >= 0 && !db.items.length && !db.docs.length) { seedDemo(); save(); }
   render();

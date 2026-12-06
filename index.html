@@ -103,8 +103,10 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
 .toast.bad{background:var(--danger)}
 @media(max-width:900px){
   .kpis,.kpis.small{grid-template-columns:repeat(2,1fr)}
-  .side{display:none;inset-inline-start:auto;inset-inline-end:0;width:280px;box-shadow:-8px 0 30px rgba(10,20,35,.2)}
+  .side{display:none;inset-inline-start:0;inset-inline-end:auto;width:82vw;max-width:300px;padding-bottom:calc(18px + env(safe-area-inset-bottom));box-shadow:-10px 0 34px rgba(10,20,35,.28)}
   body.nav-open .side{display:flex}
+  body.nav-open .bottom{display:none}
+  body.nav-open{overflow:hidden}
   .main{margin-inline-start:0}
   #menuBtn{display:block}
   main{padding:14px 12px 84px}
@@ -1177,9 +1179,10 @@ if (typeof module !== 'undefined') module.exports = GM;
   }
 
   /* ---------- boot ---------- */
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', function () { document.body.classList.remove('nav-open'); render(); });
   $('#menuBtn').onclick = function () { document.body.classList.toggle('nav-open'); };
   $('#navBack').onclick = function () { document.body.classList.remove('nav-open'); };
+  $('#navSide').addEventListener('click', function (e) { if (e.target.closest('a')) document.body.classList.remove('nav-open'); });
   if (db.users.length && !SESSION) loginScreen();
   if (location.search.indexOf('demo') >= 0 && !db.items.length && !db.docs.length) { seedDemo(); save(); }
   render();
