@@ -24,7 +24,32 @@
     } catch (e) { }
     return GM.emptyDB();
   }
-  function saveLocal() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('تعذر الحفظ على الجهاز'); } }
+  function sanitize(d) {
+    var c = JSON.parse(JSON.stringify(d));
+    (c.items || []).forEach(function (i) { i.buy = 0; i.price = 0; i.cost = 0; });
+    (c.docs || []).forEach(function (x) {
+      (x.lines || []).forEach(function (l) { l.price = 0; });
+      (x.stages || []).forEach(function (st) { st.rate = 0; });
+      (x.pay || []).forEach(function (py) { py.amount = 0; });
+      x.extra = 0; x.unitCost = 0; x.materials = 0;
+    });
+    (c.assets || []).forEach(function (a) { a.cost = 0; });
+    return c;
+  }
+  function saveLocal() {
+    try {
+      if (hidePrices()) {
+        // حساب الإدخال: مايتحفظش أي سعر على الجهاز، والكتابة بتبقى على القاعدة المشتركة بس
+        if (typeof CLOUD === 'undefined' || !CLOUD || !CLOUD.authed()) {
+          toast('حساب إدخال: لازم يكون متصل بالقاعدة المشتركة عشان يحفظ', true);
+          return;
+        }
+        localStorage.setItem(KEY, JSON.stringify(sanitize(db)));
+        return;
+      }
+      localStorage.setItem(KEY, JSON.stringify(db));
+    } catch (e) { toast('تعذر الحفظ على الجهاز'); }
+  }
   function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD) CLOUD.markDirty(); }
 
   function toast(msg, bad) {
@@ -83,8 +108,11 @@
     }
     async function login(email, pass) {
       var b = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: email, password: pass }) });
-      setSes({ access_token: b.access_token, refresh_token: b.refresh_token, email: (b.user && b.user.email) || email });
-      try { await call('/rest/v1/rpc/gm_claim', { method: 'POST', body: '{}' }); } catch (e) { }
+      var uid = b.user && b.user.id;
+      setSes({ access_token: b.access_token, refresh_token: b.refresh_token, email: (b.user && b.user.email) || email, uid: uid || '' });
+      // مفيش منح ملكية تلقائي: لازم المستخدم يكون مضاف مسبقاً في gm_members
+      var me = await call('/rest/v1/gm_members?select=role&user_id=eq.' + encodeURIComponent(uid || ''));
+      if (!me || !me.length) { setSes(null); throw new Error('الحساب ده مش مصرح له بالدخول على القاعدة. اطلب من المسؤول يضيفك.'); }
       return true;
     }
     async function pull() {
@@ -105,8 +133,10 @@
     function adopt(row) {
       db = row.doc; setRev(row.rev); saveLocal(); setDirty(false); err = '';
       render();
+      if (db.users && db.users.length && !SESSION && !document.querySelector('.login')) loginScreen();
     }
     async function sync(loud) {
+      if (hidePrices()) { err = 'حساب إدخال: الرفع للسيرفر من حساب مسؤول فقط'; if (loud) toast(err, true); return; }
       if (busy || !authed()) return;
       busy = true; err = '';
       try {
@@ -142,7 +172,7 @@
       }
     }
     function queue() { setDirty(true); clearTimeout(timer); timer = setTimeout(function () { sync(false); }, 1200); }
-    function boot() { if (authed()) sync(false); }
+    function boot() { if (authed() && !hidePrices()) sync(false); }
     return { cfg: cfg, setCfg: setCfg, ses: ses, setSes: setSes, rev: rev, dirty: dirty, ready: ready, authed: authed, status: status,
       login: login, sync: sync, queue: queue, boot: boot, markDirty: function () { queue(); } };
   })();
@@ -232,7 +262,7 @@
     var opts = partnerKind === 'supplier' ? suppOptions() : custOptions();
     if (!opts.length) { toast('أضف ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' أول', true); return; }
     if (!db.items.length) { toast('أضف صنف أول', true); return; }
-    function blank(i) { return { itemId: i.id, qty: 1, pieces: 0, type: '', price: kind === 'purchase' ? (i.buy || i.cost || 0) : (i.price || 0) }; }
+    function blank(i) { return { itemId: i.id, qty: 1, pieces: 0, type: '', price: hidePrices() ? 0 : (kind === 'purchase' ? (i.buy || i.cost || 0) : (i.price || 0)) }; }
     var lines = existing
       ? existing.lines.map(function (l) { return { itemId: l.itemId, qty: l.qty, pieces: l.pieces || 0, type: l.type || '', price: l.price }; })
       : [blank(db.items[0])];
@@ -261,7 +291,7 @@
           '<button class="icon-btn" data-del="' + idx + '">&#10005;</button>';
         box.appendChild(row);
       });
-      box.querySelectorAll('.li').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].itemId = s.value; var it = item(s.value); if (kind === 'purchase') lines[+s.dataset.i].price = it.buy || it.cost || 0; else lines[+s.dataset.i].price = it.price || 0; draw(); }; });
+      box.querySelectorAll('.li').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].itemId = s.value; var it = item(s.value); lines[+s.dataset.i].price = hidePrices() ? 0 : (kind === 'purchase' ? (it.buy || it.cost || 0) : (it.price || 0)); draw(); }; });
       box.querySelectorAll('.lq').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].qty = Number(s.value) || 0; total(); }; });
       box.querySelectorAll('.lpc').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].pieces = Number(s.value) || 0; }; });
       box.querySelectorAll('.lt').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].type = s.value; }; });
@@ -270,7 +300,7 @@
       total();
     }
     function total() {
-      $('#dTotal').textContent = GM.money(lines.reduce(function (s, l) { return s + l.qty * l.price; }, 0));
+      $('#dTotal').textContent = hidePrices() ? '•••' : GM.money(lines.reduce(function (s, l) { return s + l.qty * l.price; }, 0));
       document.querySelectorAll('#dLines .lsum').forEach(function (e) {
         var l = lines[+e.dataset.i]; if (!l) return;
         e.textContent = hidePrices() ? '•••' : GM.fmt(l.price) + ' × ' + GM.fmt(l.qty) + ' = ' + GM.fmt(l.price * l.qty);
@@ -397,7 +427,7 @@
     return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + docs.length + ' مستند</p></div><div class="qa">' + (newLink ? '<button class="btn primary" data-go="' + newLink + '">+ جديد</button>' : '') + '</div></div>' +
       '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>' + (kind === 'purchase' ? 'المورد' : 'العميل') + '</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead><tbody>' +
         docs.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td><td>' + esc(partner(d.partnerId).name) + '</td><td><b>' + GM.fmt(GM.docTotal(d)) + '</b></td><td>' + statusLabel(d) + '</td>' +
+          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td><td>' + esc(partner(d.partnerId).name) + '</td><td><b>' + money2(GM.docTotal(d)) + '</b></td><td>' + statusLabel(d) + '</td>' +
             '<td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
               '<button class="btn sm ghost" data-print="' + d.id + '">طباعة</button>' +
               (docEditable(d) ? '<button class="btn sm ghost" data-edit-doc="' + d.id + '">تعديل</button><button class="btn sm ghost" data-del-doc="' + d.id + '">حذف</button>' : '') +
@@ -440,7 +470,7 @@
     return '<div class="page-head"><div><h1>كل المستندات</h1><p class="muted">' + docs.length + ' مستند</p></div></div>' +
       '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>النوع</th><th>التاريخ</th><th>الطرف</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead><tbody>' +
         docs.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + d.date + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</td><td>' + GM.fmt(GM.docTotal(d)) + '</td><td>' + statusLabel(d) + '</td><td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
+          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + d.date + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</td><td>' + money2(GM.docTotal(d)) + '</td><td>' + statusLabel(d) + '</td><td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
             '<button class="btn sm ghost" data-print="' + d.id + '">طباعة</button>' +
             (docEditable(d) ? '<button class="btn sm ghost" data-edit-doc="' + d.id + '">تعديل</button><button class="btn sm ghost" data-del-doc="' + d.id + '">حذف</button>' : '') +
             (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
@@ -474,14 +504,15 @@
   function viewDoc(id) {
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d) return;
+    var hpV = hidePrices();
     var lines = (d.lines || []).map(function (l) {
-      return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + GM.fmt(l.price) + '</td><td>' + GM.fmt(l.qty * l.price) + '</td></tr>';
+      return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.price)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.qty * l.price)) + '</td></tr>';
     }).join('');
     var body = '<div class="doc-meta"><div><span>النوع</span><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</b></div><div><span>التاريخ</span><b>' + d.date + '</b></div>' +
       '<div><span>الطرف</span><b>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div>' +
       (d.ref ? '<div><span>مرجع</span><b class="mono">' + esc(d.ref) + '</b></div>' : '') + '</div>' +
       '<table class="tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + lines + '</tbody></table>' +
-      '<div class="tot">الإجمالي: <b>' + GM.money(GM.docTotal(d)) + '</b></div>' +
+      '<div class="tot">الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
     var foot = '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +
       (docEditable(d) ? '<button class="btn" id="dEdit">تعديل</button><button class="btn danger" id="dDel">حذف</button>' : '') +
@@ -573,12 +604,14 @@
 
   /* ---------- print ---------- */
   function printDoc(d) {
+    var hp = hidePrices();
     var rows = (d.lines || []).map(function (l) {
+      if (hp) return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td></tr>';
       return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + GM.fmt(l.price) + '</td><td>' + GM.fmt(l.qty * l.price) + '</td></tr>';
     }).join('');
     $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div><div class="p-meta"><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + ' ' + esc(d.no) + '</b><br>التاريخ: ' + d.date + '<br>الطرف: ' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</div></div>' +
-      '<table class="p-tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-      '<div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>';
+      '<table class="p-tbl"><thead><tr>' + (hp ? '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th>' : '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th>') + '</tr></thead><tbody>' + rows + '</tbody></table>' +
+      (hp ? '' : '<div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>');
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
@@ -863,6 +896,7 @@
     if (a === 'newDamage') damageForm();
     if (a === 'newQuote') docBuilder('quotation', 'customer');
     if (a === 'newReturn') docBuilder('ret', 'customer', 'in');
+    if ((a === 'csvStock' || a === 'csvInv') && hidePrices()) { toast('حساب الإدخال ممنوع يصدّر أسعار', true); return; }
     if (a === 'csvStock') csv('stock', [['الصنف','الرصيد','متوسط التكلفة','القيمة']].concat(db.items.map(function (i) { var q = GM.physical(db, i.id), c = GM.avgCost(db, i.id); return [i.name, q, c.toFixed(2), (q*c).toFixed(2)]; })));
     if (a === 'csvInv') csv('invoices', [['الفاتورة','التاريخ','العميل','الإجمالي']].concat(db.docs.filter(function (d) { return d.kind === 'invoice' && !d.reversed; }).map(function (d) { return [d.no, d.date, partner(d.partnerId).name, GM.docTotal(d).toFixed(2)]; })));
     if (a === 'newPartner') formModal('طرف جديد', [
