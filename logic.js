@@ -23,7 +23,16 @@ var GM = (function () {
     };
     return d;
   }
-  function nextNo(db, key) { db.seq[key] = (db.seq[key] || 0) + 1; return key + '-' + String(db.seq[key]).padStart(5, '0'); }
+  /* ترقيم الفواتير: البادئة ورقم البداية بييجوا من إعدادات الشركة لو موجودين */
+  function nextNo(db, key) {
+    var st = (db.settings || {});
+    db.seq[key] = (db.seq[key] || 0) + 1;
+    if (key === 'INV' && String(st.invPrefix || '').trim()) {
+      var start = Number(st.invStart) || 1;
+      return String(st.invPrefix).trim() + '-' + String(start - 1 + db.seq[key]).padStart(5, '0');
+    }
+    return key + '-' + String(db.seq[key]).padStart(5, '0');
+  }
 
   var ACTOR = '—';
   function setActor(name) { ACTOR = name || '—'; }
@@ -150,8 +159,28 @@ var GM = (function () {
     });
     return b; // positive = they owe us ; negative = we owe them
   }
+  /* ---------- الضريبة: نسبة الشركة اللي هو بيكتبها، ومفيش نسبة افتراضية ---------- */
+  function taxRate(db) {
+    var v = (db && db.settings ? db.settings.taxRate : null);
+    if (v === '' || v == null) return null;
+    var n = Number(v);
+    return isFinite(n) && n >= 0 ? n : null;
+  }
+  function taxInfo(db) {
+    var st = (db && db.settings) || {};
+    return { rate: taxRate(db), regNo: String(st.taxRegNo || '').trim(), missing: (taxRate(db) == null ? 'نسبة الضريبة مش متسجلة' : '') };
+  }
+  /* الصنف بيتحسب عليه ضريبة لو عليه علامة «يظهر في فاتورة الضريبة» والنسبة متسجلة */
+  function lineTaxRate(db, itemId) {
+    var it = (db.items || []).find(function (i) { return i.id === itemId; }) || {};
+    var r = taxRate(db);
+    return (it.tax && r != null) ? r : 0;
+  }
+  function netTotal(d) {
+    return (d.lines || []).reduce(function (s, l) { return s + ((Number(l.qty) || 0) * (Number(l.price) || 0)); }, 0) + (Number(d.extra) || 0);
+  }
   function docTotal(d) {
-    return (d.lines || []).reduce(function (s, l) { return s + (l.qty * l.price); }, 0) + (d.extra || 0);
+    return netTotal(d) + (Number(d.taxAmt) || 0);
   }
   /* المبلغ المتحصّل فعلاً على مستند: التحصيلات/الدفعات غير المعكوسة اللي مرجعها رقمه */
   function collectedFor(db, d) {
@@ -501,7 +530,8 @@ var GM = (function () {
       var q = (qtys && qtys[l.id] != null) ? Number(qtys[l.id]) : rem;
       if (!(q > 0)) return;
       if (q > rem + 1e-9) { badInv.push(qtyName(db, l.itemId) + ': المطلوب ' + fmt(q) + ' والمسلَّم غير المفوتر ' + fmt(rem)); return; }
-      lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0, unitName: l.unitName || '', factor: lineFactor(db, l) });
+      var tr = lineTaxRate(db, l.itemId), netL = q * (Number(l.price) || 0);
+      lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0, unitName: l.unitName || '', factor: lineFactor(db, l), taxRate: tr, taxAmt: Math.round(netL * tr) / 100 });
     });
     if (badInv.length) return { error: 'كمية أكبر من المسلَّم — ' + badInv.join('، ') };
     if (!lines.length) {
@@ -510,6 +540,10 @@ var GM = (function () {
       return { error: 'لازم تسليم أول' };
     }
     var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted', payMode: so.payMode || settingsOf(db).defaultPayMode, lines: lines };
+    inv.netAmt = lines.reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0);
+    inv.taxAmt = lines.reduce(function (t, l) { return t + (Number(l.taxAmt) || 0); }, 0);
+    inv.taxRegNo = taxInfo(db).regNo;
+    inv.taxRates = lines.map(function (l) { return Number(l.taxRate) || 0; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
     db.docs.push(inv);
     lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }); if (sl) sl.invoiced = (Number(sl.invoiced) || 0) + l.qty; });
     so.status = so.lines.every(function (l) { return soRemaining(l) <= 0 && soToInvoice(l) <= 0; }) ? 'invoiced' : 'partial';
@@ -678,6 +712,12 @@ var GM = (function () {
       if (bad) return { error: 'الرصيد غير كافي للمرتجع' };
     }
     var d = { id: uid('d'), kind: 'ret', no: nextNo(db, 'RET'), date: data.date || today(), partnerId: data.partnerId, dir: dir, lines: normLines(data.lines), status: 'posted' };
+    if (dir === 'in') {
+      d.lines.forEach(function (l) { var tr = lineTaxRate(db, l.itemId); l.taxRate = tr; l.taxAmt = Math.round(l.qty * l.price * tr) / 100; });
+      d.netAmt = d.lines.reduce(function (t, l) { return t + l.qty * l.price; }, 0);
+      d.taxAmt = d.lines.reduce(function (t, l) { return t + (Number(l.taxAmt) || 0); }, 0);
+      d.taxRegNo = taxInfo(db).regNo;
+    }
     db.docs.push(d);
     d.lines.forEach(function (l) {
       expandQty(db, l.itemId, baseQty(db, l)).forEach(function (e) {
@@ -711,7 +751,7 @@ var GM = (function () {
       /* حساب مستقل: الفواتير من سطورها، والتحصيلات من مبالغ الدفع مش من إجمالي المستند */
       var exp = 0;
       docs.forEach(function (d) {
-        var lineSum = (d.lines || []).reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0) + (Number(d.extra) || 0);
+        var lineSum = (d.lines || []).reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0) + (Number(d.extra) || 0) + (Number(d.taxAmt) || 0);
         var paySum = (d.pay || []).reduce(function (t, x) { return t + (Number(x.amount) || 0); }, 0);
         if (d.kind === 'invoice') exp += lineSum;
         else if (d.kind === 'grn') exp -= lineSum;
@@ -932,7 +972,7 @@ var GM = (function () {
   return { setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
-    physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
+    physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
     accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,

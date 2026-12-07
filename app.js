@@ -1254,6 +1254,7 @@ var GM_XLSX = (function () {
       '<label class="chk"><input type="checkbox" id="decSets"' + (GM.settingsOf(db).decSets ? ' checked' : '') + '><span>أعرض أرصدة الأطقم بأرقام عشرية (زي ٩.٥ طقم) بدل الأطقم الكاملة</span></label>' +
       '</div>' +
       payCard() +
+      taxCard() +
       cloudCard() +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
       db.whs.map(function (w) {
@@ -1261,6 +1262,22 @@ var GM_XLSX = (function () {
         return '<tr><td>' + esc(w.name) + '</td><td>' + GM.fmt(v) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   };
+  /* فاتورة الضريبة: النسبة ورقم التسجيل والترقيم — كله هو اللي بيكتبه، ومفيش نسبة افتراضية */
+  function taxCard() {
+    var st = GM.settingsOf(db);
+    var rate = (st.taxRate === '' || st.taxRate == null) ? '' : st.taxRate;
+    var hasRate = rate !== '';
+    return '<div class="card"><div class="card-h"><h3>فاتورة الضريبة</h3>' + (hasRate && String(st.taxRegNo || '').trim() ? '<span class="pill ok">جاهزة</span>' : '<span class="pill rev">ناقصة</span>') + '</div>' +
+      '<div style="padding:0 16px 12px">' +
+      '<p class="muted">الأرقام دي بتظهر في الفاتورة المطبوعة. مفيش نسبة افتراضية: لحد ما تكتبها، الفاتورة بتطلع وعليها مكتوب إنها ناقصة، ومش بنحسب ضريبة من عندنا.</p>' +
+      '<label class="fld"><span>نسبة الضريبة %</span><input id="taxRate" type="number" min="0" step="0.01" value="' + esc(rate) + '" placeholder="اكتب النسبة اللي عندك"></label>' +
+      '<label class="fld"><span>رقم التسجيل الضريبي</span><input id="taxRegNo" value="' + esc(st.taxRegNo || '') + '" placeholder="الرقم اللي على البطاقة الضريبية"></label>' +
+      '<label class="fld"><span>بادئة رقم الفاتورة</span><input id="taxPrefix" value="' + esc(st.invPrefix || '') + '" placeholder="مثال: INV أو 2026"></label>' +
+      '<label class="fld"><span>أول رقم فاتورة</span><input id="taxStart" type="number" min="1" step="1" value="' + (Number(st.invStart) || '') + '" placeholder="1"></label>' +
+      '<button class="btn primary sm" id="taxSave">حفظ بيانات الضريبة</button>' +
+      '<p class="muted" style="font-size:11.5px;margin:8px 0 0">الضريبة بتتحسب على بنود الأصناف اللي عليها علامة «يظهر في فاتورة الضريبة» بس. الباقي بيتطبع من غير ضريبة.</p>' +
+      '</div></div>';
+  }
   function payCard() {
     var st = GM.settingsOf(db);
     return '<div class="card"><div class="card-h"><h3>الدفع التلقائي على الخزنة</h3></div>' +
@@ -1326,6 +1343,7 @@ var GM_XLSX = (function () {
       return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + (GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '') + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.price)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.qty * l.price)) + '</td></tr>';
     }).join('');
     var collected = GM.collectedFor(db, d);
+    var taxBox = ((Number(d.taxAmt) || 0) > 0 && !hpV) ? '<div class="tot" style="font-size:13px">قبل الضريبة: <b>' + GM.money(GM.netTotal(d)) + '</b> — الضريبة: <b>' + GM.money(d.taxAmt) + '</b></div>' : '';
     var payLine = (d.kind === 'invoice' || d.kind === 'grn' || d.kind === 'sale' || d.kind === 'purchase')
       ? '<div><span>الدفع</span><b>' + (d.payMode === 'credit' ? 'آجل / دفعات' : 'نقدي') + '</b></div>' : '';
     var body = '<div class="doc-meta"><div><span>النوع</span><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</b></div><div><span>التاريخ</span><b>' + d.date + '</b></div>' + payLine +
@@ -1334,6 +1352,7 @@ var GM_XLSX = (function () {
       '<table class="tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + lines + '</tbody></table>' +
       '<div class="tot">' +
         (d.kind === 'invoice' && !hidePrices() ? '<div class="tot-sub">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></div>' : '') +
+        taxBox +
         'الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
@@ -1437,14 +1456,39 @@ var GM_XLSX = (function () {
   /* ---------- print ---------- */
   function printDoc(d) {
     var hp = hidePrices();
+    var ti = GM.taxInfo(db);
+    var isTaxDoc = (d.kind === 'invoice' || d.kind === 'ret');
+    var hasTax = (Number(d.taxAmt) || 0) > 0;
+    var taxCol = isTaxDoc && !hp;
     var rows = (d.lines || []).map(function (l) {
       var uTxt = GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '';
+      var taxCell = taxCol ? '<td>' + ((Number(l.taxRate) || 0) ? GM.fmt(l.taxAmt) + ' <span class="muted">(' + GM.fmt(l.taxRate) + '%)</span>' : '—') + '</td>' : '';
       if (hp) return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + uTxt + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td></tr>';
-      return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + uTxt + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + GM.fmt(l.price) + '</td><td>' + GM.fmt(l.qty * l.price) + '</td></tr>';
+      return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + uTxt + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + GM.fmt(l.price) + '</td><td>' + GM.fmt(l.qty * l.price) + '</td>' + taxCell + '</tr>';
     }).join('');
-    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div><div class="p-meta"><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + ' ' + esc(d.no) + '</b><br>التاريخ: ' + d.date + '<br>الطرف: ' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</div></div>' +
-      '<table class="p-tbl"><thead><tr>' + (hp ? '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th>' : '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th>') + '</tr></thead><tbody>' + rows + '</tbody></table>' +
-      (hp ? '' : '<div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>');
+    var regLine = isTaxDoc ? ('<br>الرقم الضريبي: ' + (ti.regNo ? esc(ti.regNo) : '<b>مش مسجل</b>')) : '';
+    var warn = '';
+    if (isTaxDoc) {
+      var miss = [];
+      if (!ti.regNo) miss.push('رقم التسجيل الضريبي مش متسجل في الإعدادات');
+      if (ti.rate == null) miss.push('نسبة الضريبة مش متسجلة في الإعدادات — مفيش ضريبة اتحسبت');
+      if (miss.length) warn = '<div class="p-warn" style="border:1px solid #c00;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:12px;color:#900"><b>فاتورة غير مكتملة — مش فاتورة ضريبية معتمدة:</b><br>' + miss.map(esc).join('<br>') + '</div>';
+    }
+    var rates = {};
+    (d.lines || []).forEach(function (l) { var r = Number(l.taxRate) || 0; if (r) rates[r] = (rates[r] || 0) + (Number(l.taxAmt) || 0); });
+    var breakdown = '';
+    if (!hp && isTaxDoc) {
+      breakdown = '<div class="p-tot" style="text-align:start">' +
+        '<div>الإجمالي قبل الضريبة: <b>' + GM.money(GM.netTotal(d)) + '</b></div>' +
+        Object.keys(rates).map(function (r) { return '<div>ضريبة ' + GM.fmt(Number(r)) + '%: <b>' + GM.money(rates[r]) + '</b></div>'; }).join('') +
+        (!Object.keys(rates).length && ti.rate != null ? '<div class="muted">مفيش بند عليه ضريبة في الفاتورة دي.</div>' : '') +
+        '<div style="margin-top:4px">الإجمالي: <b>' + GM.money(GM.docTotal(d)) + '</b></div>' +
+        '</div>';
+    }
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p>' + regLine + '</div><div class="p-meta"><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + ' ' + esc(d.no) + '</b><br>التاريخ: ' + d.date + '<br>الطرف: ' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</div></div>' +
+      warn +
+      '<table class="p-tbl"><thead><tr>' + (hp ? '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th>' : '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th>' + (taxCol ? '<th>الضريبة</th>' : '')) + '</tr></thead><tbody>' + rows + '</tbody></table>' +
+      (hp ? '' : (breakdown || '<div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>'));
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
@@ -2653,6 +2697,16 @@ var GM_XLSX = (function () {
     }
   });
   document.addEventListener('click', function (e) {
+    if (e.target.id === 'taxSave') {
+      var st2 = GM.settingsOf(db);
+      var rv = ($('#taxRate').value || '').trim();
+      st2.taxRate = rv === '' ? '' : (Number(rv) || 0);
+      st2.taxRegNo = ($('#taxRegNo').value || '').trim();
+      st2.invPrefix = ($('#taxPrefix').value || '').trim();
+      st2.invStart = Number($('#taxStart').value) || 0;
+      GM.log(db, 'حفظ بيانات الضريبة', (st2.taxRate === '' ? 'من غير نسبة' : 'نسبة ' + st2.taxRate + '%') + ' — رقم ' + (st2.taxRegNo || 'مش مسجل'));
+      save(); render(); toast('اتحفظت بيانات الضريبة'); return;
+    }
     if (e.target.id === 'saveStart') { db.meta.startDate = $('#startDate').value || GM.today(); save(); toast('تم الحفظ'); render(); }
     if (e.target.closest('[data-act="pcAddExtra"]')) {
       var pcA = pcState(); pcA.extras = pcA.extras || [];
