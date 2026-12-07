@@ -134,6 +134,32 @@ var online = function (sink) {
   ok('the failed table is reported by name', Object.keys(r6.failed || {}), ['document_lines']);
   ok('only the failed rows stay queued', s6.queue().map(function (c) { return c.table; }), ['document_lines']);
 
+  /* 10 — gm_slices: كل شريحة جديدة بتتزامن من غير كود، والقايمة صريحة */
+  var book3 = GM.emptyDB('2026-01-01');
+  book3.cheques = [{ id: 'ch1', no: 'CH-1', amount: 500 }];
+  book3.stocktakes = [{ id: 'st1', no: 'ST-1', lines: [] }];
+  book3.fastPartners = [{ id: 'fp1', name: 'شريك سريع' }];
+  book3.stages = [{ id: 'sg1', name: 'قص' }];
+  book3.assets = [{ id: 'as1', name: 'ماكينة' }];
+  book3.settings = { invPrefix: 'INV' };
+  book3.users = [{ id: 'u1', name: 'مستخدم', pass: 'x' }];
+  var rows = GM_SYNC.create({ storage: mem(), companyId: 'co1' }).rowsOf(book3);
+  var sliceRows = Object.keys(rows.gm_slices || {}).map(function (k) { return rows.gm_slices[k]; });
+  ok('every extra slice travels through gm_slices', sliceRows.map(function (r) { return r.slice; }).sort(),
+    ['assets', 'cheques', 'fastPartners', 'stages', 'stocktakes']);
+  ok('settings and users never leave the device', sliceRows.filter(function (r) { return r.slice === 'settings' || r.slice === 'users'; }).length, 0);
+  ok('no settings or users table is pushed', Object.keys(rows).filter(function (t) { return t === 'settings' || t === 'users'; }), []);
+
+  var book4 = GM.emptyDB('2026-01-01');
+  var s7 = GM_SYNC.create({ storage: mem(), transport: online({ pushed: [], pullRows: sliceRows.map(function (r) { return { table: 'gm_slices', row: r }; }).concat([
+    { table: 'gm_slices', row: { slice: 'users', id: 'u9', data: { id: 'u9', name: 'دخيل', pass: 'x' } } }
+  ]) }), companyId: 'co1' });
+  await s7.pull(book4);
+  ok('a cheque from the other device arrives', (book4.cheques || []).length, 1);
+  ok('a stocktake arrives', (book4.stocktakes || []).length, 1);
+  ok('a fast partner arrives', (book4.fastPartners || []).length, 1);
+  ok('an unknown slice is ignored', (book4.users || []).length, 0);
+
   console.log('---');
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

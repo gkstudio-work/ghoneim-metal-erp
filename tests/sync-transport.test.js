@@ -98,6 +98,23 @@ global.fetch = function (url, opt) {
   ok('the document goes before its lines', order.indexOf('documents') < order.indexOf('document_lines'), true);
   ok('stock moves go after the document and its lines', order.indexOf('stock_moves') > order.indexOf('document_lines'), true);
 
+  /* gm_slices: مفتاح مركّب (company_id, slice, id) */
+  calls.length = 0;
+  global.fetch = function (url, opt) {
+    calls.push({ url: url, method: (opt || {}).method || 'GET', headers: (opt || {}).headers || {}, body: (opt || {}).body });
+    return Promise.resolve({ ok: true, status: 201, text: function () { return Promise.resolve(''); } });
+  };
+  var t4 = GM_SYNC.postgrest(url, key, { token: 'device-token' });
+  await t4.push('co-1', [{ table: 'gm_slices', id: 'cheques|ch1', op: 'upsert', row: { slice: 'cheques', id: 'ch1', data: { id: 'ch1', no: 'CH-1' } } }]);
+  var sp = calls.filter(function (c) { return c.method === 'POST'; })[0];
+  ok('gm_slices upserts on its composite key', sp.url.indexOf('gm_slices?on_conflict=company_id,slice,id') > 0, true);
+  ok('the slice row carries its slice and company', JSON.parse(sp.body)[0].slice, 'cheques');
+
+  calls.length = 0;
+  await t4.push('co-1', [{ table: 'gm_slices', id: 'cheques|ch1', op: 'delete' }]);
+  var sd = calls.filter(function (c) { return c.method === 'DELETE'; })[0];
+  ok('deleting a slice row targets slice and id', sd.url.indexOf('slice=eq.cheques') > 0 && sd.url.indexOf('id=eq.ch1') > 0, true);
+
   console.log('---');
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

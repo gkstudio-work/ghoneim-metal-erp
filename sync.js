@@ -3,6 +3,8 @@
    الطابور بيتفضّى أول ما النت يرجع. لو النت قطع، الطابور بيفضل زي ما هو ومفيش حاجة بتضيع.
    الملف ده منطق خالص: بياخد storage و transport من بره عشان يتجرّب في Node وفي المتصفح. */
 (function (root) {
+  /* الفاصل بين اسم الشريحة وهوية السجل في مفتاح gm_slices */
+  var SLICE_SEP = '|';
   function create(opts) {
     var storage = opts.storage;
     var transport = opts.transport || null;
@@ -15,6 +17,11 @@
     function write(k, v) { try { storage.setItem(k, JSON.stringify(v)); } catch (e) { } }
 
     /* ---- تحويل الكتاب لصفوف بنفس أعمدة قاعدة البيانات ---- */
+    /* الشرائح اللي بتتزامن من خلال جدول واحد عام (gm_slices).
+       القايمة صريحة بالقصد: أي شريحة مش مكتوبة هنا مابتترفعش ولا بتتنزل —
+       عشان settings و users و roles و meta وسجل الفحص حاجات خاصة بالجهاز وماب تطلعش للسحابة. */
+    var SLICES = ['cheques', 'stocktakes', 'fastPartners', 'fastDeals', 'fastMoves', 'stages', 'assets'];
+
     function rowsOf(db) {
       var out = {};
       function put(table, id, row) { (out[table] = out[table] || {})[id] = row; }
@@ -62,6 +69,13 @@
       (db.moves || []).forEach(function (m) {
         put('stock_moves', m.id, { id: m.id, move_date: m.date, item_id: m.itemId, wh_id: m.whId,
           qty: Number(m.qty) || 0, cost: Number(m.cost) || 0, kind: m.kind, document_id: m.docId || null, doc_no: m.docNo || null });
+      });
+      /* أي شريحة جديدة في الدفتر بتتزامن من هنا — من غير كود جديد */
+      SLICES.forEach(function (key) {
+        (db[key] || []).forEach(function (rec) {
+          if (!rec || !rec.id) return;
+          put('gm_slices', key + SLICE_SEP + rec.id, { slice: key, id: rec.id, data: rec });
+        });
       });
       return out;
     }
@@ -252,6 +266,14 @@
             if (!pold) { dpay.pay.push({ accountId: row.account_id, amount: amt }); applied++; }
             else if (Number(pold.amount) !== amt) { pold.amount = amt; applied++; }
           }
+        } else if (t === 'gm_slices') {
+          if (SLICES.indexOf(row.slice) < 0) return;   /* شريحة مش في القايمة: مابتتطبقش */
+          var rec = row.data || {};
+          if (!rec.id) return;
+          var arr = db[row.slice] = db[row.slice] || [];
+          var oldRec = arr.filter(function (x) { return x.id === rec.id; })[0];
+          if (!oldRec) { arr.push(rec); applied++; }
+          else if (JSON.stringify(oldRec) !== JSON.stringify(rec)) { log('gm_slices:' + row.slice, oldRec, rec); Object.assign(oldRec, rec); applied++; }
         } else if (t === 'stock_moves') {
           if (!db.moves.some(function (x) { return x.id === row.id; })) { db.moves.push({ id: row.id, date: row.move_date, itemId: row.item_id, whId: row.wh_id, qty: Number(row.qty), cost: Number(row.cost), kind: row.kind, docId: row.document_id, docNo: row.doc_no }); applied++; }
         }
@@ -280,7 +302,7 @@
       });
     }
     var PUSH_ORDER = ['warehouses', 'accounts', 'items', 'partners', 'expense_categories', 'partner_accounts',
-      'documents', 'document_lines', 'doc_payments', 'stock_moves'];
+      'documents', 'document_lines', 'doc_payments', 'stock_moves', 'gm_slices'];
 
     /* رفع جدول واحد. بيرمي الخطأ بره عشان push يعرف مين اللي فشل. */
     function pushTable(companyId, table, list, hooks) {
@@ -303,7 +325,8 @@
       if (ups.length) p = p.then(function () {
         /* doc_payments مفيش عليه مفتاح مركّب في النسخة المنشورة، فبنكتبه إدخال عادي
            بعد ما مسحنا حركات المستند — مفيش تكرار ومفيش ON CONFLICT. */
-        var path = (table === 'doc_payments') ? table : (table + '?on_conflict=company_id,id');
+        var path = (table === 'doc_payments') ? table
+          : (table === 'gm_slices' ? 'gm_slices?on_conflict=company_id,slice,id' : (table + '?on_conflict=company_id,id'));
         var prefer = (table === 'doc_payments') ? 'return=minimal' : 'resolution=merge-duplicates,return=minimal';
         var one = function (row) { return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify([row]) }); };
         return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify(ups) }).catch(function (e) {
@@ -325,7 +348,19 @@
           }, Promise.resolve());
         });
       });
-      if (dels.length) p = p.then(function () {
+      if (dels.length && table === 'gm_slices') {
+        /* مفتاح مركّب: بنمسح السجل بمفتاحه (الشريحة + الهوية) */
+        p = p.then(function () {
+          return list.filter(function (c) { return c.op === 'delete'; }).reduce(function (chain, c) {
+            return chain.then(function () {
+              var parts = String(c.id).split(SLICE_SEP);
+              var sl = parts.shift(), rid = parts.join(SLICE_SEP);
+              return call('gm_slices?company_id=eq.' + companyId + '&slice=eq.' + encodeURIComponent(sl) + '&id=eq.' + encodeURIComponent(rid),
+                { method: 'DELETE', headers: hdr() });
+            });
+          }, Promise.resolve());
+        });
+      } else if (dels.length) p = p.then(function () {
         return call(table + '?company_id=eq.' + companyId + '&id=in.(' + dels.map(encodeURIComponent).join(',') + ')', { method: 'DELETE', headers: hdr() });
       });
       return p;
@@ -395,7 +430,7 @@
         });
       },
       pull: function (companyId, since) {
-        var tables = ['warehouses','accounts','items','partners','expense_categories','partner_accounts','documents','document_lines','doc_payments','stock_moves'];
+        var tables = ['warehouses','accounts','items','partners','expense_categories','partner_accounts','documents','document_lines','doc_payments','stock_moves','gm_slices'];
         return tables.reduce(function (chain, table) {
           return chain.then(function (acc) {
             function read(withRev) {
