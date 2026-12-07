@@ -26,7 +26,7 @@ function throws(fn, label) {
 /* ---------- المتوقع، مكتوب بإيدينا ---------- */
 var ALL = ['view', 'add', 'edit', 'delete', 'approve'];
 var ENTITY_KEYS = ['invoice', 'salesOrder', 'purchaseOrder', 'grn', 'delivery', 'return', 'expense',
-  'cheque', 'partnerShare', 'collection', 'supplierPayment', 'item', 'partner', 'user'];
+  'cheque', 'asset', 'partnerShare', 'collection', 'supplierPayment', 'item', 'partner', 'user'];
 
 /* الموظف: مستندات يومية بس */
 var EMPLOYEE_ALLOWED = {

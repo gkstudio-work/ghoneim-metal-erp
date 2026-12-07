@@ -101,6 +101,9 @@ var ROLES = (function () {
     { key: 'cheque', ar: 'شيك', table: 'cheques', kind: null, group: 'financial',
       fields: ['no', 'date', 'dueDate', 'direction', 'amount', 'bank', 'status', 'note'] },
 
+    { key: 'asset', ar: 'أصل', table: 'assets', kind: null, group: 'financial',
+      fields: ['name', 'cost', 'date', 'note'] },
+
     { key: 'partnerShare', ar: 'حصة شريك', table: 'partner_deals', kind: null, group: 'financial',
       fields: ['capital', 'buyPer', 'allInPer', 'sellPer', 'sharePct', 'lossPct', 'units', 'purchase',
         'revenue', 'gross', 'partnerTotal', 'returnPct'] },
@@ -131,9 +134,9 @@ var ROLES = (function () {
   var ALL_ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
   var RULES = {
     admin: { '*': ALL_ACTIONS },
-    /* المحاسب = المالك في كل حاجة ما عدا المسح.
-       استبعاد المسح مش سياسة: البرنامج كله «عكس مش حذف»، فالمسح مابيتعملش على دفتر مرحّل.
-       الاعتماد/الترحيل فاضل له، لأنه ده اللي المالك بيعمله. */
+    /* المحاسب = المالك في كل حاجة على المستندات (عرض/إضافة/تعديل/اعتماد/مسح/عكس) —
+       ده قرار الكابتن بنفسه. الحاجة الوحيدة المالك بس هي مسح كل بيانات الشركة
+       والاسترجاع وكود الاسترجاع والمزامنة، ودي حراس على العمليات نفسها في app.js. */
     accountant: { '*': ALL_ACTIONS },
 
     /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم).

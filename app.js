@@ -430,6 +430,7 @@ var GM_XLSX = (function () {
   function setSyncChoice(v) { try { if (v) localStorage.setItem('gm_sync_choose', '1'); else localStorage.removeItem('gm_sync_choose'); } catch (e) { } }
 
   function syncStart(force) {
+    if (!isOwner()) return;
     if (!syncOn() || typeof GM_SYNC === 'undefined' || !coActive() || hidePrices()) return;
     /* جهاز فيه بيانات ولسه مربوطش بشركة على السيرفر: ممنوع نعمل شركة جديدة من غير قرار صريح */
     if (!force && !coMapped() && deviceHasData()) {
@@ -1155,6 +1156,7 @@ var GM_XLSX = (function () {
     };
   }
   function cloudRestore(code) {
+    if (!isOwner()) return toast('الاسترجاع من السحابة للمالك بس — ده بيستبدل بيانات الشركة كلها', true);
     if (typeof BACKUP === 'undefined' || typeof CLOUDBK === 'undefined') return toast('موديول النسخ مش محمّل', true);
     if (!cloudReady()) return toast('المزامنة مش شغالة على الجهاز ده — شغّلها من كارت «النسخة الاحتياطية السحابية» الأول', true);
     var raw = String(code || '').trim();
@@ -4726,6 +4728,7 @@ var GM_XLSX = (function () {
       return;
     }
     if (a === 'secretNew') {
+      if (!isOwner()) return toast('كود الاسترجاع السري للمالك بس — الكود ده بيلغي كود الاسترجاع القديم', true);
       if (!cloudReady()) return toast('شغّل المزامنة الأول — الكود بيتفعّل على السحابة', true);
       var oldSec = secretGet();
       var nc = newSecretCode();
@@ -4772,7 +4775,10 @@ var GM_XLSX = (function () {
       } catch (eC) { toast('الكود: ' + cc); }
       return;
     }
-    if (a === 'cloudRestore') { cloudRestore(($('#rcInput') || {}).value || ''); return; }
+    if (a === 'cloudRestore') {
+      if (!isOwner()) return toast('الاسترجاع من السحابة للمالك بس — ده بيستبدل بيانات الشركة كلها', true);
+      cloudRestore(($('#rcInput') || {}).value || ''); return;
+    }
     if (a === 'backup') {
       /* النسخة بقت ملف موقّع: علامة البرنامج + الإصدار + عدد كل حاجة + بصمة sha256 */
       var src = hidePrices() ? sanitize(db) : db;
@@ -4913,6 +4919,7 @@ var GM_XLSX = (function () {
       return;
     }
     if (a === 'syncToggle') {
+      if (!isOwner()) return toast('تشغيل المزامنة وإيقافها للمالك بس', true);
       if (syncOn()) {
         syncSet(false); render();
         return toast('اتقفلت. مفيش حاجة بتطلع للسحابة دلوقتي، وبياناتك على الجهاز زي ما هي');
