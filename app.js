@@ -1307,7 +1307,7 @@ var GM_XLSX = (function () {
       '<div class="card">' + (db.partners.length ? '<table class="tbl"><thead><tr><th>الاسم</th><th>النوع</th><th>الهاتف</th><th>الرصيد</th></tr></thead><tbody>' +
         db.partners.map(function (p) {
           var b = GM.partnerBalance(db, p.id);
-          return '<tr><td><b>' + esc(p.name) + '</b></td><td>' + (p.kind === 'customer' ? 'عميل' : 'مورد') + '</td><td class="mono">' + esc(p.phone || '') + '</td><td class="' + (b < 0 ? 'neg' : '') + '">' + GM.fmt(Math.abs(b)) + ' ' + (b < 0 ? 'علينا' : 'لينا') + '</td></tr>';
+          return '<tr><td><b>' + esc(p.name) + '</b></td><td>' + (p.kind === 'customer' ? 'عميل' : 'مورد') + '</td><td class="mono">' + esc(p.phone || '') + '</td><td class="' + (b < 0 && !hidePrices() ? 'neg' : '') + '">' + balText(b) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش عملاء أو موردين.</p>') + '</div>';
   };
   function docList(kind, title, actionsFn, newLink) {
@@ -2045,7 +2045,7 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>أرصدة الأطراف</h3></div><div style="padding:14px 16px">' +
       (db.partners.length ? db.partners.map(function (p) {
         var b = GM.partnerBalance(db, p.id);
-        return '<div class="kv"><span>' + esc(p.name) + ' (' + (p.kind === 'customer' ? 'عميل' : 'مورد') + ')</span><b class="' + (b < 0 ? 'neg' : '') + '">' + GM.fmt(Math.abs(b)) + ' ' + (b < 0 ? 'علينا' : 'لينا') + '</b></div>';
+        return '<div class="kv"><span>' + esc(p.name) + ' (' + (p.kind === 'customer' ? 'عميل' : 'مورد') + ')</span><b class="' + (b < 0 && !hidePrices() ? 'neg' : '') + '">' + balText(b) + '</b></div>';
       }).join('') : '<p class="empty">مفيش أطراف.</p>') + '</div></div>';
   };
 
@@ -2501,12 +2501,19 @@ var GM_XLSX = (function () {
     /* خرائط محفوظة من نسخ قديمة ناقصة مفاتيح: الشاشة اللي مش في الخريطة بتتقرا صفر،
        فالمحاسب كان مقفول من شاشات المستندات. بنضيف اللي الدور مستحقه بمستواه هو،
        واللي اتحدد صراحةً مبيتلمسش. */
-    if (!_rolesFixed && typeof ROLEFIX !== 'undefined') {
+    if (!_rolesFixed) {
       _rolesFixed = true;
-      var ch = ROLEFIX.reconcile(_rolesCache, ALL_ROUTES, makeDefaultRoles());
-      if (ch && ch.length) {
-        try { localStorage.setItem(ROLES_KEY, JSON.stringify(_rolesCache)); } catch (e3) { }
-        if (d) d.rolesCfg = _rolesCache;
+      /* خرائط محفوظة من نسخة قديمة ممكن تكون ناقصة دور كامل (زي «موظف»).
+         من غير السطر ده، أي مستخدم بالدور ده بياخد مستوى صفر على كل شاشة. */
+      var defs = makeDefaultRoles(), added = false;
+      Object.keys(defs).forEach(function (k) { if (!_rolesCache[k]) { _rolesCache[k] = defs[k]; added = true; } });
+      if (added) { try { localStorage.setItem(ROLES_KEY, JSON.stringify(_rolesCache)); } catch (e4) { } }
+      if (typeof ROLEFIX !== 'undefined') {
+        var ch = ROLEFIX.reconcile(_rolesCache, ALL_ROUTES, makeDefaultRoles());
+        if (ch && ch.length) {
+          try { localStorage.setItem(ROLES_KEY, JSON.stringify(_rolesCache)); } catch (e3) { }
+          if (d) d.rolesCfg = _rolesCache;
+        }
       }
     }
     if (d) d.rolesCfg = _rolesCache;
@@ -2576,6 +2583,9 @@ var GM_XLSX = (function () {
   function readOnly() { return !canEdit(); }
   function hidePrices() { return !!roleCfg().noPrices; }
   function money2(n) { return hidePrices() ? '•••' : GM.money(n); }
+  /* رصيد طرف لدور ممنوع من الأسعار: بيتخفي بالكامل. ممنوع يتحسب ويتطبع ٠ —
+     لأن صفر معناها «الحساب مظبوط» وده رقم غلط بثقة. */
+  function balText(b) { return hidePrices() ? '•••' : (GM.fmt(Math.abs(b)) + ' ' + (b < 0 ? 'علينا' : 'لينا')); }
   function docAmount(d) {
     if (d && d.kind === 'opening') return (d.pay || []).reduce(function (s2, p) { return s2 + p.amount; }, 0);
     return GM.docTotal(d);
@@ -4712,7 +4722,7 @@ var GM_XLSX = (function () {
     var rows = list.map(function (p) {
       var b = GM.partnerBalance(db, p.id);
       return '<tr><td><b>' + esc(p.name) + '</b></td><td class="mono">' + esc(p.phone || '') + '</td>' +
-        '<td class="' + (b < 0 ? 'neg' : '') + '">' + GM.fmt(Math.abs(b)) + ' ' + (b < 0 ? 'علينا' : 'لينا') + '</td></tr>';
+        '<td class="' + (b < 0 && !hidePrices() ? 'neg' : '') + '">' + balText(b) + '</td></tr>';
     });
     return pageHead(title, list.length + ' طرف', permCan('add', 'partner') ? '<button class="btn primary" data-act="newPartner">+ ' + (kind === 'customer' ? 'عميل' : 'مورد') + '</button>' : '') +
       cardTable(['الاسم', 'الهاتف', 'الرصيد'], rows, 'مفيش سجلات.');
