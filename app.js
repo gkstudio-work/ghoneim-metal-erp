@@ -608,39 +608,32 @@
     PC.labourPer = pcLabourFor(it.id);
   }
   function pcBasisLine(r) {
-    if (!r.hasManagerPct) return 'نسبة المدير: لسه ما اتحددتش — الربح الإجمالي هو نقطة البداية';
-    if (!r.basisChosen) return 'نسبة المدير ' + GM.fmt(r.managerPct) + '% — الأساس لسه ما اتحددش';
-    return 'نسبة المدير ' + GM.fmt(r.managerPct) + '% بتتحسب على ' + r.managerBasisName;
+    return 'الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها';
   }
-  function pcOptionsTable(r) {
-    if (!r.pendingBasis) return '';
-    return '<div style="padding:10px 16px 0"><p style="font-size:12px;margin:0;color:#7a4a12;background:#fff4e5;border:1px solid #f0c48a;border-radius:10px;padding:8px 10px;line-height:1.6">نسبة المدير بتفرق حسب الأساس. دي التلاتة — اختار الأساس فوق والتقرير هيثبت عليه.</p></div>' +
-      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الأساس</th><th>نسبة المدير</th><th>نصيب الشريك</th><th>مكسبك انت</th></tr></thead><tbody>' +
-      r.managerOptions.map(function (o) {
-        return '<tr><td>' + o.basisName + '</td><td>' + GM.fmt(o.amount) + '</td><td>' + GM.fmt(o.partnerShare) + '</td><td><b>' + GM.fmt(o.ownerTotal) + '</b></td></tr>';
-      }).join('') + '</tbody></table></div>';
-  }
-  function pcReport() {
-    var r = GM.partnerCalc(db, pcState());
-    var rows = r.steps.map(function (st, n) {
+  function pcStepsTable(steps) {
+    var rows = steps.map(function (st, n) {
       return '<tr><td class="muted" style="width:22px">' + (n + 1) + '</td><td>' + esc(st.label) +
         (st.formula ? '<div class="muted" style="font-size:10.5px;line-height:1.4">' + esc(st.formula) + '</div>' : '') + '</td>' +
-        '<td style="white-space:nowrap;text-align:left"><b>' + (st.pending ? '—' : (st.text || GM.fmt(st.value))) + '</b></td></tr>';
+        '<td style="white-space:nowrap;text-align:left"><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
     }).join('');
-    return '<div style="padding:10px 16px 0"><b style="font-size:12.5px">' + esc(pcBasisLine(r)) + '</b></div>' +
-      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px 10px">' +
-        '<div class="kpi"><span>مكسبك انت</span><b>' + (r.pendingBasis ? '—' : GM.fmt(r.ownerTotal)) + '</b></div>' +
-        '<div class="kpi"><span>نصيب الشريك</span><b>' + (r.pendingBasis ? '—' : GM.fmt(r.partnerShare)) + '</b></div>' +
+    return '<div class="tblwrap"><table class="tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+  function pcReport() {
+    var r = GM.partnerDeal(db, pcState());
+    return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px">' +
+        '<div class="kpi"><span>ربح الشريك</span><b>' + GM.fmt(r.gross) + '</b></div>' +
+        '<div class="kpi"><span>اللي يرجعله</span><b>' + GM.fmt(r.partnerTotal) + '</b></div>' +
         '<div class="kpi"><span>عدد الوحدات</span><b>' + GM.fmt(r.units) + '</b></div>' +
         '<div class="kpi"><span>فلوس فاضلة</span><b>' + GM.fmt(r.leftover) + '</b></div>' +
       '</div>' +
-      pcOptionsTable(r) +
-      '<div class="tblwrap"><table class="tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="pcPrint">طباعة التقرير</button>' +
+      pcStepsTable(r.steps) +
+      '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:8px 16px 0">' + esc(pcBasisLine(r)) + '</p>' +
+      '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="pcPrint">طباعة تقرير الشريك</button>' +
+      '<button class="btn" data-go="#/ghoneimShare">نسبة غنيم ميتل من الشريك ›</button>' +
       '<button class="btn ghost" data-act="pcReset">تصفير</button></div>';
   }
   R.partnerCalc = function () {
-    if (hidePrices()) return '<div class="page-head"><div><h1>حاسبة ربح الشريك</h1></div></div><div class="card"><p class="empty">الشاشة دي فيها أسعار وتكاليف — للمالك أو المحاسب بس.</p></div>';
+    if (hidePrices()) return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1></div></div><div class="card"><p class="empty">الشاشة دي فيها أسعار وتكاليف — للمالك أو المحاسب بس.</p></div>';
     var pc = pcState();
     var items = db.items.slice();
     var opt = function (i) { return '<option value="' + i.id + '"' + (pc.itemId === i.id ? ' selected' : '') + '>' + esc(i.name) + (GM.isSet(i) ? ' (طقم)' : '') + '</option>'; };
@@ -649,40 +642,66 @@
     var num = function (k, label, hint) {
       return '<label class="fld"><span>' + label + '</span><input data-pc="' + k + '" type="number" inputmode="decimal" value="' + (pc[k] || '') + '" placeholder="' + (hint || '0') + '"></label>';
     };
-    var basisSel = function (attr, cur) {
-      return '<select ' + attr + '><option value=""' + (cur ? '' : ' selected') + '>— اختار الأساس —</option>' + [['gross', 'الربح الإجمالي'], ['revenue', 'الإيراد'], ['capital', 'رأس المال']].map(function (o) {
-        return '<option value="' + o[0] + '"' + (cur === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
-      }).join('') + '</select>';
-    };
-    var extrasHtml = (pc.extras || []).map(function (x, n) {
-      return '<div style="border:1px solid hsl(214 18% 92%);border-radius:10px;padding:8px 10px;margin-bottom:8px">' +
-        '<label class="fld"><span>اسم النسبة</span><input data-pcx="' + n + '.name" value="' + esc(x.name || '') + '" placeholder="مثال: عمولة"></label>' +
-        '<label class="fld"><span>النسبة %</span><input data-pcx="' + n + '.pct" type="number" inputmode="decimal" value="' + (x.pct || '') + '"></label>' +
-        '<label class="fld"><span>بتتحسب على</span>' + basisSel('data-pcx="' + n + '.basis"', x.basis || 'gross') + '</label>' +
-        '<button class="btn sm ghost" data-act="pcDelExtra" data-i="' + n + '">حذف النسبة</button></div>';
-    }).join('');
-    return '<div class="page-head"><div><h1>حاسبة ربح الشريك</h1><p class="muted">قبل ما تاخد فلوس حد: المبلغ هيشتري كام، يتباع بكام، وكل واحد ياخد كام.</p></div></div>' +
+    return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1><p class="muted">فلوس حد بيشتغل معاك: بتشتري كام، تتباع بكام، وهو ياخد كام. أرقامه لوحدها.</p></div></div>' +
       '<div class="card"><div class="card-h"><h3>رأس المال والعمل</h3></div><div style="padding:0 16px 14px">' +
-        '<label class="fld"><span>المبلغ اللي داخل معاك</span><input data-pc="capital" type="number" inputmode="decimal" value="' + (pc.capital || '') + '" placeholder="50000"></label>' +
+        '<label class="fld"><span>المبلغ اللي داخل معاك</span><input data-pc="capital" type="number" inputmode="decimal" value="' + (pc.capital || '') + '" placeholder="100000"></label>' +
         '<label class="fld"><span>نوع الشغل</span><select data-pc="itemId"><option value="">— أدخلها بإيدي —</option>' +
           (sets.length ? '<optgroup label="أطقم">' + sets.map(opt).join('') + '</optgroup>' : '') +
           (prods.length ? '<optgroup label="منتجات">' + prods.map(opt).join('') + '</optgroup>' : '') +
         '</select></label>' +
-        '<p class="muted" style="font-size:11.5px;margin:-2px 0 8px">لو اخترت صنف أو طقم، أسعاره وتكليفه بييجوا لوحدهم وتقدر تغيرهم.</p>' +
+        '<p class="muted" style="font-size:11.5px;margin:-2px 0 8px">لو اخترت صنف أو طقم، سعره وتكليفه بييجوا لوحدهم وتقدر تغيرهم.</p>' +
         num('buyPer', 'سعر شراء الوحدة', '480') +
         num('labourPer', 'التكليف للوحدة', '80') +
         num('sellPer', 'سعر بيع الوحدة', '750') +
-        '<label class="chk"><input type="checkbox" data-pc="capitalCoversLabour"' + (pc.capitalCoversLabour !== false ? ' checked' : '') + '><span>المبلغ بيغطي التكليف كمان (لو مش متعلم، التكليف بيتحسب بره المبلغ)</span></label>' +
+        '<label class="chk"><input type="checkbox" data-pc="capitalCoversLabour"' + (pc.capitalCoversLabour === true ? ' checked' : '') + '><span>المبلغ بيغطي التكليف كمان (لو مش متعلم، التكليف بيتحسب بره المبلغ)</span></label>' +
       '</div></div>' +
-      '<div class="card"><div class="card-h"><h3>النسب — كلها بتاعتك</h3></div><div style="padding:0 16px 14px">' +
-        '<label class="fld"><span>نسبة المدير % (لسه ما اتحددتش — اكتبها اللي تتفق عليها)</span><input data-pc="managerPct" type="number" inputmode="decimal" value="' + (pc.managerPct === 0 ? '' : (pc.managerPct == null ? '' : pc.managerPct)) + '" placeholder="—"></label>' +
-        '<label class="fld"><span>نسبة المدير بتتحسب على</span>' + basisSel('data-pc="managerBasis"', pc.managerBasis || 'gross') + '</label>' +
-        '<label class="fld"><span>نصيب الشريك % من الربح المتبقي (سيبه فاضي = المتبقي كله ليه)</span><input data-pc="partnerPct" type="number" inputmode="decimal" value="' + (pc.partnerPct === 0 ? '' : (pc.partnerPct == null ? '' : pc.partnerPct)) + '" placeholder="—"></label>' +
-        '<p class="muted" style="font-size:11.5px;margin:-2px 0 8px">الباقي بعد نسبة الشريك بيبقى ليك انت.</p>' +
-        extrasHtml +
-        '<button class="btn sm" data-act="pcAddExtra">+ نسبة تانية</button>' +
+      '<div class="card"><div class="card-h"><h3>تقرير الشريك خطوة بخطوة</h3></div><div id="pcOut">' + pcReport() + '</div></div>';
+  };
+
+  /* ---------- نسبة غنيم ميتل من الشريك (شاشة لوحدها) ---------- */
+  var GS = null;
+  function gsState() {
+    if (!GS) {
+      GS = { pct: 5, basis: 'revenue', base: '' };
+      var st = GM.settingsOf(db);
+      if (st.gs && typeof st.gs === 'object') Object.keys(GS).forEach(function (k) { if (st.gs[k] != null) GS[k] = st.gs[k]; });
+    }
+    return GS;
+  }
+  function gsSave() { GM.settingsOf(db).gs = JSON.parse(JSON.stringify(gsState())); save(); }
+  function gsArgs() {
+    var g = gsState(), p = pcState();
+    return { basis: g.basis, pct: g.pct, base: g.base, capital: p.capital, buyPer: p.buyPer, labourPer: p.labourPer,
+      sellPer: p.sellPer, capitalCoversLabour: p.capitalCoversLabour === true };
+  }
+  function gsReport() {
+    var r = GM.ghoneimShare(db, gsArgs());
+    var all = [['revenue', 'قيمة البيع'], ['gross', 'ربح الشريك'], ['capital', 'رأس المال']].map(function (b) {
+      var g2 = GM.ghoneimShare(db, Object.assign(gsArgs(), { basis: b[0] }));
+      return '<tr><td>' + b[1] + '</td><td>' + GM.fmt(g2.base) + '</td><td>' + GM.fmt(g2.pct) + '%</td><td><b>' + GM.fmt(g2.amount) + '</b></td></tr>';
+    }).join('');
+    return '<div style="padding:10px 16px"><div class="kpi" style="text-align:center"><span>نصيب غنيم ميتل</span><b style="font-size:26px">' + GM.fmt(r.amount) + '</b>' +
+        '<div class="muted" style="font-size:11.5px;margin-top:4px">' + GM.fmt(r.pct) + '% من ' + r.basisName + ' = ' + GM.fmt(r.base) + '</div></div></div>' +
+      pcStepsTable(r.steps) +
+      '<div class="card-h" style="border-top:1px solid hsl(214 18% 94%)"><h3>لو غيّرت الأساس</h3></div>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الأساس</th><th>المبلغ</th><th>النسبة</th><th>الناتج</th></tr></thead><tbody>' + all + '</tbody></table></div>' +
+      '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:8px 16px 0">الشاشة دي لوحدها: النسبة بتتحسب على أرقام الشريك من حاسبة الشريك، ومش بتتخلط مع خزنة الشركة ولا مستحقاتها.</p>' +
+      '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="gsPrint">طباعة النسبة</button>' +
+      '<button class="btn" data-go="#/partnerCalc">‹ حاسبة الشريك</button></div>';
+  }
+  R.ghoneimShare = function () {
+    if (hidePrices()) return '<div class="page-head"><div><h1>نسبة غنيم ميتل من الشريك</h1></div></div><div class="card"><p class="empty">الشاشة دي فيها أرقام — للمالك أو المحاسب بس.</p></div>';
+    var g = gsState();
+    return '<div class="page-head"><div><h1>نسبة غنيم ميتل من الشريك</h1><p class="muted">حق الشركة من صفقة الشريك — على شاشة لوحدها، مش مختلط بأرقامه.</p></div></div>' +
+      '<div class="card"><div class="card-h"><h3>النسبة والأساس</h3></div><div style="padding:0 16px 14px">' +
+        '<label class="fld"><span>نسبة غنيم ميتل %</span><input data-gs="pct" type="number" inputmode="decimal" value="' + (g.pct || '') + '" placeholder="5"></label>' +
+        '<label class="fld"><span>النسبة بتتحسب على</span><select data-gs="basis">' +
+          [['revenue', 'قيمة البيع'], ['gross', 'ربح الشريك'], ['capital', 'رأس المال']].map(function (o) {
+            return '<option value="' + o[0] + '"' + (g.basis === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+          }).join('') + '</select></label>' +
+        '<label class="fld"><span>الأساس اللي بيتحسب عليه (سيبه فاضي = ياخده من حاسبة الشريك)</span><input data-gs="base" type="number" inputmode="decimal" value="' + (g.base === 0 ? '' : (g.base == null ? '' : g.base)) + '" placeholder="من حاسبة الشريك"></label>' +
       '</div></div>' +
-      '<div class="card"><div class="card-h"><h3>التقرير خطوة بخطوة</h3></div><div id="pcOut">' + pcReport() + '</div></div>';
+      '<div class="card"><div class="card-h"><h3>التقرير</h3></div><div id="gsOut">' + gsReport() + '</div></div>';
   };
   R.settings = function () {
     return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
@@ -1013,9 +1032,10 @@
     '#/audit': ['admin', 'accountant'],
     '#/users': ['admin'],
     '#/roles': ['admin'],
-    '#/partnerCalc': ['admin', 'accountant']
+    '#/partnerCalc': ['admin', 'accountant'],
+    '#/ghoneimShare': ['admin', 'accountant']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare'];
   function ensureRoles(d) {
     if (!d.rolesCfg || typeof d.rolesCfg !== 'object' || !Object.keys(d.rolesCfg).length) {
       var base = {
@@ -1072,7 +1092,7 @@
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة ربح الشريك', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'نسبة غنيم ميتل من الشريك', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -1136,7 +1156,7 @@
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc };
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -1148,7 +1168,7 @@
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }] },
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
-    { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة ربح الشريك' }] },
+    { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'نسبة غنيم ميتل من الشريك' }] },
     { g: 'النظام', items: [{ h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
   ];
   function drawNav() {
@@ -1438,25 +1458,49 @@
     if (out) out.innerHTML = pcReport();
   }
   function printPartnerCalc() {
-    var r = GM.partnerCalc(db, pcState());
+    var r = GM.partnerDeal(db, pcState());
     var rows = r.steps.map(function (st, n) {
-      return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + GM.fmt(st.value) + '</b></td></tr>';
+      return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
     }).join('');
-    var optRows = r.pendingBasis ? '<table class="p-tbl" style="margin-top:10px"><thead><tr><th>الأساس</th><th>نسبة المدير</th><th>نصيب الشريك</th><th>مكسب المدير</th></tr></thead><tbody>' +
-      r.managerOptions.map(function (o) { return '<tr><td>' + o.basisName + '</td><td>' + GM.fmt(o.amount) + '</td><td>' + GM.fmt(o.partnerShare) + '</td><td>' + GM.fmt(o.ownerTotal) + '</td></tr>'; }).join('') + '</tbody></table>' : '';
-    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>حاسبة ربح الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b><br>' + esc(pcBasisLine(r)) + '</div></div>' +
-      '<table class="p-tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table>' + optRows +
-      '<div class="p-tot">' + (r.pendingBasis ? 'الأساس لسه ما اتحددش — شوف الجدول فوق' : 'مكسبك انت: ' + GM.money(r.ownerTotal) + ' — نصيب الشريك: ' + GM.money(r.partnerShare) + ' — الأساس: ' + r.managerBasisName) + '</div>';
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>حاسبة الشريك السريع — أرقام الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b></div></div>' +
+      '<table class="p-tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<div class="p-tot">ربح الشريك: ' + GM.money(r.gross) + ' — اللي يرجعله: ' + GM.money(r.partnerTotal) + '</div>' +
+      '<p style="font-size:11px;color:#666;margin-top:8px">الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها.</p>';
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
+  function printGhoneimShare() {
+    var r = GM.ghoneimShare(db, gsArgs());
+    var rows = r.steps.map(function (st, n) {
+      return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
+    }).join('');
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نسبة غنيم ميتل من الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b><br>' + GM.fmt(r.pct) + '% من ' + r.basisName + '</div></div>' +
+      '<table class="p-tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<div class="p-tot">نصيب غنيم ميتل: ' + GM.money(r.amount) + '</div>' +
+      '<p style="font-size:11px;color:#666;margin-top:8px">النسبة دي بتتحسب على أرقام الشريك من حاسبة الشريك، ومش بتتخلط مع خزنة الشركة ولا مستحقاتها.</p>';
+    document.body.classList.add('printing');
+    setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
+  }
+  function gsSet(k, v, persist) {
+    var g = gsState();
+    if (k === 'basis') g.basis = v || 'revenue';
+    else if (k === 'pct') g.pct = (v === '' || v == null) ? '' : (Number(v) || 0);
+    else if (k === 'base') g.base = (v === '' || v == null) ? '' : (Number(v) || 0);
+    if (persist) gsSave();
+    var out = $('#gsOut');
+    if (out) out.innerHTML = gsReport();
+  }
   document.addEventListener('input', function (e) {
+    var gk = e.target.getAttribute && e.target.getAttribute('data-gs');
+    if (gk && e.target.tagName !== 'SELECT') { gsSet(gk, e.target.value, false); return; }
     var k = e.target.getAttribute && e.target.getAttribute('data-pc');
     if (k && e.target.type !== 'checkbox') { pcSet(k, e.target.value, false); return; }
     var x = e.target.getAttribute && e.target.getAttribute('data-pcx');
     if (x && e.target.tagName !== 'SELECT') { pcSetExtra(x, e.target.value, false); }
   });
   document.addEventListener('change', function (e) {
+    var gsKey = e.target.getAttribute && e.target.getAttribute('data-gs');
+    if (gsKey) { gsSet(gsKey, e.target.value, true); return; }
     var pcKey = e.target.getAttribute && e.target.getAttribute('data-pc');
     if (pcKey) { pcSet(pcKey, e.target.type === 'checkbox' ? e.target.checked : e.target.value, true); if (pcKey === 'itemId') render(); return; }
     var pcxKey = e.target.getAttribute && e.target.getAttribute('data-pcx');
@@ -1505,6 +1549,7 @@
       var pcD = pcState(); pcD.extras.splice(Number(e.target.closest('[data-act="pcDelExtra"]').getAttribute('data-i')) || 0, 1); pcSave(); render(); return;
     }
     if (e.target.closest('[data-act="pcPrint"]')) { printPartnerCalc(); return; }
+    if (e.target.closest('[data-act="gsPrint"]')) { printGhoneimShare(); return; }
     if (e.target.closest('[data-act="pcReset"]')) {
       confirmBox('تصفير الحاسبة', 'هترجع الأرقام كلها صفر والنسب للافتراضي. متأكد؟', 'تصفير', function () { PC = null; GM.settingsOf(db).pc = null; save(); render(); toast('اتصفرت'); });
       return;
