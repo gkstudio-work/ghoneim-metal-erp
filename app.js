@@ -724,7 +724,7 @@ var GM_XLSX = (function () {
         if (f !== 1 && it && !hidePrices()) {
           var sp = document.createElement('div');
           sp.className = 'muted'; sp.style.fontSize = '11px';
-          sp.textContent = '= ' + GM.fmt(l.qty * f) + ' ' + (it.unit || '') + ' في المخزون';
+          sp.textContent = 'في المخزون: ' + GM.fmt(l.qty * f) + ' ' + (it.unit || '');
           e.appendChild(sp);
         }
       });
