@@ -43,14 +43,26 @@ console.log('2) حركة مخزون ناقصة');
   ok(JSON.stringify(check(r, 'moves').bad).includes('DN-'), 'المسؤول عنه مذكور بالرقم', JSON.stringify(check(r, 'moves').bad));
 }
 
-console.log('2ب) أمر تشغيل من غير حركة مخزون');
+console.log('2ب) أمر تشغيل مفتوح = مفيش فرق، وبعد الإنهاء من غير حركة = فرق');
 {
   const db = cleanBook();
   const pr = GM.createPR(db, { itemId: 'i1', qty: 5, stages: [{ pieces: 5, rate: 6 }], materials: 10 });
-  db.moves = db.moves.filter(m => m.docId !== pr.id);   /* نشيل حركة الأمر زي لو ضاعت */
-  const r = AUDIT.run(db);
-  ok(check(r, 'moves').ok === false, 'المدقق لقط أمر التشغيل اللي حركته ضايعة');
-  ok(JSON.stringify(check(r, 'moves').bad).includes('PR-'), 'رقم الأمر مذكور', JSON.stringify(check(r, 'moves').bad));
+  const openRun = AUDIT.run(db);
+  ok(check(openRun, 'moves').ok === true, 'أمر تشغيل مفتوح مابيطلعش فرق', JSON.stringify(check(openRun, 'moves').bad));
+
+  GM.finishPR(db, pr.id);                                /* اتقفل: المفروض بقى له حركة */
+  db.moves = db.moves.filter(m => m.docId !== pr.id);    /* نشيل حركته زي لو ضاعت */
+  const doneRun = AUDIT.run(db);
+  ok(check(doneRun, 'moves').ok === false, 'أمر تشغيل مقفول من غير حركة بيطلع فرق');
+  ok(JSON.stringify(check(doneRun, 'moves').bad).includes('PR-'), 'رقم الأمر مذكور', JSON.stringify(check(doneRun, 'moves').bad));
+
+  /* والإصلاح القديم: أمر مقفول حركته موجودة لكن الكمية غلط */
+  const db2 = cleanBook();
+  const pr2 = GM.createPR(db2, { itemId: 'i1', qty: 4, stages: [{ pieces: 4, rate: 5 }], materials: 0 });
+  GM.finishPR(db2, pr2.id);
+  db2.moves.filter(m => m.docId === pr2.id).forEach(m => { m.qty = m.qty - 1; });
+  const r2 = AUDIT.run(db2);
+  ok(check(r2, 'moves').ok === false, 'أمر مقفول بكمية حركة غلط بيطلع فرق');
 }
 
 console.log('3) رصيد صنف مش مطابق للوطات');

@@ -3321,8 +3321,10 @@ if (typeof module !== 'undefined') module.exports = ANALYTICS;
         var STOCKY = { grn: 1, delivery: 1, damage: 1, opening: 1, production: 1, return: 1, stocktake: 1 };
         /* أمر التشغيل مالوش سطور — كميته على المستند نفسه (itemId + qty) */
         var hasStock = (d.lines || []).some(function (l) { return l.itemId; }) || (d.kind === 'production' && d.itemId && Number(d.qty) > 0);
+        /* أمر التشغيل المفتوح مالوش حركة مخزون — الحركة بتتسجل وقت الإنهاء بس */
+        var openPR = d.kind === 'production' && d.status !== 'done';
         if (!mv.length) {
-          if (!d.reversed && STOCKY[d.kind] && hasStock)
+          if (!d.reversed && !openPR && STOCKY[d.kind] && hasStock)
             bad.push({ doc: d.no, item: '—', moves: 0, lines: 'مفروض يتحرك', note: 'مستند مفيهوش أي حركة مخزون' });
           return;
         }
