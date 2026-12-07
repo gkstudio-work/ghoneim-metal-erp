@@ -6,16 +6,35 @@
      ومفيش حالة داخلية بتتغير. نفس المدخلات بتدي نفس النتيجة دايمًا.
    - الملف مستقل: مابيستوردش logic.js ولا app.js ولا أي حاجة تانية.
    - مفيش أي تعديل على index.html ولا app.js ولا logic.js.
+   - المسموح افتراضيًا: المدير والمحاسب لهم كل الصلاحيات على كل المستندات، ومفيش استثناءات
+     إلا اللي الكابتن يلغيها لمستخدم بعينه (الـoverrides). الإلغاء بس هو اللي بيشيل صلاحية،
+     ومفيش إلغاء بيزوّد صلاحية لحد.
+   - قراءة فقط (viewer): بيشوف كل المستندات وكل الأرقام، ومن غير إضافة ولا تعديل ولا مسح
+     ولا اعتماد، ومابيشوفش المستخدمين. الدور ده موجود عشان أي حد قديم دوره «قراءة فقط»
+     أو «شريك» مايتحولش بالغلط لدور كامل الصلاحيات.
+   - الموظف هو الوحيد المحدود: مستندات يومية بس (أمر بيع، استلام بضاعة، تسليم)، من غير أي
+     فلوس ولا أرباح ولا تكاليف.
    - كل حاجة مش معروفة بتترفض (fail closed): دور مش معروف، أو مستند مش معروف، أو حركة مش معروفة،
-     النتيجة false. مفيش «مسموح افتراضي» ولا استنتاج من اسم الدور.
+     النتيجة false. مفيش «مسموح افتراضي» لدور مش من الأربعة.
    - المصفوفة نفسها هي المصدر الوحيد: جدول الـRLS بيتولّد منها، فمستحيل يختلفوا.
 
    الاستخدام:
-     ROLES.can('accountant', 'add', 'invoice')          true
-     ROLES.can('employee', 'view', 'invoice')           false
-     ROLES.assertCan('employee', 'delete', 'invoice')   بيرمي خطأ بالعربي
-     ROLES.visibleFields('accountant', 'invoice')       كل الحقول ما عدا cost و profit و margin
-     ROLES.RLS_POLICIES                                 [{table, action, roles}, ...]
+     ROLES.can('accountant', 'add', 'invoice')                     true
+     ROLES.can('employee', 'view', 'invoice')                      false
+     ROLES.can('accountant', 'delete', 'invoice', ov)              false لو الكابتن لغي المسح للمستخدم ده
+     ROLES.canFor({id: 'u7', role: 'accountant'}, 'add', 'invoice', overridesByUser)
+     ROLES.assertCan('employee', 'delete', 'invoice')              بيرمي خطأ بالعربي
+     ROLES.visibleFields('employee', 'delivery')                   من غير cost و profit
+     ROLES.RLS_POLICIES                                            [{table, action, roles}, ...]
+
+   شكل الـoverrides:
+     لكل مستخدم على حدة: { 'u7': { invoice: { delete: false }, expense: { '*': false } } }
+     أو للمستخدم الواحد بس: { invoice: { delete: false } }
+     - {entity: {action: false}} بيلغي حركة واحدة.
+     - {entity: {'*': false}} بيلغي كل الحركات على المستند.
+     - {'*': {action: false}} بيلغي الحركة دي على كل المستندات.
+     - أي قيمة غير false بتتجاهل (true مش بيدّي صلاحية زيادة، عشان مايتفتحش باب escalation).
+     - مفيش إلغاء لحقول معينة، الحقول بتتحدد بالدور.
 
    ملاحظة مهمة للفريق اللي هينفذ الـRLS:
    - الشكل الحالي لقاعدة البيانات في setup/supabase.sql هو جدول واحد gm_state فيه كل الحالة في عمود
@@ -23,6 +42,9 @@
      جوه نفس الصف. الجدول تحت هو العقد المطلوب: يا إما الشغل يتقسم لجدول لكل مستند، يا إما
      الحقول المخفية تتشال من الـAPI قبل ما تنزل للعميل. الاتنين ينفعوا، بس لازم واحد منهم يحصل،
      لأن منع الحقول في الشاشة لوحده مش أمان.
+   - RLS_POLICIES هي صلاحيات الدور الافتراضية. إلغاء الكابتن لمستخدم بعينه مش بيتكتب في السياسات،
+     لأنه خاص بشخص مش بدور: لازم يتحقق في الـAPI من جدول إلغاءات للمستخدمين (اقتراح شكله في
+     SUGGESTED_OVERRIDE_TABLE تحت)، وإلا الإلغاء يبقى شكلي.
    - أسامي الحركات هنا هي نفس أسامي الصلاحيات في المصفوفة، ومقابلها في SQL:
      view = SELECT، add = INSERT، edit = UPDATE، delete = DELETE، approve = عملية اعتماد في الـAPI.
 */
@@ -30,8 +52,8 @@ var ROLES = (function () {
   'use strict';
 
   /* ---------- الأدوار ---------- */
-  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee' };
-  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف' };
+  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee', VIEWER: 'viewer' };
+  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف', viewer: 'قراءة فقط' };
 
   /* ---------- الحركات ---------- */
   var ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
@@ -100,47 +122,38 @@ var ROLES = (function () {
       fields: ['name', 'phone', 'role', 'owner', 'createdAt'] }
   ];
 
-  /* ---------- قواعد الصلاحيات (المصدر) ----------
+  /* ---------- الصلاحيات الافتراضية (المصدر) ----------
      لكل دور: المستند ← الحركات المسموحة. اللي مش مكتوب = ممنوع.
-     '*' يعني كل المستندات. */
+     '*' يعني كل المستندات.
+     الكابتن قال إن المحاسب زي المالك: بياخد أوامره وينفذها، وبيعمل الفواتير والأوامر،
+     وبيشوف الأرباح والتكاليف. فاللي بيقلل صلاحيات حد هو الإلغاء لمستخدم بعينه (overrides)،
+     مش قايمة أقل في الدور نفسه. */
+  var ALL_ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
   var RULES = {
-    /* المدير (الكابتن): كل حاجة، وكل المستندات. */
-    admin: { '*': ['view', 'add', 'edit', 'delete', 'approve'] },
+    admin: { '*': ALL_ACTIONS },
+    accountant: { '*': ALL_ACTIONS },
 
-    /* المحاسب: يشوف ويضيف ويعدّل المستندات المالية.
-       ممنوع عليه: المسح، الاعتماد، المستخدمين، حصة الشريك، وتكاليف وأرباح أي مستند
-       (الإخفاء ده في HIDDEN_FIELDS تحت). المستندات التشغيلية والبيانات الأساسية يشوفها بس. */
-    accountant: {
-      invoice: ['view', 'add', 'edit'],
-      collection: ['view', 'add', 'edit'],
-      supplierPayment: ['view', 'add', 'edit'],
-      expense: ['view', 'add', 'edit'],
-      cheque: ['view', 'add', 'edit'],
-      return: ['view', 'add', 'edit'],
-      salesOrder: ['view'],
-      purchaseOrder: ['view'],
-      grn: ['view'],
-      delivery: ['view'],
-      item: ['view'],
-      partner: ['view', 'add', 'edit']
-    },
-
-    /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم). مفيش تعديل ولا مسح
-       ولا اعتماد، ومفيش أي مستند مالي. */
+    /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم).
+       مفيش تعديل ولا مسح ولا اعتماد، ومفيش أي مستند مالي. */
     employee: {
       salesOrder: ['view', 'add'],
       grn: ['view', 'add'],
       delivery: ['view', 'add']
-    }
+    },
+
+    /* قراءة فقط: يشوف كل المستندات وكل الأرقام، ومابيضيف ولا يعدّل ولا يمسح ولا يعتمد.
+       ومابيشوفش المستخدمين ولا بيعدّل صلاحيات حد. */
+    viewer: { '*': ['view'], user: [] }
   };
 
   /* ---------- الحقول المخفية لكل دور ----------
      الحقول دي بتتشال من الشاشة ومن الطباعة ومن أي تصدير قبل ما تظهر.
-     المحاسب: تكلفة الشراء والربح والهامش (أي رقم مبني عليهم).
-     الموظف: نفس الحاجة، وزود الخزنة والبنك والأرصدة الافتتاحية. */
+     المدير والمحاسب وقراءة فقط بيشوفوا كل حاجة. الموظف بس هو اللي بيتشال منه التكلفة والربح
+     والهامش وأي حقل خزنة أو بنك أو رصيد. «قراءة فقط» معناها يشوف كل حاجة، مش يشوف من غير أرقام. */
   var HIDDEN_FIELDS = {
     admin: [],
-    accountant: ['cost', 'profit', 'margin'],
+    accountant: [],
+    viewer: [],
     employee: ['cost', 'profit', 'margin', 'cash', 'bank', 'cashbox', 'accountBalance', 'opening']
   };
 
@@ -185,21 +198,50 @@ var ROLES = (function () {
 
   var MATRIX = expand();
 
+  /* ---------- الإلغاءات ----------
+     {entity: {action: false}} أو {entity: {'*': false}} أو {'*': {action: false}}.
+     القيمة لازم تكون false بالظبط، أي حاجة تانية بتتجاهل. */
+  function revoked(overrides, entity, action) {
+    if (!overrides || typeof overrides !== 'object') return false;
+    var rows = [overrides[entity], overrides['*']];
+    for (var i = 0; i < rows.length; i++) {
+      var o = rows[i];
+      if (!o || typeof o !== 'object') continue;
+      if (o[action] === false) return true;
+      if (o['*'] === false) return true;
+    }
+    return false;
+  }
+
   /* ---------- can ----------
-     true لو الدور مسموح له يعمل الحركة على المستند. أي مدخل مش معروف = false. */
-  function can(role, action, entity) {
+     true لو الدور مسموح له يعمل الحركة على المستند، وبعد كده الـoverrides ممكن تلغيها.
+     أي مدخل مش معروف = false. */
+  function can(role, action, entity, overrides) {
     var r = MATRIX[role];
     if (!r) return false;
     var e = r[entity];
     if (!e) return false;
     if (ACTIONS.indexOf(action) < 0) return false;
-    return e[action] === true;
+    if (e[action] !== true) return false;
+    if (revoked(overrides, entity, action)) return false;
+    return true;
+  }
+
+  /* ---------- canFor ----------
+     نفس can، بس بتاخد المستخدم {id, role} وخريطة الإلغاءات لكل المستخدمين
+     بالشكل {userId: {entity: {action: false}}}. */
+  function canFor(user, action, entity, overridesByUser) {
+    if (!user || typeof user !== 'object') return false;
+    var id = user.id != null ? user.id : user.userId;
+    var ov = (overridesByUser && id != null && typeof overridesByUser === 'object')
+      ? overridesByUser[id] : null;
+    return can(user.role, action, entity, ov);
   }
 
   /* ---------- سبب الرفض بالعربي ---------- */
-  function refusal(role, action, entity) {
+  function refusal(role, action, entity, overrides) {
     if (!ROLE_NAMES[role]) {
-      return 'الدور «' + String(role) + '» مش معروف. الأدوار الموجودة: مدير (admin)، محاسب (accountant)، موظف (employee).';
+      return 'الدور «' + String(role) + '» مش معروف. الأدوار الموجودة: مدير (admin)، محاسب (accountant)، موظف (employee)، قراءة فقط (viewer).';
     }
     if (ACTIONS.indexOf(action) < 0) {
       return 'الحركة «' + String(action) + '» مش معروفة. الحركات: view (يشوف)، add (يضيف)، edit (يعدّل)، delete (يمسح)، approve (يعتمد).';
@@ -207,46 +249,50 @@ var ROLES = (function () {
     if (!entityOf(entity)) {
       return 'نوع المستند «' + String(entity) + '» مش معروف للصلاحيات.';
     }
+    if (revoked(overrides, entity, action)) {
+      return 'ممنوع: الصلاحية دي ملغية للمستخدم ده. ' + ROLE_NAMES[role] + ' مش مسموح له ' + ACTION_AR[action] + ' ' + entityName(entity) + ' (' + entity + ').';
+    }
     return 'ممنوع: ' + ROLE_NAMES[role] + ' مش مسموح له ' + ACTION_AR[action] + ' ' + entityName(entity) + ' (' + entity + ').';
   }
 
   /* ---------- assertCan ----------
      بيرجع true لو مسموح، وبيرمي Error برسالة عربية مفهومة لو ممنوع. */
-  function assertCan(role, action, entity) {
-    if (can(role, action, entity)) return true;
-    throw new Error(refusal(role, action, entity));
+  function assertCan(role, action, entity, overrides) {
+    if (can(role, action, entity, overrides)) return true;
+    throw new Error(refusal(role, action, entity, overrides));
   }
 
   /* ---------- visibleFields ----------
      الحقول اللي تظهر للدور في المستند ده. المستند الممنوع أو المجهول بيرجع []. */
-  function visibleFields(role, entity) {
+  function visibleFields(role, entity, overrides) {
     var e = entityOf(entity);
     if (!e || !MATRIX[role]) return [];
-    if (!can(role, 'view', entity)) return [];
+    if (!can(role, 'view', entity, overrides)) return [];
     var hidden = HIDDEN_FIELDS[role] || [];
     return e.fields.filter(function (f) { return hidden.indexOf(f) < 0; });
   }
-  function hiddenFields(role, entity) {
+  function hiddenFields(role, entity, overrides) {
     var all = (entityOf(entity) || { fields: [] }).fields;
-    var vis = visibleFields(role, entity);
+    var vis = visibleFields(role, entity, overrides);
     return all.filter(function (f) { return vis.indexOf(f) < 0; });
   }
-  function isFieldVisible(role, entity, field) {
-    return visibleFields(role, entity).indexOf(field) >= 0;
+  function isFieldVisible(role, entity, field, overrides) {
+    return visibleFields(role, entity, overrides).indexOf(field) >= 0;
   }
 
   /* ---------- استعلامات مساعدة للشاشات ---------- */
-  function actionsFor(role, entity) {
-    return ACTIONS.filter(function (a) { return can(role, a, entity); });
+  function actionsFor(role, entity, overrides) {
+    return ACTIONS.filter(function (a) { return can(role, a, entity, overrides); });
   }
-  function entitiesFor(role, action) {
-    return ENTITIES.filter(function (e) { return can(role, action, e.key); })
+  function entitiesFor(role, action, overrides) {
+    return ENTITIES.filter(function (e) { return can(role, action, e.key, overrides); })
       .map(function (e) { return e.key; });
   }
   function entities() { return JSON.parse(JSON.stringify(ENTITIES)); }
 
   /* ---------- جدول سياسات قاعدة البيانات ----------
-     {table, action, roles} لكل جدول وحركة. بيتولّد من MATRIX، فمستحيل يختلف معاها. */
+     {table, action, roles} لكل جدول وحركة. بيتولّد من MATRIX، فمستحيل يختلف معاها.
+     ده صلاحيات الدور الافتراضية، من غير إلغاءات المستخدمين. */
   function buildPolicies() {
     var out = [];
     ENTITIES.forEach(function (e) {
@@ -269,6 +315,30 @@ var ROLES = (function () {
   }
   function tableOf(entity) { var e = entityOf(entity); return e ? e.table : null; }
 
+  /* ---------- اقتراح لتنفيذ إلغاءات المستخدمين ----------
+     مش متنفذ هنا (الوحدة مابتلمسش قاعدة بيانات). ده الشكل اللي الـAPI يقدر يقرأ منه
+     قبل ما يسمح بحركة: صف لكل إلغاء، وغياب الصف = مسموح. */
+  var SUGGESTED_OVERRIDE_TABLE = {
+    name: 'user_permissions',
+    columns: ['user_id', 'entity', 'action', 'allowed'],
+    note: 'صف واحد لكل إلغاء (allowed = false). مفيش صف = الدور على أصله. الـAPI بيقرأ الجدول ده قبل كل حركة.'
+  };
+
+  /* ---------- اقتراح تحويل الأدوار القديمة ----------
+     التطبيق الحالي فيه أدوار قديمة (store, sales, dataentry, viewer, partner, accountant, admin).
+     الوحدة دي مابتقبلش غير الأربعة اللي فوق، فالدور القديم لازم يتحول قبل ما المستخدم يدخل.
+     الجدول ده اقتراح للبنّاء، مش متنفذ هنا، ومابيأثرش على can: أي دور مش من الأربعة بيترفض.
+     أهم نقطة: viewer القديم و partner القديم مينفعش يتحولوا لمحاسب، لأن المحاسب بقى زي المالك. */
+  var SUGGESTED_LEGACY_MAP = {
+    admin: 'admin',
+    accountant: 'accountant',
+    store: 'employee',
+    sales: 'employee',
+    dataentry: 'employee',
+    viewer: 'viewer',
+    partner: 'viewer'
+  };
+
   return {
     ROLE: ROLE,
     roleNames: ROLE_NAMES,
@@ -282,6 +352,7 @@ var ROLES = (function () {
     matrix: MATRIX,
     hiddenFields: hiddenFields,
     can: can,
+    canFor: canFor,
     assertCan: assertCan,
     refusal: refusal,
     visibleFields: visibleFields,
@@ -289,7 +360,9 @@ var ROLES = (function () {
     actionsFor: actionsFor,
     entitiesFor: entitiesFor,
     RLS_POLICIES: RLS_POLICIES,
-    policyFor: policyFor
+    policyFor: policyFor,
+    SUGGESTED_OVERRIDE_TABLE: SUGGESTED_OVERRIDE_TABLE,
+    SUGGESTED_LEGACY_MAP: SUGGESTED_LEGACY_MAP
   };
 })();
 if (typeof module !== 'undefined') module.exports = ROLES;

@@ -2619,16 +2619,35 @@ if (typeof module !== 'undefined') module.exports = CHEQUE;
      ومفيش حالة داخلية بتتغير. نفس المدخلات بتدي نفس النتيجة دايمًا.
    - الملف مستقل: مابيستوردش logic.js ولا app.js ولا أي حاجة تانية.
    - مفيش أي تعديل على index.html ولا app.js ولا logic.js.
+   - المسموح افتراضيًا: المدير والمحاسب لهم كل الصلاحيات على كل المستندات، ومفيش استثناءات
+     إلا اللي الكابتن يلغيها لمستخدم بعينه (الـoverrides). الإلغاء بس هو اللي بيشيل صلاحية،
+     ومفيش إلغاء بيزوّد صلاحية لحد.
+   - قراءة فقط (viewer): بيشوف كل المستندات وكل الأرقام، ومن غير إضافة ولا تعديل ولا مسح
+     ولا اعتماد، ومابيشوفش المستخدمين. الدور ده موجود عشان أي حد قديم دوره «قراءة فقط»
+     أو «شريك» مايتحولش بالغلط لدور كامل الصلاحيات.
+   - الموظف هو الوحيد المحدود: مستندات يومية بس (أمر بيع، استلام بضاعة، تسليم)، من غير أي
+     فلوس ولا أرباح ولا تكاليف.
    - كل حاجة مش معروفة بتترفض (fail closed): دور مش معروف، أو مستند مش معروف، أو حركة مش معروفة،
-     النتيجة false. مفيش «مسموح افتراضي» ولا استنتاج من اسم الدور.
+     النتيجة false. مفيش «مسموح افتراضي» لدور مش من الأربعة.
    - المصفوفة نفسها هي المصدر الوحيد: جدول الـRLS بيتولّد منها، فمستحيل يختلفوا.
 
    الاستخدام:
-     ROLES.can('accountant', 'add', 'invoice')          true
-     ROLES.can('employee', 'view', 'invoice')           false
-     ROLES.assertCan('employee', 'delete', 'invoice')   بيرمي خطأ بالعربي
-     ROLES.visibleFields('accountant', 'invoice')       كل الحقول ما عدا cost و profit و margin
-     ROLES.RLS_POLICIES                                 [{table, action, roles}, ...]
+     ROLES.can('accountant', 'add', 'invoice')                     true
+     ROLES.can('employee', 'view', 'invoice')                      false
+     ROLES.can('accountant', 'delete', 'invoice', ov)              false لو الكابتن لغي المسح للمستخدم ده
+     ROLES.canFor({id: 'u7', role: 'accountant'}, 'add', 'invoice', overridesByUser)
+     ROLES.assertCan('employee', 'delete', 'invoice')              بيرمي خطأ بالعربي
+     ROLES.visibleFields('employee', 'delivery')                   من غير cost و profit
+     ROLES.RLS_POLICIES                                            [{table, action, roles}, ...]
+
+   شكل الـoverrides:
+     لكل مستخدم على حدة: { 'u7': { invoice: { delete: false }, expense: { '*': false } } }
+     أو للمستخدم الواحد بس: { invoice: { delete: false } }
+     - {entity: {action: false}} بيلغي حركة واحدة.
+     - {entity: {'*': false}} بيلغي كل الحركات على المستند.
+     - {'*': {action: false}} بيلغي الحركة دي على كل المستندات.
+     - أي قيمة غير false بتتجاهل (true مش بيدّي صلاحية زيادة، عشان مايتفتحش باب escalation).
+     - مفيش إلغاء لحقول معينة، الحقول بتتحدد بالدور.
 
    ملاحظة مهمة للفريق اللي هينفذ الـRLS:
    - الشكل الحالي لقاعدة البيانات في setup/supabase.sql هو جدول واحد gm_state فيه كل الحالة في عمود
@@ -2636,6 +2655,9 @@ if (typeof module !== 'undefined') module.exports = CHEQUE;
      جوه نفس الصف. الجدول تحت هو العقد المطلوب: يا إما الشغل يتقسم لجدول لكل مستند، يا إما
      الحقول المخفية تتشال من الـAPI قبل ما تنزل للعميل. الاتنين ينفعوا، بس لازم واحد منهم يحصل،
      لأن منع الحقول في الشاشة لوحده مش أمان.
+   - RLS_POLICIES هي صلاحيات الدور الافتراضية. إلغاء الكابتن لمستخدم بعينه مش بيتكتب في السياسات،
+     لأنه خاص بشخص مش بدور: لازم يتحقق في الـAPI من جدول إلغاءات للمستخدمين (اقتراح شكله في
+     SUGGESTED_OVERRIDE_TABLE تحت)، وإلا الإلغاء يبقى شكلي.
    - أسامي الحركات هنا هي نفس أسامي الصلاحيات في المصفوفة، ومقابلها في SQL:
      view = SELECT، add = INSERT، edit = UPDATE، delete = DELETE، approve = عملية اعتماد في الـAPI.
 */
@@ -2643,8 +2665,8 @@ var ROLES = (function () {
   'use strict';
 
   /* ---------- الأدوار ---------- */
-  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee' };
-  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف' };
+  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee', VIEWER: 'viewer' };
+  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف', viewer: 'قراءة فقط' };
 
   /* ---------- الحركات ---------- */
   var ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
@@ -2713,47 +2735,38 @@ var ROLES = (function () {
       fields: ['name', 'phone', 'role', 'owner', 'createdAt'] }
   ];
 
-  /* ---------- قواعد الصلاحيات (المصدر) ----------
+  /* ---------- الصلاحيات الافتراضية (المصدر) ----------
      لكل دور: المستند ← الحركات المسموحة. اللي مش مكتوب = ممنوع.
-     '*' يعني كل المستندات. */
+     '*' يعني كل المستندات.
+     الكابتن قال إن المحاسب زي المالك: بياخد أوامره وينفذها، وبيعمل الفواتير والأوامر،
+     وبيشوف الأرباح والتكاليف. فاللي بيقلل صلاحيات حد هو الإلغاء لمستخدم بعينه (overrides)،
+     مش قايمة أقل في الدور نفسه. */
+  var ALL_ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
   var RULES = {
-    /* المدير (الكابتن): كل حاجة، وكل المستندات. */
-    admin: { '*': ['view', 'add', 'edit', 'delete', 'approve'] },
+    admin: { '*': ALL_ACTIONS },
+    accountant: { '*': ALL_ACTIONS },
 
-    /* المحاسب: يشوف ويضيف ويعدّل المستندات المالية.
-       ممنوع عليه: المسح، الاعتماد، المستخدمين، حصة الشريك، وتكاليف وأرباح أي مستند
-       (الإخفاء ده في HIDDEN_FIELDS تحت). المستندات التشغيلية والبيانات الأساسية يشوفها بس. */
-    accountant: {
-      invoice: ['view', 'add', 'edit'],
-      collection: ['view', 'add', 'edit'],
-      supplierPayment: ['view', 'add', 'edit'],
-      expense: ['view', 'add', 'edit'],
-      cheque: ['view', 'add', 'edit'],
-      return: ['view', 'add', 'edit'],
-      salesOrder: ['view'],
-      purchaseOrder: ['view'],
-      grn: ['view'],
-      delivery: ['view'],
-      item: ['view'],
-      partner: ['view', 'add', 'edit']
-    },
-
-    /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم). مفيش تعديل ولا مسح
-       ولا اعتماد، ومفيش أي مستند مالي. */
+    /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم).
+       مفيش تعديل ولا مسح ولا اعتماد، ومفيش أي مستند مالي. */
     employee: {
       salesOrder: ['view', 'add'],
       grn: ['view', 'add'],
       delivery: ['view', 'add']
-    }
+    },
+
+    /* قراءة فقط: يشوف كل المستندات وكل الأرقام، ومابيضيف ولا يعدّل ولا يمسح ولا يعتمد.
+       ومابيشوفش المستخدمين ولا بيعدّل صلاحيات حد. */
+    viewer: { '*': ['view'], user: [] }
   };
 
   /* ---------- الحقول المخفية لكل دور ----------
      الحقول دي بتتشال من الشاشة ومن الطباعة ومن أي تصدير قبل ما تظهر.
-     المحاسب: تكلفة الشراء والربح والهامش (أي رقم مبني عليهم).
-     الموظف: نفس الحاجة، وزود الخزنة والبنك والأرصدة الافتتاحية. */
+     المدير والمحاسب وقراءة فقط بيشوفوا كل حاجة. الموظف بس هو اللي بيتشال منه التكلفة والربح
+     والهامش وأي حقل خزنة أو بنك أو رصيد. «قراءة فقط» معناها يشوف كل حاجة، مش يشوف من غير أرقام. */
   var HIDDEN_FIELDS = {
     admin: [],
-    accountant: ['cost', 'profit', 'margin'],
+    accountant: [],
+    viewer: [],
     employee: ['cost', 'profit', 'margin', 'cash', 'bank', 'cashbox', 'accountBalance', 'opening']
   };
 
@@ -2798,21 +2811,50 @@ var ROLES = (function () {
 
   var MATRIX = expand();
 
+  /* ---------- الإلغاءات ----------
+     {entity: {action: false}} أو {entity: {'*': false}} أو {'*': {action: false}}.
+     القيمة لازم تكون false بالظبط، أي حاجة تانية بتتجاهل. */
+  function revoked(overrides, entity, action) {
+    if (!overrides || typeof overrides !== 'object') return false;
+    var rows = [overrides[entity], overrides['*']];
+    for (var i = 0; i < rows.length; i++) {
+      var o = rows[i];
+      if (!o || typeof o !== 'object') continue;
+      if (o[action] === false) return true;
+      if (o['*'] === false) return true;
+    }
+    return false;
+  }
+
   /* ---------- can ----------
-     true لو الدور مسموح له يعمل الحركة على المستند. أي مدخل مش معروف = false. */
-  function can(role, action, entity) {
+     true لو الدور مسموح له يعمل الحركة على المستند، وبعد كده الـoverrides ممكن تلغيها.
+     أي مدخل مش معروف = false. */
+  function can(role, action, entity, overrides) {
     var r = MATRIX[role];
     if (!r) return false;
     var e = r[entity];
     if (!e) return false;
     if (ACTIONS.indexOf(action) < 0) return false;
-    return e[action] === true;
+    if (e[action] !== true) return false;
+    if (revoked(overrides, entity, action)) return false;
+    return true;
+  }
+
+  /* ---------- canFor ----------
+     نفس can، بس بتاخد المستخدم {id, role} وخريطة الإلغاءات لكل المستخدمين
+     بالشكل {userId: {entity: {action: false}}}. */
+  function canFor(user, action, entity, overridesByUser) {
+    if (!user || typeof user !== 'object') return false;
+    var id = user.id != null ? user.id : user.userId;
+    var ov = (overridesByUser && id != null && typeof overridesByUser === 'object')
+      ? overridesByUser[id] : null;
+    return can(user.role, action, entity, ov);
   }
 
   /* ---------- سبب الرفض بالعربي ---------- */
-  function refusal(role, action, entity) {
+  function refusal(role, action, entity, overrides) {
     if (!ROLE_NAMES[role]) {
-      return 'الدور «' + String(role) + '» مش معروف. الأدوار الموجودة: مدير (admin)، محاسب (accountant)، موظف (employee).';
+      return 'الدور «' + String(role) + '» مش معروف. الأدوار الموجودة: مدير (admin)، محاسب (accountant)، موظف (employee)، قراءة فقط (viewer).';
     }
     if (ACTIONS.indexOf(action) < 0) {
       return 'الحركة «' + String(action) + '» مش معروفة. الحركات: view (يشوف)، add (يضيف)، edit (يعدّل)، delete (يمسح)، approve (يعتمد).';
@@ -2820,46 +2862,50 @@ var ROLES = (function () {
     if (!entityOf(entity)) {
       return 'نوع المستند «' + String(entity) + '» مش معروف للصلاحيات.';
     }
+    if (revoked(overrides, entity, action)) {
+      return 'ممنوع: الصلاحية دي ملغية للمستخدم ده. ' + ROLE_NAMES[role] + ' مش مسموح له ' + ACTION_AR[action] + ' ' + entityName(entity) + ' (' + entity + ').';
+    }
     return 'ممنوع: ' + ROLE_NAMES[role] + ' مش مسموح له ' + ACTION_AR[action] + ' ' + entityName(entity) + ' (' + entity + ').';
   }
 
   /* ---------- assertCan ----------
      بيرجع true لو مسموح، وبيرمي Error برسالة عربية مفهومة لو ممنوع. */
-  function assertCan(role, action, entity) {
-    if (can(role, action, entity)) return true;
-    throw new Error(refusal(role, action, entity));
+  function assertCan(role, action, entity, overrides) {
+    if (can(role, action, entity, overrides)) return true;
+    throw new Error(refusal(role, action, entity, overrides));
   }
 
   /* ---------- visibleFields ----------
      الحقول اللي تظهر للدور في المستند ده. المستند الممنوع أو المجهول بيرجع []. */
-  function visibleFields(role, entity) {
+  function visibleFields(role, entity, overrides) {
     var e = entityOf(entity);
     if (!e || !MATRIX[role]) return [];
-    if (!can(role, 'view', entity)) return [];
+    if (!can(role, 'view', entity, overrides)) return [];
     var hidden = HIDDEN_FIELDS[role] || [];
     return e.fields.filter(function (f) { return hidden.indexOf(f) < 0; });
   }
-  function hiddenFields(role, entity) {
+  function hiddenFields(role, entity, overrides) {
     var all = (entityOf(entity) || { fields: [] }).fields;
-    var vis = visibleFields(role, entity);
+    var vis = visibleFields(role, entity, overrides);
     return all.filter(function (f) { return vis.indexOf(f) < 0; });
   }
-  function isFieldVisible(role, entity, field) {
-    return visibleFields(role, entity).indexOf(field) >= 0;
+  function isFieldVisible(role, entity, field, overrides) {
+    return visibleFields(role, entity, overrides).indexOf(field) >= 0;
   }
 
   /* ---------- استعلامات مساعدة للشاشات ---------- */
-  function actionsFor(role, entity) {
-    return ACTIONS.filter(function (a) { return can(role, a, entity); });
+  function actionsFor(role, entity, overrides) {
+    return ACTIONS.filter(function (a) { return can(role, a, entity, overrides); });
   }
-  function entitiesFor(role, action) {
-    return ENTITIES.filter(function (e) { return can(role, action, e.key); })
+  function entitiesFor(role, action, overrides) {
+    return ENTITIES.filter(function (e) { return can(role, action, e.key, overrides); })
       .map(function (e) { return e.key; });
   }
   function entities() { return JSON.parse(JSON.stringify(ENTITIES)); }
 
   /* ---------- جدول سياسات قاعدة البيانات ----------
-     {table, action, roles} لكل جدول وحركة. بيتولّد من MATRIX، فمستحيل يختلف معاها. */
+     {table, action, roles} لكل جدول وحركة. بيتولّد من MATRIX، فمستحيل يختلف معاها.
+     ده صلاحيات الدور الافتراضية، من غير إلغاءات المستخدمين. */
   function buildPolicies() {
     var out = [];
     ENTITIES.forEach(function (e) {
@@ -2882,6 +2928,30 @@ var ROLES = (function () {
   }
   function tableOf(entity) { var e = entityOf(entity); return e ? e.table : null; }
 
+  /* ---------- اقتراح لتنفيذ إلغاءات المستخدمين ----------
+     مش متنفذ هنا (الوحدة مابتلمسش قاعدة بيانات). ده الشكل اللي الـAPI يقدر يقرأ منه
+     قبل ما يسمح بحركة: صف لكل إلغاء، وغياب الصف = مسموح. */
+  var SUGGESTED_OVERRIDE_TABLE = {
+    name: 'user_permissions',
+    columns: ['user_id', 'entity', 'action', 'allowed'],
+    note: 'صف واحد لكل إلغاء (allowed = false). مفيش صف = الدور على أصله. الـAPI بيقرأ الجدول ده قبل كل حركة.'
+  };
+
+  /* ---------- اقتراح تحويل الأدوار القديمة ----------
+     التطبيق الحالي فيه أدوار قديمة (store, sales, dataentry, viewer, partner, accountant, admin).
+     الوحدة دي مابتقبلش غير الأربعة اللي فوق، فالدور القديم لازم يتحول قبل ما المستخدم يدخل.
+     الجدول ده اقتراح للبنّاء، مش متنفذ هنا، ومابيأثرش على can: أي دور مش من الأربعة بيترفض.
+     أهم نقطة: viewer القديم و partner القديم مينفعش يتحولوا لمحاسب، لأن المحاسب بقى زي المالك. */
+  var SUGGESTED_LEGACY_MAP = {
+    admin: 'admin',
+    accountant: 'accountant',
+    store: 'employee',
+    sales: 'employee',
+    dataentry: 'employee',
+    viewer: 'viewer',
+    partner: 'viewer'
+  };
+
   return {
     ROLE: ROLE,
     roleNames: ROLE_NAMES,
@@ -2895,6 +2965,7 @@ var ROLES = (function () {
     matrix: MATRIX,
     hiddenFields: hiddenFields,
     can: can,
+    canFor: canFor,
     assertCan: assertCan,
     refusal: refusal,
     visibleFields: visibleFields,
@@ -2902,7 +2973,9 @@ var ROLES = (function () {
     actionsFor: actionsFor,
     entitiesFor: entitiesFor,
     RLS_POLICIES: RLS_POLICIES,
-    policyFor: policyFor
+    policyFor: policyFor,
+    SUGGESTED_OVERRIDE_TABLE: SUGGESTED_OVERRIDE_TABLE,
+    SUGGESTED_LEGACY_MAP: SUGGESTED_LEGACY_MAP
   };
 })();
 if (typeof module !== 'undefined') module.exports = ROLES;
@@ -3284,6 +3357,1695 @@ var ANALYTICS = (function () {
   };
 })();
 if (typeof module !== 'undefined') module.exports = ANALYTICS;
+/* GHONEIM METAL — وحدة الجرد الفعلي (no DOM، ومن غير أي أثر على الدفتر اللي بيدخل).
+   كل دالة بتاخد الدفتر وبترجّع نتيجة جديدة: {ok: ...} أو {error: ...}.
+   الدفتر الأصلي مابيتلمسش خالص — اللي بيتغيّر بيبقى في نسخة جديدة بترجع في .book
+
+   الفكرة الأساسية: الجرد مش مستند، الجرد «جلسة» بتتفتح على مخزن واحد:
+   بنود متوقعة (اللي في الدفتر) + كميات فعلية بتتكتب بإيد اللي عدّ.
+   الفرق = الفعلي − المتوقع، وبيتقسم زيادة / نقص / مطابق.
+   الاعتماد بس هو اللي بيحرّك المخزن: لكل بند فيه فرق بيتسجل حركة تسوية من نوع stocktake
+   على نفس مستند الجرد اللي رقمه زي رقم الجلسة (ST-00001) — نفس نوع الحركة اللي شاشة
+   «الجرد المستقل» بتقراه في البرنامج.
+   قيمة الفرق بتتحسب بسعر التكلفة FIFO: النقص بيتقيّم بتكلفة اللوطات اللي اتصرفت فعلاً
+   (الأقدم الأول)، والزيادة بتكلفة المخزن الحالية (متوسط اللوطات الباقية).
+   الجلسة بعد الاعتماد مابتتعدلش خالص، والعكس بيسجّل حركة عكسية مربوطة بالحركة الأصلية
+   (ofMoveId) زي باقي البرنامج — مفيش مسح لأي حركة ولا مستند. */
+var STOCKTAKE = (function () {
+  var GMlib = (typeof module !== 'undefined' && module.exports) ? require('./logic.js')
+    : (typeof GM !== 'undefined' ? GM : null);
+
+  var STATUS = { open: 'open', closed: 'closed', reversed: 'reversed' };
+  var STATUS_AR = { open: 'مفتوحة', closed: 'مقفولة ومعتمدة', reversed: 'معكوسة' };
+  var STATE = { pending: 'pending', increase: 'increase', shortage: 'shortage', match: 'match' };
+  var STATE_AR = { pending: 'لسه ما اتعدّش', increase: 'زيادة', shortage: 'نقص', match: 'مطابق' };
+
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function num(n) { var v = Number(n); return isFinite(v) ? v : 0; }
+  /* الكميات بتتقارن وتتسجل بـ 4 خانات عشرية عشان كسور الكيلو ماتطلعش فروق وهمية */
+  function qty(n) { var v = Number(n); return isFinite(v) ? Math.round(v * 10000) / 10000 : 0; }
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+  function nowISO() { return new Date().toISOString(); }
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function isDate(s) {
+    return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+  }
+  function isCounted(l) { return l && l.counted !== null && l.counted !== undefined; }
+
+  function whOf(book, whId) {
+    return ((book && book.whs) || []).filter(function (w) { return w.id === whId; })[0] || null;
+  }
+  function itemOf(book, itemId) {
+    return ((book && book.items) || []).filter(function (i) { return i.id === itemId; })[0] || null;
+  }
+  function findSession(book, id) {
+    return ((book && book.stocktakes) || []).filter(function (s) { return s.id === id; })[0] || null;
+  }
+
+  /* نسخة جديدة من الدفتر فيها مكان الجرد — الدفتر اللي بيدخل مابيتغيّرش */
+  function bookWithStocktakes(book) {
+    var nb = clone(book) || GMlib.emptyDB();
+    if (!(nb.stocktakes instanceof Array)) nb.stocktakes = [];
+    if (!nb.seq) nb.seq = {};
+    if (!(nb.seq.ST >= 0)) nb.seq.ST = 0;
+    return nb;
+  }
+  function emptyBook(startDate) {
+    var nb = GMlib.emptyDB(startDate);
+    nb.stocktakes = [];
+    nb.seq.ST = 0;
+    return nb;
+  }
+
+  /* قيمة الفرق بسعر التكلفة FIFO — موجب = زيادة في قيمة المخزن، سالب = نقص */
+  function diffValue(nb, itemId, whId, diff) {
+    if (diff > 1e-9) {
+      var c = num(GMlib.avgCostIn(nb, itemId, whId));
+      return { unit: r2(c), value: r2(c * diff) };
+    }
+    if (diff < -1e-9) {
+      var need = -diff;
+      var fp = GMlib.fifoPortions(nb, itemId, need, whId);
+      var val = num(fp.total);
+      /* لو اللوطات مش مكفية (مخزن بالسالب) الباقي بيتقيّم بمتوسط المخزن */
+      if (num(fp.short) > 1e-9) val += num(fp.short) * num(GMlib.avgCostIn(nb, itemId, whId));
+      return { unit: need > 0 ? r2(val / need) : 0, value: -r2(val) };
+    }
+    return { unit: 0, value: 0 };
+  }
+
+  /* ---------- فتح جلسة جرد ---------- */
+  function startStocktake(book, data) {
+    if (!book || !(book.items instanceof Array) || !(book.whs instanceof Array)) return { error: 'الدفتر غير صالح' };
+    var d = data || {};
+    var wh = whOf(book, d.whId);
+    if (!wh) return { error: 'المخزن مش موجود — اختار المخزن اللي بيتجرد' };
+    var already = ((book.stocktakes) || []).filter(function (s) {
+      return s.status === STATUS.open && s.whId === wh.id;
+    })[0];
+    if (already) return { error: 'فيه جلسة جرد مفتوحة على ' + wh.name + ' (' + already.no + ') — اقفلها الأول' };
+    var date = d.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ الجرد لازم يكون بصيغة YYYY-MM-DD' };
+
+    var nb = bookWithStocktakes(book);
+    var wanted = null;
+    if (d.itemIds instanceof Array && d.itemIds.length) {
+      wanted = [];
+      for (var i = 0; i < d.itemIds.length; i++) {
+        var id = String(d.itemIds[i] == null ? '' : d.itemIds[i]).trim();
+        if (!id || wanted.indexOf(id) >= 0) continue;
+        if (!itemOf(nb, id)) return { error: 'الصنف مش موجود في المخزن: ' + id };
+        wanted.push(id);
+      }
+      if (!wanted.length) return { error: 'اختار بند واحد على الأقل للجرد' };
+    }
+    var items = nb.items.filter(function (it) {
+      if (wanted && wanted.indexOf(it.id) < 0) return false;
+      if (GMlib.isSet(it)) return false;              /* الطقم بيتجرد بقطعه */
+      return true;
+    });
+    if (!items.length) {
+      return { error: 'مفيش أصناف تتجرد في ' + wh.name + ' — الطقم بيتجرد بقطعه مش كطقم' };
+    }
+
+    var s = {
+      id: GMlib.uid('s'), no: GMlib.nextNo(nb, 'ST'),
+      whId: wh.id, whName: wh.name, date: date,
+      status: STATUS.open, partial: !!wanted,
+      note: String(d.note || '').trim(), createdAt: nowISO(),
+      lines: items.map(function (it) {
+        return {
+          itemId: it.id, itemName: it.name || '', unit: it.unit || '',
+          expected: qty(GMlib.physical(nb, it.id, wh.id)),
+          counted: null, diff: 0, state: STATE.pending, cost: 0, value: 0
+        };
+      })
+    };
+    nb.stocktakes.push(s);
+    GMlib.log(nb, 'فتح جرد', s.no + ' — ' + wh.name + ' — ' + s.lines.length + ' بند');
+    return { ok: s, book: nb };
+  }
+
+  /* ---------- كتابة العد الفعلي لبند ---------- */
+  function setCount(book, sessionId, itemId, counted, data) {
+    var d = data || {};
+    var nb = bookWithStocktakes(book);
+    var s = findSession(nb, sessionId);
+    if (!s) return { error: 'جلسة الجرد مش موجودة' };
+    if (s.status === STATUS.closed) return { error: 'الجلسة ' + s.no + ' مقفولة ومعتمدة — مينفعش تتعدل' };
+    if (s.status === STATUS.reversed) return { error: 'الجلسة ' + s.no + ' معكوسة — اعمل جلسة جرد جديدة' };
+    var ln = (s.lines || []).filter(function (l) { return l.itemId === itemId; })[0];
+    if (!ln) return { error: 'البند مش في جلسة الجرد — الصنف مش موجود في المخزن أو مش متختار في الجرد ده' };
+    if (counted === null || counted === undefined || counted === '') return { error: 'اكتب الكمية الفعلية' };
+    var c = Number(counted);
+    if (!isFinite(c)) return { error: 'الكمية الفعلية لازم تكون رقم' };
+    if (c < 0) return { error: 'الكمية الفعلية مينفعش تكون سالبة' };
+    var it = itemOf(nb, ln.itemId);
+    if (!it) return { error: 'الصنف ' + (ln.itemName || ln.itemId) + ' اتشال من البرنامج — الجلسة محتاجة مراجعة' };
+
+    var exp = qty(GMlib.physical(nb, ln.itemId, s.whId));
+    var diff = qty(qty(c) - exp);
+    var val = diffValue(nb, ln.itemId, s.whId, diff);
+    ln.itemName = it.name || ln.itemName;
+    ln.unit = it.unit || ln.unit || '';
+    ln.expected = exp;
+    ln.counted = qty(c);
+    ln.diff = diff;
+    ln.state = diff > 0 ? STATE.increase : (diff < 0 ? STATE.shortage : STATE.match);
+    ln.cost = val.unit;
+    ln.value = val.value;
+    ln.countedAt = nowISO();
+    ln.note = String(d.note || '').trim();
+    s.updatedAt = nowISO();
+    return { ok: ln, book: nb };
+  }
+
+  /* ---------- اعتماد الجرد: هنا بس المخزن بيتحرك ---------- */
+  function closeStocktake(book, sessionId, data) {
+    var d = data || {};
+    var nb = bookWithStocktakes(book);
+    var s = findSession(nb, sessionId);
+    if (!s) return { error: 'جلسة الجرد مش موجودة' };
+    if (s.status === STATUS.closed) return { error: 'الجلسة ' + s.no + ' معتمدة بالفعل — مينفعش تتعتمد مرتين' };
+    if (s.status === STATUS.reversed) return { error: 'الجلسة ' + s.no + ' معكوسة — اعمل جلسة جرد جديدة' };
+    var countedLines = (s.lines || []).filter(isCounted);
+    if (!countedLines.length) return { error: 'مفيش أي بند متعد في الجلسة — اكتب الكميات الفعلية الأول' };
+    var date = d.date || s.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ الاعتماد لازم يكون بصيغة YYYY-MM-DD' };
+    var missing = countedLines.filter(function (l) { return !itemOf(nb, l.itemId); })[0];
+    if (missing) return { error: 'الصنف ' + (missing.itemName || missing.itemId) + ' اتشال من البرنامج — الجلسة محتاجة مراجعة' };
+
+    var doc = {
+      id: GMlib.uid('d'), kind: 'stocktake', no: s.no, date: date,
+      whId: s.whId, whName: s.whName, sessionId: s.id,
+      note: String(d.note || s.note || '').trim(),
+      status: 'posted', lines: [], totalValue: 0
+    };
+    var totalValue = 0, moved = 0;
+    countedLines.forEach(function (l) {
+      var before = qty(GMlib.physical(nb, l.itemId, s.whId));
+      var diff = qty(qty(l.counted) - before);
+      var val = diffValue(nb, l.itemId, s.whId, diff);
+      /* لو المخزن اتحرك بين العد والاعتماد، الفرق المحسوب هو الفرق الحقيقي دلوقتي،
+         واللي العدّ شافه بيتسجل في expectedAtCount عشان يبان في المراجعة */
+      if (qty(l.expected) !== before) { l.expectedAtCount = qty(l.expected); l.stale = true; }
+      else { l.expectedAtCount = null; l.stale = false; }
+      l.expected = before;
+      l.diff = diff;
+      l.state = diff > 0 ? STATE.increase : (diff < 0 ? STATE.shortage : STATE.match);
+      l.cost = val.unit;
+      l.value = val.value;
+      doc.lines.push({
+        itemId: l.itemId, itemName: l.itemName || '', unit: l.unit || '',
+        counted: qty(l.counted), before: before, diff: diff, cost: val.unit, value: val.value
+      });
+      totalValue = r2(totalValue + val.value);
+      if (diff !== 0) {
+        GMlib.addMove(nb, {
+          itemId: l.itemId, whId: s.whId, qty: diff, cost: val.unit,
+          kind: 'stocktake', docId: doc.id, docNo: doc.no, sessionId: s.id, date: date
+        });
+        moved++;
+      }
+    });
+    doc.totalValue = totalValue;
+    doc.movedLines = moved;
+    nb.docs.push(doc);
+
+    s.status = STATUS.closed;
+    s.closedAt = nowISO();
+    s.docId = doc.id;
+    s.docNo = doc.no;
+    s.docDate = date;
+    s.totals = totalsOfRows(rowsOf(s));
+    GMlib.log(nb, 'اعتماد جرد', doc.no + ' — ' + s.whName + ' — ' + moved + ' بند بفرق — قيمة ' + GMlib.money(totalValue));
+    return { ok: { session: s, doc: doc }, book: nb };
+  }
+
+  /* ---------- عكس جرد معتمد: حركة عكسية مربوطة بالأصل، مفيش مسح ---------- */
+  function reverseStocktake(book, sessionId, data) {
+    var d = data || {};
+    var nb = bookWithStocktakes(book);
+    var s = findSession(nb, sessionId);
+    if (!s) return { error: 'جلسة الجرد مش موجودة' };
+    if (s.status === STATUS.reversed) return { error: 'الجلسة ' + s.no + ' معكوسة بالفعل' };
+    if (s.status !== STATUS.closed) return { error: 'الجلسة ' + s.no + ' لسه مفتوحة — مفيش جرد معتمد يتعكس' };
+    var doc = ((nb.docs) || []).filter(function (x) { return x.id === s.docId; })[0];
+    if (!doc) return { error: 'مستند الجرد ' + (s.docNo || '') + ' مش موجود في الدفتر' };
+    if (doc.reversed) return { error: 'مستند الجرد ' + doc.no + ' معكوس بالفعل' };
+    var date = d.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ العكس لازم يكون بصيغة YYYY-MM-DD' };
+    var reason = String(d.reason || '').trim();
+    var moves = ((nb.moves) || []).filter(function (m) {
+      return m.docId === doc.id && m.kind !== 'reversal';
+    });
+    if (!moves.length) return { error: 'مستند الجرد ' + doc.no + ' ملهوش حركات مخزون تتعكس' };
+
+    var n = 0;
+    moves.forEach(function (m) {
+      GMlib.addMove(nb, {
+        itemId: m.itemId, whId: m.whId, qty: -num(m.qty), cost: num(m.cost),
+        kind: 'reversal', docId: doc.id, docNo: 'عكس ' + doc.no, ofMoveId: m.id, date: date
+      });
+      n++;
+    });
+    doc.reversed = true;
+    doc.reversedAt = nowISO();
+    doc.reason = reason || 'عكس جرد';
+    s.status = STATUS.reversed;
+    s.reversedAt = doc.reversedAt;
+    s.reverseReason = reason;
+    GMlib.log(nb, 'عكس جرد', doc.no + ' — ' + s.whName + ' — ' + n + ' حركة' + (reason ? ' — ' + reason : ''));
+    return { ok: { session: s, doc: doc, reversalMoves: n }, book: nb };
+  }
+
+  /* ---------- قراءة ---------- */
+  function rowsOf(s) {
+    return ((s && s.lines) || []).map(function (l) {
+      var st = l.state || STATE.pending;
+      return {
+        itemId: l.itemId, itemName: l.itemName || '', unit: l.unit || '',
+        expected: qty(l.expected),
+        counted: isCounted(l) ? qty(l.counted) : null,
+        diff: qty(l.diff), state: st, stateAr: STATE_AR[st] || '',
+        cost: num(l.cost), value: num(l.value),
+        stale: !!l.stale, expectedAtCount: (l.expectedAtCount === undefined ? null : l.expectedAtCount)
+      };
+    });
+  }
+
+  function totalsOfRows(rows) {
+    var t = { counted: 0, uncounted: 0, increase: 0, shortage: 0, match: 0,
+      increaseQty: 0, shortageQty: 0, diffQty: 0, value: 0 };
+    rows.forEach(function (r) {
+      if (r.counted === null || r.counted === undefined) { t.uncounted++; return; }
+      t.counted++;
+      if (r.state === STATE.increase) { t.increase++; t.increaseQty = qty(t.increaseQty + r.diff); }
+      else if (r.state === STATE.shortage) { t.shortage++; t.shortageQty = qty(t.shortageQty + r.diff); }
+      else t.match++;
+      t.diffQty = qty(t.diffQty + num(r.diff));
+      t.value = r2(t.value + num(r.value));
+    });
+    return t;
+  }
+
+  function stocktakeById(book, id) {
+    var s = findSession(book, id);
+    return s ? clone(s) : null;
+  }
+
+  /* ملخّص جلسة واحدة، أو ملخّص كل الجلسات لو مفيش رقم جلسة */
+  function stocktakeSummary(book, sessionId) {
+    if (!sessionId) {
+      var all = (book && book.stocktakes) || [];
+      var byStatus = {};
+      Object.keys(STATUS).forEach(function (k) {
+        var inS = all.filter(function (s) { return s.status === k; });
+        var t = totalsOfRows(rowsOfAll(inS));
+        byStatus[k] = { key: k, label: STATUS_AR[k], count: inS.length,
+          lines: t.counted, increase: t.increase, shortage: t.shortage, match: t.match, value: t.value };
+      });
+      var tAll = totalsOfRows(rowsOfAll(all));
+      return {
+        sessions: all.length, byStatus: byStatus,
+        totals: { counted: tAll.counted, increase: tAll.increase, shortage: tAll.shortage,
+          match: tAll.match, increaseQty: tAll.increaseQty, shortageQty: tAll.shortageQty,
+          diffQty: tAll.diffQty, value: tAll.value }
+      };
+    }
+    var s = findSession(book, sessionId);
+    if (!s) return { error: 'جلسة الجرد مش موجودة' };
+    var rows = rowsOf(s);
+    var t = totalsOfRows(rows);
+    return {
+      id: s.id, no: s.no, whId: s.whId, whName: s.whName,
+      status: s.status, statusAr: STATUS_AR[s.status] || '',
+      date: s.date, partial: !!s.partial, note: s.note || '',
+      createdAt: s.createdAt, closedAt: s.closedAt || '',
+      docId: s.docId || '', docNo: s.docNo || '', reversedAt: s.reversedAt || '',
+      lines: { total: rows.length, counted: t.counted, uncounted: t.uncounted,
+        increase: t.increase, shortage: t.shortage, match: t.match },
+      totals: { increaseQty: t.increaseQty, shortageQty: t.shortageQty, diffQty: t.diffQty, value: t.value },
+      rows: rows,
+      increases: rows.filter(function (r) { return r.state === STATE.increase; }),
+      shortages: rows.filter(function (r) { return r.state === STATE.shortage; }),
+      matches: rows.filter(function (r) { return r.state === STATE.match; })
+    };
+  }
+  function rowsOfAll(sessions) {
+    var out = [];
+    (sessions || []).forEach(function (s) { out = out.concat(rowsOf(s)); });
+    return out;
+  }
+
+  function listStocktakes(book, filter) {
+    var f = filter || {};
+    var rows = ((book && book.stocktakes) || []).filter(function (s) {
+      if (f.status && s.status !== f.status) return false;
+      if (f.whId && s.whId !== f.whId) return false;
+      if (f.from && s.date < f.from) return false;
+      if (f.to && s.date > f.to) return false;
+      return true;
+    });
+    rows.sort(function (a, b) { return a.no < b.no ? 1 : a.no > b.no ? -1 : 0; });
+    return rows.map(function (s) {
+      var t = totalsOfRows(rowsOf(s));
+      return {
+        id: s.id, no: s.no, whId: s.whId, whName: s.whName, date: s.date,
+        status: s.status, statusAr: STATUS_AR[s.status] || '', partial: !!s.partial,
+        lines: (s.lines || []).length, counted: t.counted,
+        increase: t.increase, shortage: t.shortage, match: t.match,
+        value: t.value, docNo: s.docNo || '', closedAt: s.closedAt || ''
+      };
+    });
+  }
+
+  return {
+    STATUS: STATUS, STATUS_AR: STATUS_AR, STATE: STATE, STATE_AR: STATE_AR,
+    emptyBook: emptyBook, bookWithStocktakes: bookWithStocktakes,
+    startStocktake: startStocktake, setCount: setCount,
+    closeStocktake: closeStocktake, reverseStocktake: reverseStocktake,
+    stocktakeSummary: stocktakeSummary, listStocktakes: listStocktakes,
+    stocktakeById: stocktakeById, diffValue: diffValue,
+    isDate: isDate, r2: r2, qty: qty
+  };
+})();
+if (typeof module !== 'undefined') module.exports = STOCKTAKE;
+/* GHONEIM METAL — وحدة «التنبيهات» (ملف مستقل: من غير DOM، ومن غير localStorage،
+   ومابيلمسش الدفتر اللي بيدخل خالص — قراءة بس).
+
+   الفكرة: الكابتن بيفتح البرنامج الصبح ومش عارف يبدأ منين. الدالة الوحيدة هنا
+   بتلف على الدفتر كله مرة واحدة وترجّع قايمة تنبيهات مرتبة بالأهمية:
+     danger = حاجة محتاجة تصرف النهاردة (صنف خلص، خزنة سالبة، متأخرات، فرق في المدقق)
+     warn   = حاجة هتقلب مشكلة لو سبتها (صنف تحت الحد، مورد مستحق، شيك صادر، مستند واقف)
+     info   = معلومة محتاجة متابعة (مورد هيستحق قريب)
+
+   التوقيع:
+     ALERTS.computeAlerts(book, opts) → [{ id, level, title, detail, refType, refId, amount }]
+     opts: { today, overdueDays, dueSoonDays, staleDays }
+       today       تاريخ «النهاردة» بصيغة YYYY-MM-DD (افتراضي: تاريخ الجهاز)
+       overdueDays متأخرات العميل اللي أقدم من كذا يوم تبقى تنبيه (افتراضي 30)
+       dueSoonDays المورد المستحق خلال كذا يوم يبقى تنبيه (افتراضي 7)
+       staleDays   صفقة أو مستند مفتوح من أكتر من كذا يوم يبقى تنبيه (افتراضي 14)
+
+   قواعد ثابتة:
+   - كل دالة نقية: مفيش أي تعديل على الدفتر ولا حفظ ولا حالة داخلية.
+   - الأرقام كلها من نفس دوال logic.js (GM.docTotal / GM.partnerBalance / GM.accountBalance)
+     عشان التنبيه مايقولش رقم غير اللي في الشاشات.
+   - استحقاق مستندات الطرف = d.dueDate، وإلا تاريخ المستند + مدة سداد الطرف
+     (partner.termsDays أو partner.creditDays)، ونفس توزيع السداد أول بأول بتاع aging.js:
+     التحصيل/الدفعة اللي عليها رقم مستند بتتحسب على المستند ده الأول، والباقي على الأقدم.
+     (المنطق ده مكتوب هنا بنفسه عشان الملف يشتغل لوحده من غير ما يعتمد على ترتيب التحميل.)
+   - «خلص من المخزن» = رصيد فعلي صفر أو أقل، والصنف ده اتحرك قبل كده أو ليه حد طلب.
+     صنف جديد ماتحركش خالص ومش متسجل له حد مش تنبيه — ده صنف لسه مااتعاملش.
+   - amount مبلغ بالجنيه، وتنبيهات المخزون مالهاش مبلغ فـ amount = 0 (الكميات في detail).
+   - لو audit.js محمّل بيتشغّل تلقائياً؛ لأي سبب عايز تقفله: opts.audit = false.
+   - لو الدفتر فاضي أو مش صالح بترجّع قايمة فاضية، مش خطأ. */
+var ALERTS = (function () {
+  'use strict';
+
+  var GMlib = (typeof module !== 'undefined' && module.exports) ? require('./logic.js')
+    : (typeof GM !== 'undefined' ? GM : null);
+  var AUDITlib = null;
+  if (typeof module !== 'undefined' && module.exports) {
+    try { AUDITlib = require('./audit.js'); } catch (e) { AUDITlib = null; }
+  } else if (typeof GM_AUDIT !== 'undefined') {
+    AUDITlib = GM_AUDIT;
+  }
+
+  var DEFAULTS = { overdueDays: 30, dueSoonDays: 7, staleDays: 14, chequeDays: 7 };
+
+  /* ترتيب المستويات: الأصغر أول */
+  var LEVEL_RANK = { danger: 0, warn: 1, info: 2 };
+
+  /* شرائط داخل المستوى الواحد: الرقم الأكبر بيطلع الأول */
+  var BAND = {
+    danger: { outOfStock: 500, negativeAccount: 400, audit: 300, customerOverdue: 200, chequeOverdue: 100 },
+    warn: { belowMin: 500, supplierOverdue: 400, chequeSoon: 300, staleDeal: 200, staleDoc: 100 },
+    info: { supplierSoon: 500 }
+  };
+
+  var DOC_OPEN_KINDS = ['purchase', 'sale', 'production'];
+  var DOC_OPEN_STATUS = ['open', 'partial', 'draft'];
+
+  /* ---------- أدوات صغيرة (نفس أسلوب cheques.js) ---------- */
+  function num(n) { var v = Number(n); return isFinite(v) ? v : 0; }
+  function r2(n) { return Math.round(num(n) * 100) / 100; }
+  function str(s) { return String(s == null ? '' : s).trim(); }
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function isDate(s) {
+    return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+  }
+  function addDays(s, n) {
+    var d = new Date(s + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + num(n));
+    return d.toISOString().slice(0, 10);
+  }
+  /* عدد الأيام من a لـ b: موجب = b بعد a */
+  function daysBetween(a, b) {
+    return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+  }
+  function money(n) { return GMlib.money(n); }
+  function fmt(n) { return GMlib.fmt(n); }
+  function pick(v, dflt) {
+    if (v == null || v === '') return dflt;
+    var n = Number(v);
+    return isFinite(n) && n >= 0 ? n : dflt;
+  }
+  function kindAr(k) { return GMlib.kindAr ? GMlib.kindAr(k) : k; }
+  function arr(v) { return v instanceof Array ? v : []; }
+
+  /* ---------- مستحقات طرف واحد (نفس قاعدة aging.js) ---------- */
+  /* مساهمة المستند في رصيد الطرف: موجب = على الطرف، سالب = ليه */
+  function contribution(d) {
+    var t = r2(GMlib.docTotal(d));
+    if (d.kind === 'grn') return -t;
+    if (d.kind === 'invoice') return t;
+    if (d.kind === 'receipt') return -t;
+    if (d.kind === 'payment') return t;
+    if (d.kind === 'ret') return d.dir === 'out' ? t : -t;
+    return 0;
+  }
+  function byDate(a, b) {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    if (a.no !== b.no) return a.no < b.no ? -1 : 1;
+    return 0;
+  }
+  /* السداد أول بأول: الأقدم بيتسدد الأول، والتحصيل اللي عليه رقم مستند بيخصه الأول */
+  function allocate(charges, credits) {
+    charges.sort(byDate);
+    charges.forEach(function (c) { c.remaining = c.amount; });
+    credits.sort(byDate);
+    credits.forEach(function (cr) {
+      var left = cr.amount, i, j;
+      if (cr.ref) {
+        for (i = 0; i < charges.length; i++) {
+          if (charges[i].no !== cr.ref || charges[i].remaining <= 1e-9) continue;
+          var t1 = Math.min(charges[i].remaining, left);
+          charges[i].remaining = r2(charges[i].remaining - t1);
+          left = r2(left - t1);
+          break;
+        }
+      }
+      for (j = 0; j < charges.length && left > 1e-9; j++) {
+        if (charges[j].remaining <= 1e-9) continue;
+        var t2 = Math.min(charges[j].remaining, left);
+        charges[j].remaining = r2(charges[j].remaining - t2);
+        left = r2(left - t2);
+      }
+    });
+    return charges;
+  }
+  function termsFor(p) {
+    var v = (p && p.termsDays != null && p.termsDays !== '') ? p.termsDays
+      : ((p && p.creditDays != null && p.creditDays !== '') ? p.creditDays : 0);
+    v = num(v);
+    return v > 0 ? Math.round(v) : 0;
+  }
+  /* مستحقات الطرف المفتوحة، ومعاها تاريخ الاستحقاق وكام يوم فات */
+  function openItemsFor(book, p, today) {
+    var side = (p && p.kind === 'supplier') ? 'supplier' : 'customer';
+    var terms = termsFor(p);
+    var charges = [], credits = [];
+    arr(book.docs).forEach(function (d) {
+      if (!d || d.reversed) return;
+      if (d.partnerId !== p.id) return;
+      var c = contribution(d);
+      if (!c) return;
+      var owed = side === 'supplier' ? -c : c;
+      if (owed > 0) {
+        charges.push({ docId: d.id, no: str(d.no), kind: d.kind, date: str(d.date),
+          dueDate: str(d.dueDate), amount: r2(owed), remaining: 0, daysLate: 0 });
+      } else if (owed < 0) {
+        credits.push({ docId: d.id, no: str(d.no), date: str(d.date), ref: str(d.ref), amount: r2(-owed) });
+      }
+    });
+    allocate(charges, credits);
+    return charges.filter(function (c) {
+      if (c.remaining <= 0.004) return false;
+      if (!isDate(c.dueDate)) c.dueDate = isDate(c.date) ? addDays(c.date, terms) : today;
+      c.daysLate = daysBetween(c.dueDate, today);        /* موجب = فات استحقاقه */
+      return true;
+    });
+  }
+
+  /* ---------- الدالة الوحيدة ---------- */
+  function computeAlerts(book, opts) {
+    if (!book || !GMlib) return [];
+    var o = opts || {};
+    var today = isDate(o.today) ? o.today : todayStr();
+    var overdueDays = pick(o.overdueDays, DEFAULTS.overdueDays);
+    var dueSoonDays = pick(o.dueSoonDays, DEFAULTS.dueSoonDays);
+    var staleDays = pick(o.staleDays, DEFAULTS.staleDays);
+    var chequeDays = pick(o.chequeDays, DEFAULTS.chequeDays);
+
+    var rows = [];
+    /* rows بتشيل مستوى + شرايط + إلحاح داخلي للترتيب، والتنبيه نفسه في .alert */
+    function add(level, band, urgency, alert) {
+      rows.push({ rank: LEVEL_RANK[level], band: num(band), urgency: num(urgency), amount: num(alert.amount), alert: alert });
+    }
+
+    /* 1) المخزون: خلص أو تحت الحد */
+    arr(book.items).forEach(function (it) {
+      if (!it || !it.id) return;
+      var min = num(it.min);
+      var phys = r2(GMlib.physical(book, it.id));
+      var avail = r2(GMlib.available(book, it.id));
+      var moved = arr(book.moves).some(function (m) { return m && m.itemId === it.id; });
+      var name = str(it.name) || ('صنف ' + it.id);
+      if (phys <= 0) {
+        if (!moved && !(min > 0)) return;                 /* صنف لسه مااتعاملش — مش «خلص» */
+        add('danger', BAND.danger.outOfStock, Math.min(999, Math.abs(phys) * 10 + 1), {
+          id: 'item:' + it.id, level: 'danger', title: 'الصنف خلص من المخزن',
+          detail: name + ' — على المخزن ' + fmt(phys) + '، المتاح ' + fmt(avail) +
+            (min > 0 ? '، وحد الطلب ' + fmt(min) : ''),
+          refType: 'item', refId: it.id, amount: 0
+        });
+        return;
+      }
+      if (min > 0 && avail <= min) {
+        add('warn', BAND.warn.belowMin, Math.min(999, Math.round(((min - avail) / min) * 100)), {
+          id: 'item:' + it.id, level: 'warn', title: 'الصنف تحت حد الطلب',
+          detail: name + ' — المتاح ' + fmt(avail) + ' وحد الطلب ' + fmt(min) + '، اطلب ' + fmt(min - avail),
+          refType: 'item', refId: it.id, amount: 0
+        });
+      }
+    });
+
+    /* 2) الأطراف: متأخرات عميل ومستحق مورد */
+    arr(book.partners).forEach(function (p) {
+      if (!p || !p.id) return;
+      var items = openItemsFor(book, p, today);
+      var name = str(p.name) || ('طرف ' + p.id);
+
+      if (p.kind !== 'supplier') {
+        var late = items.filter(function (c) { return c.daysLate > overdueDays; });
+        if (!late.length) return;
+        var sum = 0, maxLate = 0, oldest = '';
+        late.forEach(function (c) {
+          sum = r2(sum + c.remaining);
+          if (c.daysLate > maxLate) maxLate = c.daysLate;
+          if (!oldest || c.dueDate < oldest) oldest = c.dueDate;
+        });
+        add('danger', BAND.danger.customerOverdue, Math.min(999, maxLate), {
+          id: 'customer:' + p.id, level: 'danger', title: 'متأخرات على عميل',
+          detail: name + ' — ' + money(sum) + ' متأخر أقدمها ' + maxLate + ' يوم (استحقاق ' + oldest + ')' +
+            ' — ' + late.length + ' مستند',
+          refType: 'partner', refId: p.id, amount: sum
+        });
+        return;
+      }
+
+      var soon = items.filter(function (c) { return c.daysLate >= -dueSoonDays; });
+      if (!soon.length) return;
+      var s2 = 0, maxLate2 = -99999, oldest2 = '', overdue = false;
+      soon.forEach(function (c) {
+        s2 = r2(s2 + c.remaining);
+        if (c.daysLate > maxLate2) maxLate2 = c.daysLate;
+        if (!oldest2 || c.dueDate < oldest2) oldest2 = c.dueDate;
+        if (c.daysLate > 0) overdue = true;
+      });
+      var when = maxLate2 > 0 ? ('فات استحقاقه ' + maxLate2 + ' يوم (استحقاق ' + oldest2 + ')')
+        : (maxLate2 === 0 ? 'استحقاقه النهاردة (' + oldest2 + ')'
+          : 'استحقاقه بعد ' + (-maxLate2) + ' يوم (' + oldest2 + ')');
+      add(overdue ? 'warn' : 'info', overdue ? BAND.warn.supplierOverdue : BAND.info.supplierSoon,
+        Math.min(999, Math.abs(maxLate2)), {
+          id: 'supplier:' + p.id, level: overdue ? 'warn' : 'info',
+          title: overdue ? 'مستحق لمورد فات استحقاقه' : ('مستحق لمورد خلال ' + dueSoonDays + ' يوم'),
+          detail: name + ' — ' + money(s2) + ' ' + when + ' — ' + soon.length + ' مستند',
+          refType: 'partner', refId: p.id, amount: s2
+        });
+    });
+
+    /* 3) الخزائن: رصيد سالب */
+    arr(book.accounts).forEach(function (a) {
+      if (!a || !a.id) return;
+      var bal = r2(GMlib.accountBalance(book, a.id));
+      if (bal >= -0.004) return;
+      add('danger', BAND.danger.negativeAccount, Math.min(999, Math.round(Math.abs(bal))), {
+        id: 'account:' + a.id, level: 'danger', title: 'خزنة رصيدها سالب',
+        detail: (str(a.name) || ('حساب ' + a.id)) + ' — الرصيد ' + money(bal) + '، لازم يتغطى أو يتظبط',
+        refType: 'account', refId: a.id, amount: bal
+      });
+    });
+
+    /* 4) الشيكات الصادرة (لو الدفتر فيه شيكات) */
+    arr(book.cheques).forEach(function (c) {
+      if (!c || c.dir !== 'out') return;
+      if (c.status !== 'wallet' && c.status !== 'deposited') return;   /* المحصل والمرتجع والملغي مش مستحقين */
+      if (!isDate(c.dueDate)) return;
+      var left = daysBetween(today, c.dueDate);                        /* موجب = لسه */
+      if (left > chequeDays) return;
+      var overdueC = left < 0;
+      var amount = r2(c.amount);
+      var cur = str(c.currency);
+      var baseCur = str((book.meta && book.meta.currency) || 'EGP').toUpperCase();
+      add(overdueC ? 'danger' : 'warn', overdueC ? BAND.danger.chequeOverdue : BAND.warn.chequeSoon,
+        Math.min(999, Math.abs(left)), {
+          id: 'cheque:' + c.id, level: overdueC ? 'danger' : 'warn',
+          title: overdueC ? 'شيك صادر فات استحقاقه' : 'شيك صادر مستحق قريب',
+          detail: str(c.no) + ' — ' + str(c.bank) + ' رقم ' + str(c.number) +
+            (c.partnerName ? ' — ' + str(c.partnerName) : '') + ' — ' + money(amount) +
+            (cur && cur.toUpperCase() !== baseCur ? ' ' + cur : '') + ' — ' +
+            (overdueC ? ('فات استحقاقه ' + (-left) + ' يوم') : (left === 0 ? 'استحقاقه النهاردة' : ('باقي ' + left + ' يوم'))) +
+            ' (' + c.dueDate + ')',
+          refType: 'cheque', refId: c.id, amount: amount
+        });
+    });
+
+    /* 5) صفقات الشريك السريع المفتوحة القديمة */
+    arr(book.fastDeals).forEach(function (d) {
+      if (!d || d.status !== 'open' || !isDate(d.date)) return;
+      var age = daysBetween(d.date, today);
+      if (age <= staleDays) return;
+      add('warn', BAND.warn.staleDeal, Math.min(999, age), {
+        id: 'deal:' + d.id, level: 'warn', title: 'صفقة شريك سريع مفتوحة بقالها كتير',
+        detail: str(d.no) + (d.partnerName ? ' — ' + str(d.partnerName) : '') + ' — رأس المال ' +
+          money(d.capital) + ' — مفتوحة من ' + age + ' يوم (' + d.date + ')',
+        refType: 'deal', refId: d.id, amount: r2(d.capital)
+      });
+    });
+
+    /* 6) مستندات واقفة من غير ترحيل */
+    arr(book.docs).forEach(function (d) {
+      if (!d || d.reversed) return;
+      if (DOC_OPEN_KINDS.indexOf(d.kind) < 0) return;
+      if (DOC_OPEN_STATUS.indexOf(str(d.status)) < 0) return;
+      if (!isDate(d.date)) return;
+      var age2 = daysBetween(d.date, today);
+      if (age2 <= staleDays) return;
+      var pn = '';
+      if (d.partnerId) {
+        var pp = arr(book.partners).filter(function (x) { return x && x.id === d.partnerId; })[0];
+        pn = pp ? str(pp.name) : '';
+      }
+      add('info', BAND.warn.staleDoc, Math.min(999, age2), {
+        id: 'doc:' + d.id, level: 'info', title: 'مستند مفتوح من غير ترحيل',
+        detail: kindAr(d.kind) + ' ' + str(d.no) + (pn ? ' — ' + pn : '') + ' — ' + money(GMlib.docTotal(d)) +
+          ' — مفتوح من ' + age2 + ' يوم (' + d.date + ')',
+        refType: 'doc', refId: d.id, amount: r2(GMlib.docTotal(d))
+      });
+    });
+
+    /* 7) المدقق الداخلي: أي فرق بيتحول تنبيه danger
+       استثناء واحد معروف: أمر التشغيل اللي لسه مفتوح مالوش حركة مخزون لحد ما يتقفل،
+       ومدقق audit.js بيحسبه «مستند مفيهوش حركة». ده مش فرق في الدفتر، فالتنبيه بيتشال
+       لو كل الملاحظات في الفحص ده أوامر تشغيل مفتوحة. أول ما الأمر يتقفل (أو يكون فيه
+       فرق تاني) التنبيه بيرجع عادي. */
+    if (AUDITlib && o.audit !== false) {
+      var rep = null;
+      try { rep = AUDITlib.run(book); } catch (e) { rep = null; }
+      if (rep && rep.checks instanceof Array) {
+        var openPR = {};
+        arr(book.docs).forEach(function (d) {
+          if (d && d.kind === 'production' && !d.reversed && str(d.status) !== 'done' && str(d.no)) openPR[str(d.no)] = 1;
+        });
+        rep.checks.forEach(function (c) {
+          if (!c || c.ok) return;
+          if (c.id === 'moves' && c.bad instanceof Array && c.bad.length) {
+            var real = c.bad.filter(function (b) { return !(b && b.doc && openPR[str(b.doc)]); });
+            if (!real.length) return;
+          }
+          add('danger', BAND.danger.audit, 0, {
+            id: 'audit:' + c.id, level: 'danger', title: 'فرق في المدقق: ' + str(c.title),
+            detail: str(c.detail) || 'المدقق لقى فرق في الدفتر',
+            refType: 'audit', refId: c.id, amount: 0
+          });
+        });
+      }
+    }
+
+    rows.sort(function (a, b) {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      if (a.band !== b.band) return b.band - a.band;
+      if (a.urgency !== b.urgency) return b.urgency - a.urgency;
+      var aa = Math.abs(a.amount), bb = Math.abs(b.amount);
+      if (aa !== bb) return bb - aa;
+      return a.alert.id < b.alert.id ? -1 : (a.alert.id > b.alert.id ? 1 : 0);
+    });
+
+    return rows.map(function (r) {
+      var a = r.alert;
+      return {
+        id: a.id, level: a.level, title: a.title, detail: a.detail,
+        refType: a.refType, refId: a.refId, amount: a.amount
+      };
+    });
+  }
+
+  return {
+    computeAlerts: computeAlerts,
+    DEFAULTS: DEFAULTS,
+    LEVEL_RANK: LEVEL_RANK,
+    addDays: addDays, daysBetween: daysBetween, isDate: isDate
+  };
+})();
+if (typeof module !== 'undefined') module.exports = ALERTS;
+/* GHONEIM METAL — وحدة «الشريك السريع» (ملف مستقل تمامًا: من غير DOM، من غير قاعدة بيانات،
+   من غير localStorage، ومن غير أي require). نفس روح cheques.js: دوال نقية بتاخد الدفتر
+   وبترجّع {ok: ...} أو {error: ...}، والدفتر الأصلي مابيتغيّرش خالص — اللي بيتغيّر بيبقى
+   في نسخة جديدة بترجع في .book
+
+   الفكرة الأساسية:
+   - الشريك السريع شخص من برّه بيدّي الشركة فلوس (رأس مال) نتاجر بيها. منفصل تمامًا عن
+     «الشريك الأساسي» اللي دخل مع الكابتن 50/50 في الشركة — مفيش أي خلط بينهم.
+   - الفلوس بتفضل «دايرة»: رأس المال يفضل في الشركة ويشتغل في صفقة ورا صفقة، شهر ورا شهر.
+     عشان كده رأس المال بيتقسم لـ:
+       محجوز في صفقات مفتوحة  +  رصيد حر (مش شغال في حاجة دلوقتي)
+     ولازم المحجوز ما يزيدش عن رأس المال أبدًا.
+   - كل صفقة: رأس مال مخصص + إيراد − (تكلفة البضاعة + مصاريف الصفقة) = ربح صافي.
+     الربح الصافي بيتقسم:
+       50% للشريك السريع، و50% للجهة بتاعتنا مقسومة نصين:
+       25% لحساب الكابتن شخصيًا و25% لحساب شركة غنيم ميتال.
+     حصة الشركة بتتسجل مستند إيراد حقيقي في نفس دفتر logic.js (kind='income'، ref='PARTNER-SHARE').
+   - حساب الشريك: رأس المال + الأرباح المتراكمة − المسحوبات = الرصيد.
+     الشريك يقدر يسحب من أرباحه، أو يسيّب أرباحه تزوّد رأس ماله (compound)، أو يمشي:
+     يستلم أصل رأس ماله ويقفل حسابه — بشرط مفيش صفقات مفتوحة ليه.
+
+   قرارات التصميم (مكتوبة هنا عشان أي حد يقرا الملف يعرف ليه):
+   1) التقريب: كل مبلغ بيتقرّب لقرشين (r2)، والفرق اللي بيفضل من التقريب بيتحمّل على حصة
+      الشركة — يعني حصة الشريك وحصة الكابتن بيتحسبوا الأول بالتقريب، وحصة الشركة =
+      الربح الصافي − الاتنين. كده مجموع الأنصبة الأربعة = الربح الصافي بالظبط، ومافيش قرش بيضيع.
+   2) الصفقة الخسرانة (ربح صافي سالب) مسموحة، وبالقاعدة اللي الكابتن حددها بنفسه:
+      «الشريك السريع عشان أجيبه وأكسبه ليا، أنا اللي هبقى متحمل خسارته».
+      يعني: نصيب الشريك = صفر ومابيتحملش أي خسارة ورأس ماله بيفضل زي ما هو ويرجع له كامل،
+      والخسارة كلها على الكابتن (نصيبه = الربح الصافي السالب)، وحصة الشركة = صفر ومن غير
+      مستند إيراد. كشف حساب الشريك بيوري الخسارة كسطر «خسارة على الكابتن» بتأثير صفر على
+      رصيده — مش خصم من فلوسه. الصفقة اللي ربحها صفر بتتقفل عادي ومن غير أي أنصبة.
+   3) إغلاق حساب الشريك بيرجّع له أصل رأس ماله + أي أرباح متبقية لسه ما سحبهاش، وبعدها
+      الرصيد = صفر والحساب مقفول. مفيش أرباح بتتبلع ولا رصيد بيعلّق.
+   4) مستند إيراد الشركة بيتسجل من غير أي حركة خزنة (pay فاضية): فلوس الصفقة نفسها مش
+      داخلة دفتر الشركة (مفيش خزنة اتحددت للصفقة)، والمستند هنا بيسجل حصة الشركة في الربح
+      بس. لو الكابتن عايز الحصة تدخل الخزنة كمان، دي خطوة تانية منفصلة.
+   5) التخصيص لصفقة مفتوحة بيقبل زيادة (top-up): الصفقة الواحدة ممكن تتخصص لها دفعات
+      ورا بعض، وكل دفعة بتتسجل في allocations. الصفقة المقفولة مابتتلمسش خالص.
+   6) الحركة اللي مابتعملش تغيير في الرصيد (زي تراكم الأرباح: من الأرباح لرأس المال)
+      بتتسجل في الكشف بمبلغها وبتأثير صفر على الرصيد — عشان تبان في التاريخ من غير ما
+      تلبّس الرصيد.
+
+   الاستخدام:
+     var r = FASTPARTNER.addFastPartner(book, { name: 'عمرو', phone: '0100...', capital: 10000, date: '2026-12-01' });
+     if (r.error) ... else book = r.book;
+*/
+var FASTPARTNER = (function () {
+  'use strict';
+
+  /* ---------- الثوابت ---------- */
+  var SPLIT = { partner: 0.5, captain: 0.25, company: 0.25 };
+
+  var P_STATUS = { active: 'active', closed: 'closed' };
+  var P_STATUS_AR = { active: 'نشط', closed: 'مقفول' };
+  var DEAL_STATUS = { open: 'open', closed: 'closed' };
+  var DEAL_STATUS_AR = { open: 'مفتوحة', closed: 'مقفولة' };
+
+  var MOVE = {
+    capitalIn: 'capital_in',
+    dealProfit: 'deal_profit',
+    withdrawProfit: 'withdraw_profit',
+    compound: 'compound',
+    withdrawCapital: 'withdraw_capital',
+    capitalReturn: 'capital_return',
+    profitPayout: 'profit_payout',
+    close: 'close',
+    reversal: 'reversal',
+    captainLoss: 'captain_loss'
+  };
+  var MOVE_AR = {
+    capital_in: 'إيداع رأس مال',
+    deal_profit: 'ربح صفقة',
+    withdraw_profit: 'سحب أرباح',
+    compound: 'تراكم أرباح في رأس المال',
+    withdraw_capital: 'سحب من رأس المال',
+    capital_return: 'إرجاع رأس المال',
+    profit_payout: 'صرف أرباح عند الإغلاق',
+    close: 'إغلاق الحساب',
+    reversal: 'عكس حركة',
+    captain_loss: 'خسارة على الكابتن'
+  };
+
+  /* ---------- أدوات صغيرة ---------- */
+  function num(n) { var v = Number(n); return isFinite(v) ? v : 0; }
+  /* التقريب لقرشين — بنزوّد جزء صغير جدًا عشان الحالات اللي زي 1.005 ما تنزلش لـ1.00 */
+  function r2(n) {
+    var v = num(n);
+    return Math.round(v * 100 + (v < 0 ? -1e-7 : 1e-7)) / 100;
+  }
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+  function nowISO() { return new Date().toISOString(); }
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function isDate(s) {
+    return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+  }
+  function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 9); }
+  function fmt(n) {
+    if (n === null || n === undefined || isNaN(n)) n = 0;
+    var neg = n < 0, a = Math.abs(Number(n));
+    var s = (Math.round(a * 100) / 100).toFixed(2).split('.');
+    var ip = s[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    var out = (s[1] === '00' ? ip : ip + '.' + s[1]);
+    return (neg ? '-' : '') + out;
+  }
+  function money(n) { return fmt(n) + ' ج.م'; }
+  function str(s) { return String(s == null ? '' : s).trim(); }
+
+  /* ---------- الدفتر ---------- */
+  function emptyBook(startDate) {
+    return {
+      v: 1,
+      meta: { company: 'GHONEIM METAL', startDate: startDate || todayStr(), currency: 'EGP' },
+      items: [], whs: [{ id: 'w1', name: 'المخزن الرئيسي' }],
+      partners: [], accounts: [{ id: 'a1', name: 'الخزنة', kind: 'cash', opening: 0 }],
+      docs: [], moves: [], audit: [], users: [], stages: [], assets: [],
+      seq: {},
+      fastPartners: [], fastDeals: [], fastMoves: []
+    };
+  }
+  /* نسخة جديدة من الدفتر فيها أماكن الشريك السريع — الدفتر اللي بيدخل مابيتغيّرش */
+  function bookWithFast(book) {
+    var nb = clone(book) || {};
+    if (!(nb.fastPartners instanceof Array)) nb.fastPartners = [];
+    if (!(nb.fastDeals instanceof Array)) nb.fastDeals = [];
+    if (!(nb.fastMoves instanceof Array)) nb.fastMoves = [];
+    if (!(nb.docs instanceof Array)) nb.docs = [];
+    if (!nb.seq || typeof nb.seq !== 'object') nb.seq = {};
+    if (!nb.meta || typeof nb.meta !== 'object') nb.meta = {};
+    return nb;
+  }
+  function takeNo(nb, key) {
+    nb.seq[key] = (nb.seq[key] || 0) + 1;
+    return key + '-' + String(nb.seq[key]).padStart(5, '0');
+  }
+  function isBook(b) { return !!b && typeof b === 'object' && !(b instanceof Array); }
+
+  /* ---------- قراءة أساسية ---------- */
+  function partnerById(book, id) {
+    return ((book && book.fastPartners) || []).filter(function (p) { return p.id === id; })[0] || null;
+  }
+  function dealById(book, dealId) {
+    var key = str(dealId);
+    return ((book && book.fastDeals) || []).filter(function (d) { return d.id === key; })[0] || null;
+  }
+  function partnerBalance(p) {
+    if (!p) return 0;
+    return r2(num(p.capital) + num(p.profitEarned) - num(p.profitWithdrawn) - num(p.profitCompounded));
+  }
+  function availableProfit(p) {
+    if (!p) return 0;
+    return r2(num(p.profitEarned) - num(p.profitWithdrawn) - num(p.profitCompounded));
+  }
+  /* رأس المال المحجوز في صفقات مفتوحة */
+  function allocatedCapital(book, partnerId) {
+    return r2(((book && book.fastDeals) || []).reduce(function (s, d) {
+      if (d.partnerId !== partnerId) return s;
+      if (d.status !== DEAL_STATUS.open) return s;
+      return s + num(d.capital);
+    }, 0));
+  }
+  function freeCapital(book, partnerId) {
+    var p = partnerById(book, partnerId);
+    if (!p) return 0;
+    return r2(num(p.capital) - allocatedCapital(book, partnerId));
+  }
+  function openDealsOf(book, partnerId) {
+    return ((book && book.fastDeals) || []).filter(function (d) {
+      return d.partnerId === partnerId && d.status === DEAL_STATUS.open;
+    });
+  }
+  /* كل أرقام الشريك في مكان واحد */
+  function partnerBalances(book, partnerId) {
+    var p = partnerById(book, partnerId);
+    if (!p) return null;
+    var alloc = allocatedCapital(book, partnerId);
+    return {
+      capital: r2(p.capital),
+      allocated: alloc,
+      free: r2(num(p.capital) - alloc),
+      profitEarned: r2(p.profitEarned),
+      profitWithdrawn: r2(p.profitWithdrawn),
+      profitCompounded: r2(p.profitCompounded),
+      availableProfit: availableProfit(p),
+      balance: partnerBalance(p),
+      captainEarned: r2(p.captainEarned),
+      companyEarned: r2(p.companyEarned),
+      captainLoss: r2(p.lossOnCaptain),
+      openDeals: openDealsOf(book, p.id).length,
+      status: p.status
+    };
+  }
+
+  /* ---------- تسجيل حركة في كشف الحساب ----------
+     الحركة بتتسجل بعد ما حالة الشريك اتغيّرت، فرصيد الشريك ساعتها هو «الرصيد بعد الحركة»
+     بالظبط، واللي قبله = بعد − تأثير الحركة. */
+  function pushMove(nb, p, data) {
+    var delta = r2(num(data.delta));
+    var after = partnerBalance(p);
+    var before = r2(after - delta);
+    var move = {
+      id: uid('fm'),
+      partnerId: p.id,
+      seq: (nb.fastMoves.length || 0) + 1,
+      date: data.date || todayStr(),
+      kind: data.kind,
+      kindAr: MOVE_AR[data.kind] || data.kind,
+      amount: r2(num(data.amount)),
+      delta: delta,
+      balanceBefore: before,
+      balanceAfter: after,
+      ref: str(data.ref),
+      note: str(data.note),
+      createdAt: nowISO()
+    };
+    nb.fastMoves.push(move);
+    return move;
+  }
+
+  /* ================================================================
+     1) إضافة شريك سريع
+     ================================================================ */
+  function addFastPartner(book, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var name = str(i.name);
+    if (!name) return { error: 'اسم الشريك مطلوب' };
+    var capital = r2(i.capital);
+    if (!(capital > 0)) return { error: 'رأس المال لازم يكون رقم أكبر من صفر' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ الإيداع لازم يكون بصيغة YYYY-MM-DD' };
+    var phone = str(i.phone);
+    if (phone) {
+      var digits = phone.replace(/[^0-9]/g, '');
+      if (digits.length < 7) return { error: 'رقم تليفون الشريك مش مظبوط — اكتبه أرقام كفاية' };
+    }
+    var dup = ((book && book.fastPartners) || []).filter(function (p) {
+      return p.name === name && p.status !== P_STATUS.closed;
+    })[0];
+    if (dup) return { error: 'فيه شريك سريع مسجل بنفس الاسم (' + dup.no + ') — لو ده شخص تاني زوّد حاجة تميّزه' };
+
+    var nb = bookWithFast(book);
+    var p = {
+      id: uid('fp'),
+      no: takeNo(nb, 'FP'),
+      name: name,
+      phone: phone,
+      status: P_STATUS.active,
+      capital: capital,
+      profitEarned: 0,
+      profitWithdrawn: 0,
+      profitCompounded: 0,
+      captainEarned: 0,
+      companyEarned: 0,
+      lossOnCaptain: 0,
+      note: str(i.note),
+      createdAt: nowISO(),
+      closedAt: ''
+    };
+    nb.fastPartners.push(p);
+    pushMove(nb, p, {
+      date: date, kind: MOVE.capitalIn, amount: capital, delta: capital,
+      ref: p.no, note: 'رأس مال داخل الشركة'
+    });
+    return { ok: p, book: nb };
+  }
+
+  /* ================================================================
+     2) تخصيص رأس مال لصفقة
+     ================================================================ */
+  function allocateToDeal(book, partnerId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerById(book, partnerId);
+    if (!p) return { error: 'الشريك السريع مش موجود' };
+    if (p.status === P_STATUS.closed) return { error: 'حساب ' + p.name + ' مقفول — مينفعش تخصص له رأس مال' };
+    var dealId = str(i.dealId);
+    if (!dealId) return { error: 'رقم الصفقة مطلوب' };
+    var capital = r2(i.capital);
+    if (!(capital > 0)) return { error: 'المبلغ المخصص للصفقة لازم يكون أكبر من صفر' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ التخصيص لازم يكون بصيغة YYYY-MM-DD' };
+
+    var existing = dealById(book, dealId);
+    if (existing) {
+      if (existing.status === DEAL_STATUS.closed) {
+        return { error: 'الصفقة ' + dealId + ' مقفولة — مابتتعدلش' };
+      }
+      if (existing.partnerId !== p.id) {
+        return { error: 'الصفقة ' + dealId + ' مخصصة لشريك تاني (' + existing.partnerName + ')' };
+      }
+    }
+    var free = freeCapital(book, p.id);
+    if (capital > free) {
+      return { error: 'المتاح من رأس مال ' + p.name + ' ' + money(free) + ' بس — الطلب ' + money(capital) +
+        (allocatedCapital(book, p.id) > 0 ? ' (فيه ' + money(allocatedCapital(book, p.id)) + ' محجوز في صفقات مفتوحة)' : '') };
+    }
+
+    var nb = bookWithFast(book);
+    var deal = dealById(nb, dealId);
+    if (!deal) {
+      deal = {
+        id: dealId,
+        no: takeNo(nb, 'FD'),
+        partnerId: p.id,
+        partnerName: p.name,
+        status: DEAL_STATUS.open,
+        capital: 0,
+        allocations: [],
+        date: date,
+        closedDate: '',
+        revenue: 0, cogs: 0, expenses: 0, net: 0,
+        shares: { partner: 0, captain: 0, company: 0 },
+        docId: '', docNo: '',
+        note: str(i.note),
+        createdAt: nowISO()
+      };
+      nb.fastDeals.push(deal);
+    }
+    deal.capital = r2(num(deal.capital) + capital);
+    deal.allocations.push({ date: date, amount: capital });
+    if (i.note) deal.note = str(i.note);
+    var np = partnerById(nb, p.id);
+    return { ok: deal, book: nb, partner: np };
+  }
+
+  /* ================================================================
+     3) إغلاق صفقة: حساب الربح الصافي وتوزيع الأنصبة
+     ================================================================ */
+  function splitProfit(net) {
+    var total = r2(net);
+    /* صفقة خسرانة: الشريك مابيتحملش خسارة (صفر)، والخسارة كلها على الكابتن، والشركة صفر.
+       المجموع بيساوي الربح الصافي بالظبط (0 + السالب + 0). */
+    if (total < 0) return { net: total, partner: 0, captain: total, company: 0, loss: true };
+    var partnerShare = r2(total * SPLIT.partner);
+    var captainShare = r2(total * SPLIT.captain);
+    /* فرق التقريب كله على الشركة — كده المجموع بيساوي الربح الصافي بالظبط */
+    var companyShare = r2(total - partnerShare - captainShare);
+    return { net: total, partner: partnerShare, captain: captainShare, company: companyShare, loss: false };
+  }
+
+  function closeDeal(book, dealId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var deal = dealById(book, dealId);
+    if (!deal) return { error: 'الصفقة ' + str(dealId) + ' مش موجودة' };
+    if (deal.status === DEAL_STATUS.closed) {
+      return { error: 'الصفقة ' + deal.id + ' مقفولة قبل كده — مابتتقفلش مرتين ومابتتعدلش' };
+    }
+    var p = partnerById(book, deal.partnerId);
+    if (!p) return { error: 'شريك الصفقة مش موجود في الدفتر' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ الإغلاق لازم يكون بصيغة YYYY-MM-DD' };
+
+    var revenue = r2(i.revenue);
+    var cogs = r2(i.cogs);
+    var expenses = r2(i.expenses);
+    if (!(revenue >= 0)) return { error: 'الإيراد لازم يكون رقم صفر أو أكبر' };
+    if (!(cogs >= 0)) return { error: 'تكلفة البضاعة لازم تكون رقم صفر أو أكبر' };
+    if (!(expenses >= 0)) return { error: 'مصاريف الصفقة لازم تكون رقم صفر أو أكبر' };
+
+    var net = r2(revenue - cogs - expenses);
+    var sh = splitProfit(net);
+    if (r2(sh.partner + sh.captain + sh.company) !== sh.net) {
+      return { error: 'خطأ داخلي في تقريب الأنصبة — العملية اتلغت' };
+    }
+
+    var nb = bookWithFast(book);
+    var nd = dealById(nb, deal.id);
+    var np = partnerById(nb, deal.partnerId);
+    nd.status = DEAL_STATUS.closed;
+    nd.closedDate = date;
+    nd.revenue = revenue;
+    nd.cogs = cogs;
+    nd.expenses = expenses;
+    nd.net = sh.net;
+    nd.shares = { partner: sh.partner, captain: sh.captain, company: sh.company };
+    nd.loss = !!sh.loss;
+
+    if (sh.partner > 0) {
+      np.profitEarned = r2(num(np.profitEarned) + sh.partner);
+      pushMove(nb, np, {
+        date: date, kind: MOVE.dealProfit, amount: sh.partner, delta: sh.partner,
+        ref: nd.id, note: 'نصيب ' + np.name + ' من ربح الصفقة ' + nd.id
+      });
+    }
+    np.captainEarned = r2(num(np.captainEarned) + sh.captain);
+    np.companyEarned = r2(num(np.companyEarned) + sh.company);
+    /* خسارة: بتتسجل في كشف الشريك كسطر بيوري الخسارة، بتأثير صفر على رصيده */
+    if (sh.loss) {
+      np.lossOnCaptain = r2(num(np.lossOnCaptain) + Math.abs(sh.net));
+      pushMove(nb, np, {
+        date: date, kind: MOVE.captainLoss, amount: r2(Math.abs(sh.net)), delta: 0, ref: nd.id,
+        note: 'الصفقة خسرت ' + money(Math.abs(sh.net)) + ' — الخسارة على الكابتن، والشريك مابيتحملش حاجة'
+      });
+    }
+
+    /* حصة الشركة: مستند إيراد حقيقي في نفس دفتر logic.js */
+    var doc = null;
+    if (sh.company > 0) {
+      doc = {
+        id: uid('d'),
+        kind: 'income',
+        no: takeNo(nb, 'IN'),
+        date: date,
+        note: 'حصة شركة غنيم ميتال من ربح الصفقة ' + nd.id + ' — شريك ' + np.name,
+        source: 'PARTNER-SHARE',
+        ref: 'PARTNER-SHARE',
+        status: 'posted',
+        lines: [{ id: uid('l'), qty: 1, price: sh.company }],
+        pay: [],
+        fastPartnerId: np.id,
+        dealId: nd.id
+      };
+      nb.docs.push(doc);
+      nd.docId = doc.id;
+      nd.docNo = doc.no;
+    }
+
+    return {
+      ok: {
+        deal: nd,
+        shares: { net: sh.net, partner: sh.partner, captain: sh.captain, company: sh.company, loss: !!sh.loss },
+        doc: doc,
+        partner: np
+      },
+      book: nb
+    };
+  }
+
+  /* ================================================================
+     4) سحب أرباح
+     ================================================================ */
+  function withdrawProfit(book, partnerId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerById(book, partnerId);
+    if (!p) return { error: 'الشريك السريع مش موجود' };
+    if (p.status === P_STATUS.closed) return { error: 'حساب ' + p.name + ' مقفول — مفيش سحب' };
+    var amount = r2(i.amount);
+    if (!(amount > 0)) return { error: 'مبلغ السحب لازم يكون أكبر من صفر' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ السحب لازم يكون بصيغة YYYY-MM-DD' };
+    var avail = availableProfit(p);
+    if (amount > avail) {
+      return { error: 'الأرباح المتاحة لـ' + p.name + ' ' + money(avail) + ' بس — الطلب ' + money(amount) };
+    }
+
+    var nb = bookWithFast(book);
+    var np = partnerById(nb, p.id);
+    np.profitWithdrawn = r2(num(np.profitWithdrawn) + amount);
+    var move = pushMove(nb, np, {
+      date: date, kind: MOVE.withdrawProfit, amount: amount, delta: -amount,
+      ref: p.no, note: str(i.note) || 'سحب من الأرباح'
+    });
+    return { ok: move, book: nb, partner: np };
+  }
+
+  /* ================================================================
+     5) تراكم الأرباح: الأرباح تتحول رأس مال
+     ================================================================ */
+  function compoundProfit(book, partnerId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerById(book, partnerId);
+    if (!p) return { error: 'الشريك السريع مش موجود' };
+    if (p.status === P_STATUS.closed) return { error: 'حساب ' + p.name + ' مقفول — مفيش تراكم' };
+    var amount = r2(i.amount);
+    if (!(amount > 0)) return { error: 'مبلغ التراكم لازم يكون أكبر من صفر' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ التراكم لازم يكون بصيغة YYYY-MM-DD' };
+    var avail = availableProfit(p);
+    if (amount > avail) {
+      return { error: 'الأرباح المتاحة لـ' + p.name + ' ' + money(avail) + ' بس — الطلب ' + money(amount) };
+    }
+
+    var nb = bookWithFast(book);
+    var np = partnerById(nb, p.id);
+    np.profitCompounded = r2(num(np.profitCompounded) + amount);
+    np.capital = r2(num(np.capital) + amount);
+    /* الرصيد الكلي مابيتغيّرش: الفلوس اتنقلت من خانة الأرباح لخانة رأس المال */
+    var move = pushMove(nb, np, {
+      date: date, kind: MOVE.compound, amount: amount, delta: 0,
+      ref: p.no, note: 'أرباح اتحوّلت لرأس مال — الرصيد زي ما هو'
+    });
+    return { ok: move, book: nb, partner: np };
+  }
+
+  /* ================================================================
+     6) سحب من رأس المال
+     ================================================================ */
+  function withdrawCapital(book, partnerId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerById(book, partnerId);
+    if (!p) return { error: 'الشريك السريع مش موجود' };
+    if (p.status === P_STATUS.closed) return { error: 'حساب ' + p.name + ' مقفول — مفيش سحب' };
+    var amount = r2(i.amount);
+    if (!(amount > 0)) return { error: 'مبلغ السحب لازم يكون أكبر من صفر' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ السحب لازم يكون بصيغة YYYY-MM-DD' };
+    var free = freeCapital(book, p.id);
+    if (amount > free) {
+      return { error: 'رأس المال الحر لـ' + p.name + ' ' + money(free) + ' بس — الطلب ' + money(amount) +
+        (allocatedCapital(book, p.id) > 0 ? ' (فيه ' + money(allocatedCapital(book, p.id)) + ' محجوز في صفقات مفتوحة)' : '') };
+    }
+    if (r2(partnerBalance(p) - amount) < 0) {
+      return { error: 'السحب ده هيخلّي رصيد ' + p.name + ' بالسالب — العملية مرفوضة' };
+    }
+
+    var nb = bookWithFast(book);
+    var np = partnerById(nb, p.id);
+    np.capital = r2(num(np.capital) - amount);
+    var move = pushMove(nb, np, {
+      date: date, kind: MOVE.withdrawCapital, amount: amount, delta: -amount,
+      ref: p.no, note: str(i.note) || 'سحب من أصل رأس المال'
+    });
+    return { ok: move, book: nb, partner: np };
+  }
+
+  /* ================================================================
+     7) إغلاق حساب الشريك: إرجاع الأصل والخروج
+     ================================================================ */
+  function closePartner(book, partnerId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerById(book, partnerId);
+    if (!p) return { error: 'الشريك السريع مش موجود' };
+    if (p.status === P_STATUS.closed) return { error: 'حساب ' + p.name + ' مقفول بالفعل' };
+    var open = openDealsOf(book, p.id);
+    if (open.length) {
+      return { error: 'فيه ' + open.length + ' صفقة مفتوحة لـ' + p.name + ' (' +
+        open.map(function (d) { return d.id; }).join('، ') + ') — اقفلها الأول وبعدين اقفل الحساب' };
+    }
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ الإغلاق لازم يكون بصيغة YYYY-MM-DD' };
+
+    var nb = bookWithFast(book);
+    var np = partnerById(nb, p.id);
+    var capitalBack = r2(np.capital);
+    var profitLeft = availableProfit(np);
+    var paid = r2(capitalBack + profitLeft);
+
+    if (capitalBack > 0) {
+      np.capital = 0;
+      pushMove(nb, np, {
+        date: date, kind: MOVE.capitalReturn, amount: capitalBack, delta: -capitalBack,
+        ref: np.no, note: 'إرجاع أصل رأس المال للشريك'
+      });
+    }
+    if (profitLeft > 0) {
+      np.profitWithdrawn = r2(num(np.profitWithdrawn) + profitLeft);
+      pushMove(nb, np, {
+        date: date, kind: MOVE.profitPayout, amount: profitLeft, delta: -profitLeft,
+        ref: np.no, note: 'أرباح متبقية اتصرفت عند الإغلاق'
+      });
+    }
+    np.status = P_STATUS.closed;
+    np.closedAt = date;
+    pushMove(nb, np, {
+      date: date, kind: MOVE.close, amount: 0, delta: 0,
+      ref: np.no, note: 'الحساب اتقفل — إجمالي اللي اتصرف ' + money(paid)
+    });
+
+    return {
+      ok: { partner: np, capitalReturned: capitalBack, profitPaid: profitLeft, totalPaid: paid },
+      book: nb
+    };
+  }
+
+  /* ================================================================
+     8) كشف حساب الشريك
+     ================================================================ */
+  function partnerStatement(book, partnerId) {
+    var p = partnerById(book, partnerId);
+    if (!p) return { error: 'الشريك السريع مش موجود' };
+    var moves = ((book && book.fastMoves) || []).filter(function (m) { return m.partnerId === p.id; });
+    moves.sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      return a.seq - b.seq;
+    });
+    var running = 0;
+    var rows = moves.map(function (m) {
+      running = r2(running + num(m.delta));
+      return {
+        id: m.id,
+        date: m.date,
+        kind: m.kind,
+        kindAr: m.kindAr,
+        amount: r2(m.amount),
+        delta: r2(m.delta),
+        balance: running,
+        ref: m.ref,
+        note: m.note,
+        reversed: !!m.reversed,
+        reverses: m.reverses || '',
+        imported: !!m.imported
+      };
+    });
+    var bal = partnerBalances(book, p.id);
+    var deals = ((book && book.fastDeals) || []).filter(function (d) { return d.partnerId === p.id; })
+      .map(function (d) {
+        return {
+          id: d.id, no: d.no, status: d.status, statusAr: DEAL_STATUS_AR[d.status] || d.status,
+          capital: r2(d.capital), date: d.date, closedDate: d.closedDate,
+          net: r2(d.net), shares: d.shares, docNo: d.docNo
+        };
+      });
+    return {
+      ok: {
+        partner: { id: p.id, no: p.no, name: p.name, phone: p.phone, status: p.status, statusAr: P_STATUS_AR[p.status] || p.status, closedAt: p.closedAt },
+        moves: rows,
+        deals: deals,
+        summary: {
+          capital: bal.capital,
+          allocated: bal.allocated,
+          free: bal.free,
+          profitEarned: bal.profitEarned,
+          profitWithdrawn: bal.profitWithdrawn,
+          profitCompounded: bal.profitCompounded,
+          availableProfit: bal.availableProfit,
+          balance: bal.balance,
+          captainEarned: bal.captainEarned,
+          companyEarned: bal.companyEarned,
+          captainLoss: bal.captainLoss,
+          openDeals: bal.openDeals,
+          status: bal.status
+        }
+      }
+    };
+  }
+
+  /* ================================================================
+     9) ملخص كل الشركاء السريعين
+     ================================================================ */
+  function partnersSummary(book) {
+    var list = ((book && book.fastPartners) || []).map(function (p) {
+      var b = partnerBalances(book, p.id);
+      return {
+        id: p.id, no: p.no, name: p.name, phone: p.phone, status: p.status,
+        statusAr: P_STATUS_AR[p.status] || p.status,
+        capital: b.capital, allocated: b.allocated, free: b.free,
+        profitEarned: b.profitEarned, profitWithdrawn: b.profitWithdrawn,
+        profitCompounded: b.profitCompounded, availableProfit: b.availableProfit,
+        balance: b.balance, captainEarned: b.captainEarned, companyEarned: b.companyEarned,
+        captainLoss: b.captainLoss, openDeals: b.openDeals
+      };
+    });
+    var totals = list.reduce(function (t, r) {
+      t.capital = r2(t.capital + r.capital);
+      t.allocated = r2(t.allocated + r.allocated);
+      t.free = r2(t.free + r.free);
+      t.profitEarned = r2(t.profitEarned + r.profitEarned);
+      t.profitWithdrawn = r2(t.profitWithdrawn + r.profitWithdrawn);
+      t.profitCompounded = r2(t.profitCompounded + r.profitCompounded);
+      t.availableProfit = r2(t.availableProfit + r.availableProfit);
+      t.balance = r2(t.balance + r.balance);
+      t.captainEarned = r2(t.captainEarned + r.captainEarned);
+      t.companyEarned = r2(t.companyEarned + r.companyEarned);
+      t.captainLoss = r2(t.captainLoss + r.captainLoss);
+      return t;
+    }, { capital: 0, allocated: 0, free: 0, profitEarned: 0, profitWithdrawn: 0,
+      profitCompounded: 0, availableProfit: 0, balance: 0, captainEarned: 0, companyEarned: 0, captainLoss: 0 });
+    totals.partners = list.length;
+    totals.active = list.filter(function (r) { return r.status === P_STATUS.active; }).length;
+    return { ok: { partners: list, totals: totals } };
+  }
+
+  /* ================================================================
+     10) مستند إيراد الشركة (حصة الشركة من صفقة)
+     ================================================================ */
+  function toCompanyIncome(book, dealId) {
+    var deal = dealById(book, dealId);
+    if (!deal) return { error: 'الصفقة ' + str(dealId) + ' مش موجودة' };
+    if (deal.status !== DEAL_STATUS.closed) return { error: 'الصفقة ' + deal.id + ' لسه مفتوحة — مفيش ربح اتقسم' };
+    var doc = ((book && book.docs) || []).filter(function (d) {
+      return d.kind === 'income' && d.dealId === deal.id && !d.reversed;
+    })[0];
+    if (!doc) return { error: 'مفيش مستند إيراد للصفقة ' + deal.id + ' (حصة الشركة كانت صفر)' };
+    return { ok: clone(doc) };
+  }
+
+  /* ================================================================
+     11) عكس حركة — بنفس منطق البرنامج: الحركة الأصلية مابتتمسحش،
+     بتتعلم «معكوسة» وبيتسجل جنبها حركة عكسية، والاتنين بيفضلوا في الكشف.
+     ================================================================ */
+  function findMove(book, partnerId, moveId) {
+    return ((book && book.fastMoves) || []).filter(function (m) {
+      return m.id === moveId && m.partnerId === partnerId;
+    })[0] || null;
+  }
+  function markReversed(nb, p, m, date, reason, kindAr) {
+    var rev = pushMove(nb, p, {
+      date: date, kind: MOVE.reversal, amount: m.amount, delta: r2(-num(m.delta)),
+      ref: m.ref, note: (kindAr ? 'عكس ' + kindAr : 'عكس حركة') + ' بتاريخ ' + m.date + (reason ? ' — ' + reason : '')
+    });
+    rev.reverses = m.id;
+    m.reversed = true;
+    m.reversedAt = nowISO();
+    m.reversedBy = rev.id;
+    return rev;
+  }
+
+  function reverseMove(book, partnerId, moveId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerById(book, partnerId);
+    if (!p) return { error: 'الشريك السريع مش موجود' };
+    var m = findMove(book, p.id, moveId);
+    if (!m) return { error: 'الحركة مش موجودة في كشف حساب ' + p.name };
+    if (m.reversed) return { error: 'الحركة دي معكوسة بالفعل' };
+    if (m.kind === MOVE.reversal) return { error: 'حركة العكس نفسها مابتتعكش — اعكس الحركة الأصلية بس' };
+    if (m.kind === MOVE.dealProfit) {
+      return { error: 'ده ربح صفقة — اعكس الصفقة نفسها (reverseDeal) عشان ترجع مفتوحة وتتقفل بالأرقام الصح' };
+    }
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ العكس لازم يكون بصيغة YYYY-MM-DD' };
+    var reason = str(i.reason);
+    var amount = r2(m.amount);
+
+    var nb = bookWithFast(book);
+    var np = partnerById(nb, p.id);
+    var nm = findMove(nb, p.id, moveId);
+
+    if (nm.kind === MOVE.capitalIn) {
+      var alloc = allocatedCapital(nb, np.id);
+      if (r2(num(np.capital) - amount) < alloc) {
+        return { error: 'رأس المال ده محجوز في صفقات مفتوحة (' + money(alloc) + ') — اقفل الصفقات الأول وبعدين اعكس الإيداع' };
+      }
+      np.capital = r2(num(np.capital) - amount);
+    } else if (nm.kind === MOVE.withdrawProfit) {
+      if (r2(num(np.profitWithdrawn) - amount) < 0) {
+        return { error: 'المسحوبات المسجلة أقل من كده — راجع الكشف' };
+      }
+      np.profitWithdrawn = r2(num(np.profitWithdrawn) - amount);
+    } else if (nm.kind === MOVE.compound) {
+      var alloc2 = allocatedCapital(nb, np.id);
+      if (r2(num(np.capital) - amount) < alloc2 || r2(num(np.profitCompounded) - amount) < 0) {
+        return { error: 'الأرباح المتراكمة دي بقت في رأس المال وشغالة في صفقات — اقفل الصفقات الأول' };
+      }
+      np.capital = r2(num(np.capital) - amount);
+      np.profitCompounded = r2(num(np.profitCompounded) - amount);
+    } else if (nm.kind === MOVE.withdrawCapital) {
+      np.capital = r2(num(np.capital) + amount);
+    } else if (nm.kind === MOVE.capitalReturn || nm.kind === MOVE.profitPayout) {
+      if (np.status === P_STATUS.closed) {
+        return { error: 'حساب ' + np.name + ' مقفول — اعكس حركة الإغلاق الأول وبعدين اعكس ' + (nm.kindAr || 'الحركة') };
+      }
+      if (nm.kind === MOVE.capitalReturn) np.capital = r2(num(np.capital) + amount);
+      else np.profitWithdrawn = r2(num(np.profitWithdrawn) - amount);
+    } else if (nm.kind === MOVE.close) {
+      np.status = P_STATUS.active;
+      np.closedAt = '';
+    } else {
+      return { error: 'نوع الحركة ده مابيتعكش من هنا: ' + (nm.kindAr || nm.kind) };
+    }
+
+    if (partnerBalance(np) < 0) {
+      return { error: 'العكس ده هيخلّي رصيد ' + np.name + ' بالسالب — العملية مرفوضة' };
+    }
+    var rev = markReversed(nb, np, nm, date, reason);
+    return { ok: { reversal: rev, reversed: nm, partner: np }, book: nb };
+  }
+
+  /* عكس إغلاق صفقة: بيرجّع الربح، بيعكس مستند إيراد الشركة، وبيفتح الصفقة تاني */
+  function reverseDeal(book, dealId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var deal = dealById(book, dealId);
+    if (!deal) return { error: 'الصفقة ' + str(dealId) + ' مش موجودة' };
+    if (deal.status !== DEAL_STATUS.closed) return { error: 'الصفقة ' + deal.id + ' لسه مفتوحة — مفيش إغلاق يتعكس' };
+    var p = partnerById(book, deal.partnerId);
+    if (!p) return { error: 'شريك الصفقة مش موجود في الدفتر' };
+    if (p.status === P_STATUS.closed) return { error: 'حساب ' + p.name + ' مقفول — اعكس الإغلاق الأول' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ العكس لازم يكون بصيغة YYYY-MM-DD' };
+    var reason = str(i.reason);
+    var share = r2((deal.shares && deal.shares.partner) || 0);
+    if (availableProfit(p) < share) {
+      return { error: 'أرباح الصفقة دي اتصرفت أو اتراكمت (' + money(share) + ') — اعكس السحب أو التراكم الأول وبعدين اعكس الصفقة' };
+    }
+
+    var nb = bookWithFast(book);
+    var nd = dealById(nb, deal.id);
+    var np = partnerById(nb, deal.partnerId);
+    var shares = nd.shares || { partner: 0, captain: 0, company: 0 };
+
+    np.profitEarned = r2(num(np.profitEarned) - num(shares.partner));
+    np.captainEarned = r2(num(np.captainEarned) - num(shares.captain));
+    np.companyEarned = r2(num(np.companyEarned) - num(shares.company));
+
+    var revs = [];
+    (nb.fastMoves || []).filter(function (m) {
+      return m.partnerId === np.id && m.ref === nd.id && !m.reversed &&
+        (m.kind === MOVE.dealProfit || m.kind === MOVE.captainLoss);
+    }).forEach(function (m) {
+      revs.push(markReversed(nb, np, m, date, reason, (m.kind === MOVE.captainLoss ? 'خسارة صفقة ' : 'ربح صفقة ') + nd.id));
+    });
+    var rev = revs[0] || null;
+    if (num(shares.captain) < 0) {
+      np.lossOnCaptain = r2(num(np.lossOnCaptain) - Math.abs(num(shares.captain)));
+    }
+
+    var doc = (nb.docs || []).filter(function (d) {
+      return d.kind === 'income' && d.dealId === nd.id && !d.reversed;
+    })[0] || null;
+    if (doc) {
+      doc.reversed = true;
+      doc.reversedAt = nowISO();
+      doc.reason = 'عكس حصة الشركة من الصفقة ' + nd.id + (reason ? ' — ' + reason : '');
+    }
+
+    nd.reversals = nd.reversals || [];
+    nd.reversals.push({
+      at: nowISO(), date: date, reason: reason,
+      net: r2(nd.net), shares: { partner: r2(shares.partner), captain: r2(shares.captain), company: r2(shares.company) },
+      docNo: nd.docNo || ''
+    });
+    nd.status = DEAL_STATUS.open;
+    nd.closedDate = '';
+    nd.revenue = 0; nd.cogs = 0; nd.expenses = 0; nd.net = 0;
+    nd.shares = { partner: 0, captain: 0, company: 0 };
+    nd.docId = ''; nd.docNo = '';
+
+    return { ok: { deal: nd, reversal: rev, reversals: revs, reversedDoc: doc, partner: np }, book: nb };
+  }
+
+  /* ================================================================
+     12) التصدير والطباعة — بنفس شكل تصدير باقي البرنامج
+     (sheet: {name, widths, rows, freeze, filter} وخلايا {v, t})
+     ================================================================ */
+  function H(a) { return a.map(function (t) { return { v: t, t: 'h' }; }); }
+  function X(v) { return { v: v == null ? '' : v, t: 's' }; }
+  function Dc(d) { return { v: d, t: 'd' }; }
+  function Nc(n) { return { v: Number(n) || 0, t: 'n' }; }
+  function Bc(n) { return { v: Number(n) || 0, t: 'nb' }; }
+
+  function statementSheet(book, partnerId) {
+    var st = partnerStatement(book, partnerId);
+    if (st.error) return st;
+    var s = st.ok;
+    var rows = [];
+    rows.push([{ v: 'كشف حساب شريك — ' + s.partner.name, t: 'ttl' }]);
+    rows.push([{ v: 'رقم ' + s.partner.no + ' — ' + (s.partner.statusAr || '') +
+      (s.partner.phone ? ' — ' + s.partner.phone : ''), t: 'tb' }]);
+    rows.push([]);
+    rows.push(H(['التاريخ', 'الحركة', 'المرجع', 'داخل', 'خارج', 'الرصيد', 'ملاحظات']));
+    var totalIn = 0, totalOut = 0;
+    s.moves.forEach(function (m) {
+      var din = m.delta > 0 ? m.delta : 0;
+      var dout = m.delta < 0 ? -m.delta : 0;
+      totalIn = r2(totalIn + din);
+      totalOut = r2(totalOut + dout);
+      rows.push([Dc(m.date), X(m.kindAr + (m.reversed ? ' (معكوسة)' : '')), X(m.ref || ''),
+        din ? Nc(din) : '', dout ? Nc(dout) : '', Nc(m.balance), X(m.note || '')]);
+    });
+    rows.push([{ v: 'الإجمالي', t: 'hn' }, '', '', Bc(totalIn), Bc(totalOut), Bc(s.summary.balance), '']);
+    rows.push([]);
+    rows.push([{ v: 'الملخص', t: 'tb' }]);
+    var sum = s.summary;
+    var pairs = [
+      ['رأس المال', sum.capital], ['محجوز في صفقات مفتوحة', sum.allocated], ['الرصيد الحر', sum.free],
+      ['إجمالي الأرباح', sum.profitEarned], ['المسحوب', sum.profitWithdrawn], ['أرباح متراكمة في رأس المال', sum.profitCompounded],
+      ['الأرباح المتاحة', sum.availableProfit], ['الرصيد', sum.balance],
+      ['نصيب الكابتن من صفقاته', sum.captainEarned], ['حصة الشركة من صفقاته', sum.companyEarned],
+      ['خسائر على الكابتن', sum.captainLoss || 0]
+    ];
+    pairs.forEach(function (pr) {
+      rows.push([X(pr[0]), Nc(pr[1]), '', '', '', '', '']);
+    });
+    rows.push([]);
+    rows.push([{ v: 'الصفقات', t: 'tb' }]);
+    rows.push(H(['الصفقة', 'التاريخ', 'الحالة', 'رأس المال المخصص', 'الربح الصافي', 'نصيب الشريك', 'مستند الشركة']));
+    s.deals.forEach(function (d) {
+      rows.push([X(d.id), Dc(d.closedDate || d.date), X(d.statusAr || ''), Nc(d.capital),
+        Nc(d.net), Nc((d.shares && d.shares.partner) || 0), X(d.docNo || '')]);
+    });
+    return { name: 'كشف حساب الشريك — ' + s.partner.name, widths: [12, 24, 12, 13, 13, 13, 34], rows: rows, freeze: 0, filter: null };
+  }
+
+  /* نسخة نصية للطباعة أو النسخ — سطر لكل حركة */
+  function statementText(book, partnerId) {
+    var st = partnerStatement(book, partnerId);
+    if (st.error) return st;
+    var s = st.ok, sum = s.summary;
+    var lines = [];
+    lines.push('كشف حساب شريك — ' + s.partner.name + ' (' + s.partner.no + ')');
+    lines.push('الحالة: ' + (s.partner.statusAr || '') + (s.partner.closedAt ? ' — اتقفل في ' + s.partner.closedAt : ''));
+    lines.push('');
+    lines.push('التاريخ | الحركة | المرجع | داخل | خارج | الرصيد');
+    s.moves.forEach(function (m) {
+      lines.push(m.date + ' | ' + m.kindAr + (m.reversed ? ' (معكوسة)' : '') + ' | ' + (m.ref || '-') +
+        ' | ' + (m.delta > 0 ? fmt(m.delta) : '-') + ' | ' + (m.delta < 0 ? fmt(-m.delta) : '-') + ' | ' + fmt(m.balance));
+    });
+    lines.push('');
+    lines.push('رأس المال: ' + money(sum.capital) + ' — محجوز: ' + money(sum.allocated) + ' — حر: ' + money(sum.free));
+    lines.push('إجمالي الأرباح: ' + money(sum.profitEarned) + ' — المسحوب: ' + money(sum.profitWithdrawn) +
+      ' — المتراكم: ' + money(sum.profitCompounded) + ' — المتاح: ' + money(sum.availableProfit));
+    lines.push('الرصيد: ' + money(sum.balance));
+    return { ok: { name: s.partner.name, text: lines.join('\n'), lines: lines } };
+  }
+
+  /* ---------- قراءة مساعدة للشاشات ---------- */
+  function listDeals(book, filter) {
+    var f = filter || {};
+    return ((book && book.fastDeals) || []).filter(function (d) {
+      if (f.partnerId && d.partnerId !== f.partnerId) return false;
+      if (f.status && d.status !== f.status) return false;
+      return true;
+    }).map(clone);
+  }
+
+  return {
+    SPLIT: SPLIT,
+    P_STATUS: P_STATUS, P_STATUS_AR: P_STATUS_AR,
+    DEAL_STATUS: DEAL_STATUS, DEAL_STATUS_AR: DEAL_STATUS_AR,
+    MOVE: MOVE, MOVE_AR: MOVE_AR,
+    emptyBook: emptyBook, bookWithFast: bookWithFast,
+    addFastPartner: addFastPartner,
+    allocateToDeal: allocateToDeal,
+    closeDeal: closeDeal,
+    withdrawProfit: withdrawProfit,
+    compoundProfit: compoundProfit,
+    withdrawCapital: withdrawCapital,
+    closePartner: closePartner,
+    partnerStatement: partnerStatement,
+    partnersSummary: partnersSummary,
+    toCompanyIncome: toCompanyIncome,
+    reverseMove: reverseMove,
+    reverseDeal: reverseDeal,
+    statementSheet: statementSheet,
+    statementText: statementText,
+    findMove: findMove,
+    listDeals: listDeals,
+    partnerById: partnerById,
+    dealById: dealById,
+    partnerBalances: partnerBalances,
+    partnerBalance: partnerBalance,
+    availableProfit: availableProfit,
+    allocatedCapital: allocatedCapital,
+    freeCapital: freeCapital,
+    splitProfit: splitProfit,
+    r2: r2, fmt: fmt, money: money, isDate: isDate
+  };
+})();
+if (typeof module !== 'undefined') module.exports = FASTPARTNER;
 /* المدقق الداخلي: بيفحص ثوابت الدفتر ويطلع أي فرق بالرقم والمسؤول عنه.
    مفيش أي تعديل على البيانات — فحص للقراءة بس. */
 (function (root, factory) {
@@ -3476,7 +5238,9 @@ var PERM = (function () {
     accountant: 'accountant',
     store: 'employee',
     sales: 'employee',
-    dataentry: 'employee'
+    dataentry: 'employee',
+    viewer: 'viewer',
+    partner: 'viewer'
   };
   /* مستندات البرنامج (d.kind) → مفتاح المستند في المصفوفة */
   var KIND = {
@@ -3485,23 +5249,20 @@ var PERM = (function () {
     income: 'partnerShare', receipt: 'collection', payment: 'supplierPayment', cheque: 'cheque'
   };
 
-  function canon(roleKey) {
-    if (MAP[roleKey]) return MAP[roleKey];
-    /* لو المصفوفة بقى فيها دور قراءة فقط رسمي، «قراءة فقط» و«شريك» يروحوا له.
-       غير كده: أقل صلاحية (موظف) — مفيش ترقية تلقائية لأي دور تاني. */
-    if (roleKey === 'viewer' || roleKey === 'partner') {
-      if (ROLES_ && ROLES_.ROLE && ROLES_.ROLE.VIEWER) return ROLES_.ROLE.VIEWER;
-      return 'employee';
-    }
-    return 'employee';
-  }
+  function canon(roleKey) { return MAP[roleKey] || 'employee'; }
+  function isViewer(roleKey) { return canon(roleKey) === 'viewer'; }
   function can(roleKey, action, entity) {
     if (!ROLES_) return true;
-    return ROLES_.can(canon(roleKey), action, entity);
+    var r = canon(roleKey);
+    /* لو المصفوفة لسه مفيهاش دور viewer: قراءة بس، ومفيش أي كتابة */
+    if (r === 'viewer' && !(ROLES_.ROLE && ROLES_.ROLE.VIEWER)) return action === 'view';
+    return ROLES_.can(r, action, entity);
   }
   function fieldVisible(roleKey, entity, field) {
     if (!ROLES_) return true;
-    return ROLES_.isFieldVisible(canon(roleKey), entity, field);
+    var r = canon(roleKey);
+    if (r === 'viewer' && !(ROLES_.ROLE && ROLES_.ROLE.VIEWER)) return true;  /* بيشوف كل الأرقام */
+    return ROLES_.isFieldVisible(r, entity, field);
   }
   function profitVisible(roleKey) { return fieldVisible(roleKey, 'invoice', 'profit'); }
   function entityOfKind(kind) { return KIND[kind] || null; }
@@ -3516,14 +5277,18 @@ var PERM = (function () {
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */
   var PROFIT_SCREENS = ['#/finance', '#/truecost', '#/ghoneimShare', '#/partnerCalc', '#/partnerAcc', '#/insights', '#/prodreports'];
+  var ADMIN_SCREENS = ['#/users', '#/roles', '#/companies'];
   function screenAllowed(roleKey, hash) {
+    var r = canon(roleKey);
+    /* شاشات إدارة المستخدمين والصلاحيات: للمدير بس */
+    if (ADMIN_SCREENS.indexOf(hash) >= 0) return r === 'admin';
     if (PROFIT_SCREENS.indexOf(hash) < 0) return true;
     return profitVisible(roleKey);
   }
 
   return { canon: canon, can: can, fieldVisible: fieldVisible, profitVisible: profitVisible,
     entityOfKind: entityOfKind, canOnDoc: canOnDoc, actionsOnDoc: actionsOnDoc,
-    screenAllowed: screenAllowed, PROFIT_SCREENS: PROFIT_SCREENS, ROLE_MAP: MAP, KIND: KIND };
+    screenAllowed: screenAllowed, isViewer: isViewer, ADMIN_SCREENS: ADMIN_SCREENS, PROFIT_SCREENS: PROFIT_SCREENS, ROLE_MAP: MAP, KIND: KIND };
 })();
 if (typeof module !== 'undefined') module.exports = PERM;
 /* GHONEIM METAL — UI layer */

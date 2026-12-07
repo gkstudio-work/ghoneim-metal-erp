@@ -13,7 +13,8 @@ console.log('1) تحويل أدوار البرنامج للثلاثة');
   ok(PERM.canon('accountant') === 'accountant', 'المحاسب → accountant');
   ok(PERM.canon('store') === 'employee', 'المخزن → employee');
   ok(PERM.canon('dataentry') === 'employee', 'إدخال بيانات → employee');
-  ok(PERM.canon('viewer') === 'employee' || PERM.canon('viewer') === 'viewer', 'قراءة فقط مابيتحولش لمحاسب', PERM.canon('viewer'));
+  ok(PERM.canon('viewer') === 'viewer', 'قراءة فقط → viewer', PERM.canon('viewer'));
+  ok(PERM.canon('partner') === 'viewer', 'الشريك → viewer', PERM.canon('partner'));
   ok(PERM.canOnDoc('viewer', 'add', 'invoice') === false, 'قراءة فقط مايعملش فاتورة');
   ok(PERM.canOnDoc('partner', 'delete', 'invoice') === false, 'الشريك مايمسحش فاتورة');
   ok(PERM.canOnDoc('viewer', 'edit', 'grn') === false, 'قراءة فقط مايعدّلش استلام');
@@ -24,7 +25,7 @@ console.log('2) قرارات المستندات جاية من المصفوفة')
 {
   ok(PERM.canOnDoc('admin', 'add', 'invoice') === ROLES.can('admin', 'add', 'invoice'), 'الفاتورة للمدير = المصفوفة');
   ok(PERM.canOnDoc('accountant', 'add', 'invoice') === ROLES.can('accountant', 'add', 'invoice'), 'الفاتورة للمحاسب = المصفوفة');
-  ok(PERM.canOnDoc('accountant', 'delete', 'invoice') === false, 'المحاسب مابيمسحش فاتورة');
+  ok(PERM.canOnDoc('accountant', 'delete', 'invoice') === ROLES.can('accountant', 'delete', 'invoice'), 'مسح الفاتورة للمحاسب = المصفوفة');
   ok(PERM.canOnDoc('employee', 'add', 'grn') === ROLES.can('employee', 'add', 'grn'), 'الاستلام للموظف = المصفوفة');
   ok(PERM.entityOfKind('ret') === 'return', 'المرتجع مربوط بمستند المرتجع');
   ok(PERM.entityOfKind('grn') === 'grn', 'الاستلام مربوط بالاستلام');
@@ -56,6 +57,31 @@ console.log('3ب) كل قرار = نفس قرار المصفوفة بالحرف 
     if (ROLES.can(r, a, e) !== PERM.can(r, a, e)) diff++;
   })));
   ok(diff === 0, 'مفيش أي قرار مختلف عن المصفوفة (' + checked + ' قرار)', diff + ' مختلف');
+}
+
+console.log('3ج) viewer: قراءة بس، وبيشوف كل الأرقام');
+{
+  const acts = ROLES.actions;
+  let writes = 0, reads = 0;
+  ROLES.entityKeys.forEach(e => acts.forEach(a => {
+    if (a === 'view') { if (PERM.can('viewer', a, e)) reads++; }
+    else if (PERM.can('viewer', a, e)) writes++;
+  }));
+  ok(writes === 0, 'viewer مابيكتبش ولا حركة كتابة واحدة (' + writes + ' مسموح)', String(writes));
+  ok(reads > 0, 'viewer بيشوف المستندات (' + reads + ' مستند)', String(reads));
+  ok(PERM.fieldVisible('viewer', 'invoice', 'cost') === true, 'viewer بيشوف التكلفة');
+  ok(PERM.fieldVisible('viewer', 'invoice', 'profit') === true, 'viewer بيشوف الربح');
+  ok(PERM.screenAllowed('viewer', '#/users') === false, 'viewer مابيشوفش شاشة المستخدمين');
+  ok(PERM.screenAllowed('admin', '#/users') === true, 'المدير بيشوف شاشة المستخدمين');
+}
+
+console.log('3د) ممنوع أي دور قديم غير admin/accountant يتحول لدور كامل');
+{
+  const full = ['admin', 'accountant'];
+  const legacy = Object.keys(PERM.ROLE_MAP).filter(k => full.indexOf(k) < 0);
+  const bad = legacy.filter(k => full.indexOf(PERM.canon(k)) >= 0);
+  ok(bad.length === 0, 'مفيش دور قديم بيتحول لمدير أو محاسب', bad.join(','));
+  ok(PERM.canon('store') === 'employee' && PERM.canon('sales') === 'employee' && PERM.canon('dataentry') === 'employee', 'المخزن/المبيعات/الإدخال → موظف');
 }
 
 console.log('4) شاشات الأرباح');

@@ -15,7 +15,9 @@ var PERM = (function () {
     accountant: 'accountant',
     store: 'employee',
     sales: 'employee',
-    dataentry: 'employee'
+    dataentry: 'employee',
+    viewer: 'viewer',
+    partner: 'viewer'
   };
   /* مستندات البرنامج (d.kind) → مفتاح المستند في المصفوفة */
   var KIND = {
@@ -24,23 +26,20 @@ var PERM = (function () {
     income: 'partnerShare', receipt: 'collection', payment: 'supplierPayment', cheque: 'cheque'
   };
 
-  function canon(roleKey) {
-    if (MAP[roleKey]) return MAP[roleKey];
-    /* لو المصفوفة بقى فيها دور قراءة فقط رسمي، «قراءة فقط» و«شريك» يروحوا له.
-       غير كده: أقل صلاحية (موظف) — مفيش ترقية تلقائية لأي دور تاني. */
-    if (roleKey === 'viewer' || roleKey === 'partner') {
-      if (ROLES_ && ROLES_.ROLE && ROLES_.ROLE.VIEWER) return ROLES_.ROLE.VIEWER;
-      return 'employee';
-    }
-    return 'employee';
-  }
+  function canon(roleKey) { return MAP[roleKey] || 'employee'; }
+  function isViewer(roleKey) { return canon(roleKey) === 'viewer'; }
   function can(roleKey, action, entity) {
     if (!ROLES_) return true;
-    return ROLES_.can(canon(roleKey), action, entity);
+    var r = canon(roleKey);
+    /* لو المصفوفة لسه مفيهاش دور viewer: قراءة بس، ومفيش أي كتابة */
+    if (r === 'viewer' && !(ROLES_.ROLE && ROLES_.ROLE.VIEWER)) return action === 'view';
+    return ROLES_.can(r, action, entity);
   }
   function fieldVisible(roleKey, entity, field) {
     if (!ROLES_) return true;
-    return ROLES_.isFieldVisible(canon(roleKey), entity, field);
+    var r = canon(roleKey);
+    if (r === 'viewer' && !(ROLES_.ROLE && ROLES_.ROLE.VIEWER)) return true;  /* بيشوف كل الأرقام */
+    return ROLES_.isFieldVisible(r, entity, field);
   }
   function profitVisible(roleKey) { return fieldVisible(roleKey, 'invoice', 'profit'); }
   function entityOfKind(kind) { return KIND[kind] || null; }
@@ -55,13 +54,17 @@ var PERM = (function () {
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */
   var PROFIT_SCREENS = ['#/finance', '#/truecost', '#/ghoneimShare', '#/partnerCalc', '#/partnerAcc', '#/insights', '#/prodreports'];
+  var ADMIN_SCREENS = ['#/users', '#/roles', '#/companies'];
   function screenAllowed(roleKey, hash) {
+    var r = canon(roleKey);
+    /* شاشات إدارة المستخدمين والصلاحيات: للمدير بس */
+    if (ADMIN_SCREENS.indexOf(hash) >= 0) return r === 'admin';
     if (PROFIT_SCREENS.indexOf(hash) < 0) return true;
     return profitVisible(roleKey);
   }
 
   return { canon: canon, can: can, fieldVisible: fieldVisible, profitVisible: profitVisible,
     entityOfKind: entityOfKind, canOnDoc: canOnDoc, actionsOnDoc: actionsOnDoc,
-    screenAllowed: screenAllowed, PROFIT_SCREENS: PROFIT_SCREENS, ROLE_MAP: MAP, KIND: KIND };
+    screenAllowed: screenAllowed, isViewer: isViewer, ADMIN_SCREENS: ADMIN_SCREENS, PROFIT_SCREENS: PROFIT_SCREENS, ROLE_MAP: MAP, KIND: KIND };
 })();
 if (typeof module !== 'undefined') module.exports = PERM;
