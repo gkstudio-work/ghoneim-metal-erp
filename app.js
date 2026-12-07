@@ -641,7 +641,7 @@ var GM_XLSX = (function () {
     var opts = partnerKind === 'supplier' ? suppOptions() : custOptions();
     if (!opts.length) { toast('أضف ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' أول', true); return; }
     if (!db.items.length) { toast('أضف صنف أول', true); return; }
-    function blank(i) { return { itemId: i.id, qty: 1, pieces: 0, type: '', price: hidePrices() ? 0 : GM.priceFor(db, i.id, '', kind) }; }
+    function blank(i) { return { itemId: i.id, qty: 1, pieces: 0, type: '', price: hidePrices() ? 0 : GM.priceFor(db, i.id, '', kind, $('#dPartner') ? $('#dPartner').value : '') }; }
     var lines = existing
       ? existing.lines.map(function (l) { return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: l.pieces || 0, type: l.type || '', price: l.price, manual: true }; })
       : [blank(db.items[0])];
@@ -678,12 +678,21 @@ var GM_XLSX = (function () {
           '<button class="icon-btn" data-del="' + idx + '">&#10005;</button>';
         box.appendChild(row);
       });
-      box.querySelectorAll('.li').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.itemId = s.value; l.manual = false; l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind); draw(); }; });
+      box.querySelectorAll('.li').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.itemId = s.value; l.manual = false; l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind, $('#dPartner') ? $('#dPartner').value : ''); draw(); }; });
       box.querySelectorAll('.lq').forEach(function (s) { var h = function () { lines[+s.dataset.i].qty = Number(s.value) || 0; total(); }; s.onchange = h; s.oninput = h; });
       box.querySelectorAll('.lpc').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].pieces = Number(s.value) || 0; }; });
-      box.querySelectorAll('.lt').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.type = s.value; if (!l.manual) { l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind); draw(); } }; });
+      box.querySelectorAll('.lt').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.type = s.value; if (!l.manual) { l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind, $('#dPartner') ? $('#dPartner').value : ''); draw(); } }; });
       box.querySelectorAll('.lp').forEach(function (s) { var h = function () { var l = lines[+s.dataset.i]; l.price = Number(s.value) || 0; l.manual = true; total(); }; s.onchange = h; s.oninput = h; });
       box.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () { if (lines.length > 1) { lines.splice(+b.dataset.del, 1); draw(); } }; });
+      var ps = $('#dPartner');
+      if (ps && !ps.dataset.bound) {
+        ps.dataset.bound = '1';
+        ps.onchange = function () {
+          if (hidePrices()) return;
+          lines.forEach(function (l) { if (!l.manual) l.price = GM.priceFor(db, l.itemId, l.type, kind, ps.value); });
+          draw();
+        };
+      }
       total();
     }
     function total() {
@@ -2520,6 +2529,15 @@ var GM_XLSX = (function () {
         '<div id="itCosts"></div><button class="btn ghost sm" id="itCostAdd" style="margin-top:8px">+ مكوّن</button>' +
         '<div class="lvl-row" style="border:0;padding-top:10px"><span>إجمالي مكونات التكلفة</span><b id="itCostSum">0</b></div>' +
         '<p class="muted" style="font-size:11px;margin:6px 0 0">دي تكلفتك إنت للصنف (مسبك، تشطيب، أجرة، دهان، تغليف، هالك...). رقم المخزون والربح بيفضل على FIFO زي ما هو، ولو الرقمين اختلفوا بنعرض الاتنين كل واحد باسمه.</p></div>');
+    var vendors = (it.vendors || []).map(function (r) { return { partnerId: r.partnerId || '', price: Number(r.price) || 0 }; });
+    var custs = (it.customers || []).map(function (r) { return { partnerId: r.partnerId || '', price: Number(r.price) || 0 }; });
+    var suppOpts = db.partners.filter(function (p) { return p.kind === 'supplier'; });
+    var custOpts = db.partners.filter(function (p) { return p.kind === 'customer'; });
+    function pOpts(list, sel) { return '<option value="">— اختر —</option>' + list.map(function (p) { return '<option value="' + p.id + '"' + (p.id === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join(''); }
+    var peopleBox = (hp ? '' : '<div class="lvl-box" style="margin-top:8px"><b>موردوه وأسعاره (لكل مورد سعره)</b>' +
+      '<div id="itVend"></div><button class="btn ghost sm" id="itVendAdd" style="margin-top:8px">+ مورد</button></div>' +
+      '<div class="lvl-box" style="margin-top:8px"><b>عملاؤه وأسعارهم (لكل عميل سعره)</b>' +
+      '<div id="itCust"></div><button class="btn ghost sm" id="itCustAdd" style="margin-top:8px">+ عميل</button></div>');
     var html = '<label class="fld"><span>الاسم</span><input id="itName" value="' + esc(it.name || '') + '"></label>' +
       '<label class="fld"><span>الكود</span><input id="itCode" value="' + esc(it.code || '') + '"></label>' +
       '<label class="fld"><span>الوحدة</span><input id="itUnit" list="itUnitsL" value="' + esc(it.unit || '') + '"></label>' +
@@ -2531,7 +2549,7 @@ var GM_XLSX = (function () {
       '<label class="fld"><span>حد التنبيه</span><input id="itMin" type="number" step="0.01" value="' + (Number(it.min) || 0) + '"></label>' +
       (hp ? '' : '<div class="lvl-box" style="margin-top:8px"><b>أنواع أو مقاسات بسعر مختلف (لو الصنف ليه)</b>' +
         '<div id="itTypes"></div><button class="btn ghost sm" id="itTypeAdd" style="margin-top:8px">+ نوع</button>' +
-        '<p class="muted" style="font-size:11px;margin:8px 0 0">أسماء وأسعار بس — المخزون بيفضل رقم واحد للصنف.</p></div>') + settingsBox;
+        '<p class="muted" style="font-size:11px;margin:8px 0 0">أسماء وأسعار بس — المخزون بيفضل رقم واحد للصنف.</p></div>') + settingsBox + peopleBox;
     openModal(id ? 'تعديل صنف' : 'صنف جديد', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="itSave">حفظ</button>', true);
     function drawTypes() {
       var box = $('#itTypes'); if (!box) return;
@@ -2569,6 +2587,25 @@ var GM_XLSX = (function () {
     }
     drawCosts();
     if ($('#itCostAdd')) $('#itCostAdd').onclick = function () { costRows.push({ name: '', amount: 0 }); drawCosts(); };
+    function drawPeople() {
+      [['#itVend', vendors, suppOpts, 'data-delv'], ['#itCust', custs, custOpts, 'data-delk']].forEach(function (cfg) {
+        var box = $(cfg[0]); if (!box) return;
+        box.innerHTML = '';
+        cfg[1].forEach(function (r, i) {
+          var row = el('div', 'lvl-row');
+          row.innerHTML = '<select data-i="' + i + '" class="' + (cfg[0] === '#itVend' ? 'pv' : 'pk') + '" style="flex:1;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px;background:#fff">' + pOpts(cfg[2], r.partnerId) + '</select>' +
+            '<input data-i="' + i + '" class="' + (cfg[0] === '#itVend' ? 'pvp' : 'pkp') + '" type="number" step="0.01" placeholder="السعر" value="' + (r.price || '') + '" style="width:100px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px">' +
+            '<button class="icon-btn" ' + cfg[3] + '="' + i + '">&#10005;</button>';
+          box.appendChild(row);
+        });
+        box.querySelectorAll('select').forEach(function (x) { x.onchange = function () { cfg[1][+x.dataset.i].partnerId = x.value; }; });
+        box.querySelectorAll('input').forEach(function (x) { x.oninput = function () { cfg[1][+x.dataset.i].price = Number(x.value) || 0; }; });
+        box.querySelectorAll('[' + cfg[3] + ']').forEach(function (b) { b.onclick = function () { cfg[1].splice(+b.getAttribute(cfg[3]), 1); drawPeople(); }; });
+      });
+    }
+    drawPeople();
+    if ($('#itVendAdd')) $('#itVendAdd').onclick = function () { vendors.push({ partnerId: '', price: 0 }); drawPeople(); };
+    if ($('#itCustAdd')) $('#itCustAdd').onclick = function () { custs.push({ partnerId: '', price: 0 }); drawPeople(); };
     $('#itSave').onclick = function () {
       var nm = ($('#itName').value || '').trim();
       if (!nm) return toast('الاسم مطلوب', true);
@@ -2578,6 +2615,8 @@ var GM_XLSX = (function () {
         patch.buy = Number($('#itBuy').value) || 0; patch.price = Number($('#itPrice').value) || 0;
         patch.types = types.filter(function (t) { return String(t.name || '').trim(); }).map(function (t) { return { name: String(t.name).trim(), price: Number(t.price) || 0 }; });
         patch.costRows = costRows.filter(function (r) { return String(r.name || '').trim(); }).map(function (r) { return { name: String(r.name).trim(), amount: Number(r.amount) || 0 }; });
+        patch.vendors = vendors.filter(function (r) { return r.partnerId; }).map(function (r) { return { partnerId: r.partnerId, price: Number(r.price) || 0 }; });
+        patch.customers = custs.filter(function (r) { return r.partnerId; }).map(function (r) { return { partnerId: r.partnerId, price: Number(r.price) || 0 }; });
       }
       patch.lead = Number($('#itLead').value) || 0;
       patch.terms = $('#itTerms').value || '';
