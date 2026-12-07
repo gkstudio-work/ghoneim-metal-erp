@@ -5999,7 +5999,18 @@ var GM_XLSX = (function () {
     }
     function hasData(x) {
       if (!x) return false;
-      return !!(((x.docs || []).length) || ((x.items || []).length) || ((x.partners || []).length) || ((x.accounts || []).length > 1));
+      /* أي شريحة فيها شغل المستخدم بتتحسب — مش المستندات بس.
+         جهاز فيه بيانات شريك سريع أو شيكات أو جرد بس، مش جهاز فاضي. */
+      var slices = ['docs', 'items', 'partners', 'accounts', 'whs', 'stages', 'assets', 'consumables',
+        'cheques', 'stocktakes', 'fastPartners', 'fastDeals', 'fastMoves'];
+      for (var i = 0; i < slices.length; i++) {
+        var a = x[slices[i]];
+        if (a && a.length) {
+          if (slices[i] === 'accounts' && a.length <= 1) continue;   /* حساب افتراضي واحد = فاضي */
+          return true;
+        }
+      }
+      return false;
     }
     async function pushOver(row) {
       var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&rev=eq.' + row.rev, { method: 'PATCH', headers: { Prefer: 'return=representation' },
