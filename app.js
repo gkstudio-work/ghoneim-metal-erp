@@ -1115,6 +1115,51 @@ var GM_XLSX = (function () {
     }, true);
   }
 
+  /* تحويل عرض سعر لأمر بيع — كل الحساب والتحقق جوه QUOTES.convertToSO */
+  function quoteConvert(id) {
+    var q = QUOTES.quoteById(db, id);
+    if (!q) return toast('عرض السعر مش موجود', true);
+    var go2 = function (allowExpired) {
+      var r = qAct(function () { return QUOTES.convertToSO(db, id, allowExpired ? { allowExpired: true } : {}); });
+      if (r && r.so) toast('أمر بيع ' + r.so.no + ' من ' + q.no);
+    };
+    if (QUOTES.effectiveStatus(q) === 'expired') {
+      confirmBox('تحويل عرض منتهي', 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + '. تحب تحوله بالسماح؟', 'حوّله', function () { go2(true); });
+      return;
+    }
+    go2(false);
+  }
+
+  function qSend(id) {
+    var q = QUOTES.quoteById(db, id);
+    if (!q) return toast('عرض السعر مش موجود', true);
+    qAct(function () { return QUOTES.sendQuote(db, q.id); }, 'العرض ' + q.no + ' اتبعت للعميل');
+  }
+  function qAccept(id) {
+    var q = QUOTES.quoteById(db, id);
+    if (!q) return;
+    if (QUOTES.effectiveStatus(q) === 'expired') {
+      confirmBox('قبول عرض منتهي', 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + '. تحب تقبله بالسماح؟', 'اقبله', function () {
+        qAct(function () { return QUOTES.acceptQuote(db, q.id, { allowExpired: true }); }, 'العرض ' + q.no + ' اتقبل بعد انتهاء الصلاحية');
+      });
+      return;
+    }
+    qAct(function () { return QUOTES.acceptQuote(db, q.id); }, 'العرض ' + q.no + ' اتقبل');
+  }
+  function qReject(id) {
+    var q = QUOTES.quoteById(db, id);
+    if (!q) return;
+    confirmBox('رفض ' + q.no, 'العرض هيتسجل مرفوض. مفيش مسح.', 'تأكيد الرفض', function (reason) {
+      qAct(function () { return QUOTES.rejectQuote(db, q.id, { reason: reason }); }, 'العرض ' + q.no + ' اتسجل مرفوض');
+    }, true);
+  }
+  function qCancel(id) {
+    var q = QUOTES.quoteById(db, id);
+    if (!q) return;
+    confirmBox('إلغاء ' + q.no, 'العرض هيتسجل ملغي. مفيش مسح.', 'تأكيد الإلغاء', function (reason) {
+      qAct(function () { return QUOTES.cancelQuote(db, q.id, { reason: reason }); }, 'العرض ' + q.no + ' اتلغى');
+    }, true);
+  }
   /* ---------- views ---------- */
   var R = {};
   R.dashboard = function () {
@@ -1851,6 +1896,30 @@ var GM_XLSX = (function () {
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
     var ops = '';
+    if (d.kind === 'quotation') {
+      var qq = QUOTES.quoteById(db, d.id);
+      var qst = qq ? QUOTES.effectiveStatus(qq) : '';
+      if (qst === 'draft') {
+        if (permCan('edit', 'quotation')) ops += '<button class="btn" id="qEditBtn">تعديل</button>';
+        if (permCan('add', 'quotation')) ops += '<button class="btn primary" id="qSendBtn">إرسال للعميل</button>';
+      }
+      if (qst === 'sent') {
+        if (permCan('approve', 'quotation')) ops += '<button class="btn primary" id="qAccBtn">قبول</button>';
+        ops += '<button class="btn" id="qRejBtn">رفض</button>';
+      }
+      if (qst === 'accepted' || qst === 'expired') ops += '<button class="btn primary" id="qConvBtn">تحويل لأمر بيع</button>';
+      if (QUOTES.FINAL.indexOf(qst) < 0) ops += '<button class="btn danger" id="qCanBtn">إلغاء</button>';
+      openModal(d.no, body, ops + '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>', true);
+      if ($('#dPrint')) $('#dPrint').onclick = function () { closeModal(); printDoc(d); };
+      var bind = function (sel, fn) { var el = $(sel); if (el) el.onclick = function () { closeModal(); fn(); }; };
+      bind('#qEditBtn', function () { quoteForm(d.id); });
+      bind('#qSendBtn', function () { qSend(d.id); });
+      bind('#qAccBtn', function () { qAccept(d.id); });
+      bind('#qRejBtn', function () { qReject(d.id); });
+      bind('#qConvBtn', function () { quoteConvert(d.id); });
+      bind('#qCanBtn', function () { qCancel(d.id); });
+      return;
+    }
     if (d.kind === 'sale' && d.status !== 'invoiced' && !d.reversed) ops += '<button class="btn primary" id="dDlv">تسليم</button><button class="btn" id="dInv">فاتورة</button>';
     if (d.kind === 'purchase' && d.status !== 'received' && !d.reversed) ops += '<button class="btn primary" id="dRcv">استلام البضاعة</button>';
     if (d.kind === 'invoice' && !d.reversed) ops += '<button class="btn primary" id="dCol">تحصيل</button>';
@@ -2103,16 +2172,162 @@ var GM_XLSX = (function () {
       if (r) { closeModal(); toast('اتسجل التالف'); }
     };
   }
+  /* ---------- عروض الأسعار: الشاشة مربوطة بموديول QUOTES ----------
+     الموديول بيمسك الحالة والصلاحية والخصم والتحويل، والشاشة بتقرا منه وبتكتب فيه.
+     كل دالة في QUOTES بترجّع دفتر جديد (مبتعدلش اللي دخل)، فبننسخ الناتج على db. */
+  function adoptQuoteBook(nb) {
+    if (!nb) return;
+    Object.keys(nb).forEach(function (k) { db[k] = nb[k]; });
+  }
+  function qAct(fn, okMsg) {
+    try {
+      var r = fn();
+      if (r && r.error) { toast(r.error, true); return null; }
+      if (r && r.book) adoptQuoteBook(r.book);
+      save(); render();
+      if (okMsg) toast(okMsg);
+      return r;
+    } catch (e) { toast('خطأ: ' + e.message, true); return null; }
+  }
+  function quotePill(st) {
+    var cls = { draft: 'warn', sent: 'info', accepted: 'ok', rejected: 'rev', expired: 'rev', converted: 'ok', cancelled: 'rev' }[st] || 'warn';
+    return '<span class="pill ' + cls + '">' + esc(QUOTES.STATUS_AR[st] || st) + '</span>';
+  }
+  function quoteForm(qid) {
+    if (hidePrices()) return toast('حساب من غير أسعار ميعملش عروض سعر', true);
+    var want = qid ? 'edit' : 'add';
+    if (!permCan(want, 'quotation')) return toast(permWhy(want, 'quotation'), true);
+    var customers = db.partners.filter(function (p) { return !p.kind || p.kind === 'customer'; });
+    if (!customers.length) return toast('أضف عميل أول', true);
+    if (!db.items.length) return toast('أضف صنف أول', true);
+    var q = qid ? QUOTES.quoteById(db, qid) : null;
+    if (qid && (!q || q.error)) return toast('عرض السعر مش موجود', true);
+    var itemOpts = function (sel) {
+      return db.items.map(function (i) { return '<option value="' + i.id + '"' + (i.id === sel ? ' selected' : '') + '>' + esc(i.name) + '</option>'; }).join('');
+    };
+    var rowHtml = function (l) {
+      return '<tr><td><select class="qi">' + itemOpts(l.itemId) + '</select></td>' +
+        '<td><input class="qq" type="number" step="0.01" min="0" value="' + GM.fmt(l.qty) + '"></td>' +
+        '<td><input class="qp" type="number" step="0.01" min="0" value="' + GM.fmt(l.price) + '"></td>' +
+        '<td><select class="qd"><option value="percent"' + (l.discountType !== 'amount' ? ' selected' : '') + '>%</option>' +
+        '<option value="amount"' + (l.discountType === 'amount' ? ' selected' : '') + '>ج.م</option></select></td>' +
+        '<td><input class="qv" type="number" step="0.01" min="0" value="' + GM.fmt(l.discount || 0) + '"></td>' +
+        '<td class="qsum"></td>' +
+        '<td><button class="btn sm ghost" data-qdel="1">×</button></td></tr>';
+    };
+    var defLines = q ? q.lines : [{ itemId: db.items[0].id, qty: 1, price: Number(db.items[0].price) || 0, discountType: 'percent', discount: 0 }];
+    var body = '<label class="fld"><span>العميل</span><select id="qPartner">' + customers.map(function (p) {
+        return '<option value="' + p.id + '"' + (q && q.partnerId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>';
+      }).join('') + '</select></label>' +
+      '<div style="display:flex;gap:8px"><label class="fld" style="flex:1"><span>التاريخ</span><input id="qDate" type="date" value="' + (q ? q.date : GM.today()) + '"></label>' +
+      '<label class="fld" style="flex:1"><span>الصلاحية (يوم)</span><input id="qValid" type="number" min="0" step="1" value="' + (q ? q.validDays : QUOTES.DEFAULT_VALID_DAYS) + '"></label></div>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>خصم</th><th>قيمة الخصم</th><th>الإجمالي</th><th></th></tr></thead>' +
+      '<tbody id="qLines">' + defLines.map(rowHtml).join('') + '</tbody></table></div>' +
+      '<div class="qa" style="margin:8px 0;align-items:center"><button class="btn sm" id="qAdd">+ بند</button><span id="qTotal" style="margin-inline-start:auto;font-weight:700"></span></div>' +
+      '<label class="fld"><span>ملاحظات (بتطلع في الطباعة)</span><input id="qNote" value="' + esc(q ? q.note || '' : '') + '"></label>' +
+      '<label class="fld"><span>شروط</span><input id="qTerms" value="' + esc(q ? q.terms || '' : '') + '"></label>';
+    openModal(q ? 'تعديل عرض سعر ' + q.no : 'عرض سعر جديد', body,
+      '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="qOk">حفظ</button>');
+    var tb = $('#qLines');
+    function readLines() {
+      var out = [];
+      tb.querySelectorAll('tr').forEach(function (tr) {
+        out.push({
+          itemId: tr.querySelector('.qi').value,
+          qty: Number(tr.querySelector('.qq').value) || 0,
+          price: Number(tr.querySelector('.qp').value) || 0,
+          discountType: tr.querySelector('.qd').value,
+          discount: Number(tr.querySelector('.qv').value) || 0
+        });
+      });
+      return out;
+    }
+    function redraw() {
+      var sub = 0, disc = 0, tax = 0, total = 0;
+      tb.querySelectorAll('tr').forEach(function (tr) {
+        var m = QUOTES.lineMath(db, {
+          itemId: tr.querySelector('.qi').value,
+          qty: Number(tr.querySelector('.qq').value) || 0,
+          price: Number(tr.querySelector('.qp').value) || 0,
+          discountType: tr.querySelector('.qd').value,
+          discount: Number(tr.querySelector('.qv').value) || 0
+        });
+        sub += m.gross; disc += m.discountAmt; tax += m.taxAmt; total += m.total;
+        tr.querySelector('.qsum').textContent = GM.fmt(m.total);
+      });
+      $('#qTotal').textContent = 'الإجمالي ' + GM.money(total) + (disc ? ' — خصم ' + GM.money(disc) : '') + (tax ? ' — ضريبة ' + GM.money(tax) : '');
+    }
+    tb.addEventListener('input', redraw);
+    tb.addEventListener('change', function (e) {
+      var tr = e.target.closest('tr');
+      if (tr && e.target.classList.contains('qi')) {
+        var it = db.items.filter(function (i) { return i.id === e.target.value; })[0];
+        if (it) tr.querySelector('.qp').value = GM.fmt(it.price || 0);
+      }
+      redraw();
+    });
+    tb.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-qdel]'); if (!b) return;
+      if (tb.querySelectorAll('tr').length <= 1) return toast('لازم بند واحد على الأقل', true);
+      b.closest('tr').remove(); redraw();
+    });
+    $('#qAdd').onclick = function () {
+      tb.insertAdjacentHTML('beforeend', rowHtml({ itemId: db.items[0].id, qty: 1, price: Number(db.items[0].price) || 0, discountType: 'percent', discount: 0 }));
+      redraw();
+    };
+    $('#qOk').onclick = function () {
+      if (lockNow('qOk')) return;
+      var data = {
+        partnerId: $('#qPartner').value,
+        date: $('#qDate').value || GM.today(),
+        validDays: $('#qValid').value,
+        note: $('#qNote').value,
+        terms: $('#qTerms').value,
+        lines: readLines()
+      };
+      var r = qid ? QUOTES.updateQuote(db, qid, data) : QUOTES.createQuote(db, data);
+      if (r && r.error) return toast(r.error, true);
+      adoptQuoteBook(r.book);
+      save(); closeModal(); render();
+      toast(qid ? 'اتحفظ تعديل ' + r.ok.no : 'عرض سعر ' + r.ok.no + ' — صالح لحد ' + r.ok.expiryDate);
+    };
+    redraw();
+  }
   R.quotations = function () {
-    var qs = db.docs.filter(function (d) { return d.kind === 'quotation'; }).slice().reverse();
-    return '<div class="page-head"><div><h1>عروض الأسعار</h1></div><div class="qa"><button class="btn primary" data-act="newQuote">+ عرض سعر</button></div></div>' +
-      '<div class="card">' + (qs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead><tbody>' +
-        qs.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td><td>' + esc(partner(d.partnerId).name) + '</td><td>' + GM.fmt(GM.docTotal(d)) + '</td>' +
-            '<td>' + (d.convertedTo ? '<span class="pill ok">أمر بيع ' + esc(d.convertedTo) + '</span>' : '<span class="pill warn">مفتوح</span>') + '</td>' +
-            '<td class="row-act"><span class="desk-only">' + (d.convertedTo ? '' : '<button class="btn sm" data-conv="' + d.id + '">تحويل لأمر بيع</button>') + '</span>' +
-            (d.convertedTo ? '' : '<button class="btn sm primary only-mobile" data-conv="' + d.id + '">تحويل لبيع</button>') + '</td></tr>';
-        }).join('') + '</tbody></table>' : '<p class="empty">مفيش عروض أسعار.</p>') + '</div>';
+    var qs = QUOTES.listQuotes(db);
+    var open = qs.filter(function (q) { return QUOTES.FINAL.indexOf(q.effectiveStatus) < 0; });
+    var sum = open.reduce(function (s2, q) { var t = QUOTES.quoteTotals(db, q); return s2 + (t.error ? 0 : t.total); }, 0);
+    var acts = function (q) {
+      var s2 = q.effectiveStatus, b = [];
+      if (s2 === 'draft') {
+        if (permCan('edit', 'quotation')) b.push('<button class="btn sm ghost" data-qedit="' + q.id + '">تعديل</button>');
+        if (permCan('add', 'quotation')) b.push('<button class="btn sm" data-qsend="' + q.id + '">إرسال</button>');
+      }
+      if (s2 === 'sent') {
+        if (permCan('approve', 'quotation')) b.push('<button class="btn sm primary" data-qaccept="' + q.id + '">قبول</button>');
+        b.push('<button class="btn sm ghost" data-qreject="' + q.id + '">رفض</button>');
+      }
+      if (s2 === 'accepted' || s2 === 'expired') b.push('<button class="btn sm primary" data-qconv="' + q.id + '">تحويل لأمر بيع</button>');
+      if (QUOTES.FINAL.indexOf(s2) < 0) b.push('<button class="btn sm ghost" data-qcancel="' + q.id + '">إلغاء</button>');
+      b.push('<button class="btn sm ghost" data-print="' + q.id + '">طباعة</button>');
+      return '<button class="btn sm primary only-mobile" data-view="' + q.id + '">إجراءات</button><span class="desk-only">' + b.join(' ') + '</span>';
+    };
+    /* على الموبايل: العميل ومعاه التاريخ والصلاحية تحت بعض، عشان الأزرار متتقصّش */
+    var rows = qs.map(function (q) {
+      var t = QUOTES.quoteTotals(db, q);
+      return '<tr><td class="mono">' + esc(q.no) + '</td>' +
+        '<td class="desk-only">' + q.date + '</td>' +
+        '<td>' + esc(q.partnerName || partner(q.partnerId).name) +
+          '<div class="muted" style="font-size:11px">' + q.date + ' — صالح لحد ' + (q.expiryDate || '—') + '</div></td>' +
+        '<td class="desk-only">' + (q.expiryDate || '—') + '</td>' +
+        '<td>' + money2(t.error ? 0 : t.total) + '</td><td>' + quotePill(q.effectiveStatus) + '</td>' +
+        '<td class="row-act">' + acts(q) + '</td></tr>';
+    }).join('');
+    return pageHead('عروض الأسعار', 'مسودة → إرسال → قبول → أمر بيع، بالصلاحية والخصم', '<button class="btn primary" data-act="newQuote">+ عرض سعر</button>') +
+      '<div class="card">' + (qs.length
+        ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الرقم</th><th class="desk-only">التاريخ</th><th>العميل</th><th class="desk-only">الصلاحية</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+          '<div style="padding:8px 16px 14px" class="muted">' + open.length + ' عرض مفتوح — إجمالي ' + money2(sum) + '</div>'
+        : '<p class="empty">مفيش عروض أسعار.</p>') + '</div>';
   };
   R.returns = function () {
     var rs = db.docs.filter(function (d) { return d.kind === 'ret'; }).slice().reverse();
@@ -3099,7 +3314,7 @@ var GM_XLSX = (function () {
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat]');
+    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat],[data-qedit],[data-qsend],[data-qaccept],[data-qreject],[data-qcancel],[data-qconv],[data-qdel]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
@@ -3180,7 +3395,12 @@ var GM_XLSX = (function () {
     if (t.dataset.opening) { openingForm(t.dataset.opening); return; }
     if (t.dataset.ledger) { ledgerModal(t.dataset.ledger); return; }
     if (t.dataset.editItem) { editItem(t.dataset.editItem); return; }
-    if (t.dataset.conv) { var r2 = act(function () { return GM.quoteToSale(db, t.dataset.conv); }); if (r2 && r2.ok) toast('أمر بيع ' + r2.ok.no); return; }
+    if (t.dataset.conv || t.dataset.qconv) { quoteConvert(t.dataset.conv || t.dataset.qconv); return; }
+    if (t.dataset.qedit) { quoteForm(t.dataset.qedit); return; }
+    if (t.dataset.qsend) { qSend(t.dataset.qsend); return; }
+    if (t.dataset.qaccept) { qAccept(t.dataset.qaccept); return; }
+    if (t.dataset.qreject) { qReject(t.dataset.qreject); return; }
+    if (t.dataset.qcancel) { qCancel(t.dataset.qcancel); return; }
     if (t.dataset.print) { var pd = db.docs.find(function (x) { return x.id === t.dataset.print; }); printDoc(pd); return; }
     if (t.dataset.finish) {
       var pr = db.docs.find(function (x) { return x.id === t.dataset.finish; });
@@ -3217,7 +3437,7 @@ var GM_XLSX = (function () {
     if (a === 'newTransfer') transferForm();
     if (a === 'newStocktake') stocktakeForm();
     if (a === 'newDamage') damageForm();
-    if (a === 'newQuote') docBuilder('quotation', 'customer');
+    if (a === 'newQuote') quoteForm();
     if (a === 'newReturn') docBuilder('ret', 'customer', 'in');
     if ((a === 'csvStock' || a === 'csvInv') && hidePrices()) { toast('حساب الإدخال ممنوع يصدّر أسعار', true); return; }
     if (a === 'csvStock') csv('stock', [['الصنف','النوع','الرصيد','متوسط التكلفة','القيمة','سعر البيع','المكونات']].concat(db.items.map(function (i) {
