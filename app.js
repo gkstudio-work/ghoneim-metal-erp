@@ -304,17 +304,32 @@ var GM_XLSX = (function () {
     (c.assets || []).forEach(function (a) { a.cost = 0; });
     return c;
   }
+  /* الدور الحقيقي للمستخدم في الشركة المفتوحة. SESSION مالوش role، فبنقراه من سجل المستخدمين.
+     ده كان سبب إن حساب بدون أسعار كان بيكتب نسخته المنزوعة على دفتر الشركة نفسه. */
+  function roleKeyOf(u) {
+    if (!u) return 'admin';
+    var rec = (usersEnsure() || []).filter(function (x) { return x.id === u.id; })[0] || u;
+    if (rec.owner) return 'admin';
+    var co = coActive();
+    return (rec.co && rec.co[co]) || rec.role || '';
+  }
+  function noPriceUser(u) {
+    if (!u) return false;
+    var key = roleKeyOf(u);
+    var cfg = (db && db.rolesCfg) ? db.rolesCfg[key] : null;
+    return cfg ? !!cfg.noPrices : (key === 'dataentry');
+  }
   function localKeyFor(u) {
     if (!u) return baseKey();
-    var cfg = (db && db.rolesCfg) ? db.rolesCfg[u.role] : null;
-    var np = cfg ? !!cfg.noPrices : (u.role === 'dataentry');
-    return np ? (baseKey() + ':np:' + u.id) : baseKey();
+    return noPriceUser(u) ? (baseKey() + ':np:' + u.id) : baseKey();
   }
   function saveLocal() {
     try { localStorage.setItem(ROLES_KEY, JSON.stringify(ensureRoles(db))); } catch (e0) { }
     try {
-      if (hidePrices() && SESSION) {
-        localStorage.setItem(localKeyFor(SESSION), JSON.stringify(sanitize(db)));
+      /* حساب من غير أسعار بيكتب نسخته هو بس. ممنوع يلمس دفتر الشركة، مهما كان الدور ملتبس. */
+      if (SESSION && (hidePrices() || noPriceUser(SESSION))) {
+        var npKey = baseKey() + ':np:' + SESSION.id;
+        localStorage.setItem(npKey, JSON.stringify(sanitize(db)));
         return;
       }
       localStorage.setItem(baseKey(), JSON.stringify(db));
@@ -834,7 +849,7 @@ var GM_XLSX = (function () {
       ['تقييم المخزون', k.stock, 'violet', '#/movements'], ['مبيعات الفترة', k.sales, 'blue', '#/sales'],
       ['تحصيلات الفترة', k.collections, 'green', '#/collect'], ['مصروفات الفترة', k.expenses, 'red', '#/expenses']
     ];
-    var low = db.items.filter(function (i) { return GM.physical(db, i.id) <= (i.min || 0); });
+    var low = db.items.filter(function (i) { var lv0 = Number(i.min) || 0; return lv0 > 0 && GM.available(db, i.id) <= lv0; });
     var negAcc = db.accounts.filter(function (a) { return GM.accountBalance(db, a.id) < -0.009; });
     return '<div class="page-head"><div><h1>لوحة تحكم ' + esc(db.meta.company) + '</h1><p class="muted">من ' + db.meta.startDate + ' لحد النهارده</p></div>' +
       '<div class="qa"><button class="btn primary" data-go="#/sales/new">+ طلب بيع</button><button class="btn" data-go="#/purchases/new">+ أمر شراء</button>' +
@@ -1691,14 +1706,24 @@ var GM_XLSX = (function () {
     return GM.docTotal(d);
   }
   function loginScreen() {
+    document.body.classList.add('logging-in');
     var html = '<div class="login"><div class="login-card"><div class="brand" style="border:0;padding-bottom:8px"><div class="logo">GM</div><div><b>' + esc(coName(coActive()) || (db.meta && db.meta.group) || 'نظام الإدارة') + '</b><span>نظام الإدارة</span></div></div>' +
       '<label class="fld"><span>المستخدم</span><select id="lgUser">' + usersEnsure().map(function (u) {
-        var cs = (coList() || []).filter(function (c) { return u.owner || u.co[c.id]; }).map(function (c) { return c.name; });
-        return '<option value="' + u.id + '">' + esc(u.name) + (cs.length ? ' — ' + esc(cs.join('، ')) : '') + '</option>';
+        var cs = (coList() || []).filter(function (c) { return u.owner || u.co[c.id]; });
+        return '<option value="' + u.id + '">' + esc(u.name) + (u.owner ? ' — المالك' : (cs.length === 1 ? ' — شركة واحدة' : ' — ' + cs.length + ' شركات')) + '</option>';
       }).join('') + '</select></label>' +
+      '<p class="muted" id="lgCos" style="font-size:11.5px;margin:-4px 0 8px"></p>' +
       '<label class="fld"><span>الرقم السري</span><input id="lgPin" type="password" inputmode="numeric"></label>' +
       '<button class="btn primary" id="lgOk" style="width:100%">دخول</button><p class="muted" id="lgErr" style="color:#c0392b;margin-top:10px"></p></div></div>';
     document.body.insertAdjacentHTML('beforeend', html);
+    function drawCos() {
+      var u = usersEnsure().filter(function (x) { return x.id === $('#lgUser').value; })[0];
+      var el2 = $('#lgCos'); if (!el2) return;
+      var cs = (coList() || []).filter(function (c) { return u && (u.owner || u.co[c.id]); }).map(function (c) { return c.name; });
+      el2.textContent = !u ? '' : (u.owner ? 'بيفتح كل الشركات: ' + cs.join('، ') : (cs.length ? 'شركاته: ' + cs.join('، ') : 'مش متسجل في أي شركة'));
+    }
+    $('#lgUser').onchange = drawCos;
+    drawCos();
     $('#lgOk').onclick = function () {
       var ul = usersEnsure();
       var u = ul.filter(function (x) { return x.id === $('#lgUser').value; })[0];
@@ -1719,6 +1744,8 @@ var GM_XLSX = (function () {
         saveLocal();
       }
       document.querySelector('.login').remove();
+      document.body.classList.remove('logging-in');
+      syncOutBtn();
       render();
     };
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
@@ -1845,7 +1872,7 @@ var GM_XLSX = (function () {
       d1.push(grp.map(function (c) { return B(c[1]); }));
       d1.push([]);
     });
-    var low = db.items.filter(function (i) { return GM.physical(db, i.id) <= (i.min || 0); });
+    var low = db.items.filter(function (i) { var lv0 = Number(i.min) || 0; return lv0 > 0 && GM.available(db, i.id) <= lv0; });
     d1.push([{ v: 'تنبيهات المخزون', t: 'tb' }]);
     d1.push(H(['الصنف', 'الرصيد', 'الحد']));
     low.forEach(function (i) { d1.push([X(i.name), N(GM.physical(db, i.id)), N(i.min || 0)]); });
@@ -2159,7 +2186,7 @@ var GM_XLSX = (function () {
         : (Math.abs(d) < 1e-9 ? '<span class="pill info">زي بعض</span>'
           : '<span class="pill ' + (d > 0 ? 'rev' : 'ok') + '">' + (d > 0 ? 'أعلى' : 'أقل') + ' ' + GM.fmt(Math.abs(d)) + '</span>');
       var mFifo = r.sell ? r.sell - r.fifo : 0, mMine = r.hasMine && r.sell ? r.sell - r.mine : 0;
-      return '<tr><td><b>' + esc(r.it.name) + '</b>' + (r.it.unit ? ' <span class="muted">' + esc(r.it.unit) + '</span>' : '') + (r.isSet ? ' <span class="pill info">طقم</span>' : '') + '</td>' +
+      return '<tr><td><b>' + esc(r.it.name) + '</b>' + (!r.isSet && r.it.unit ? ' <span class="muted">' + esc(r.it.unit) + '</span>' : '') + (r.isSet ? ' <span class="pill info">طقم</span>' : '') + '</td>' +
         '<td class="m-hide">' + GM.fmt(r.q) + '</td>' +
         '<td>' + (r.q > 0 || r.fifo ? GM.fmt(r.fifo) : '—') + '</td>' +
         '<td>' + (r.hasMine ? GM.fmt(r.mine) : '<span class="muted">—</span>') + '</td>' +
@@ -3398,6 +3425,23 @@ var GM_XLSX = (function () {
     if (myCompanies().length < 2) return toast('إنت في شركة واحدة', false);
     if (allowed('#/companies')) go('#/companies'); else toast('الشركات مش متاحة لحسابك', true);
   };
+  /* خروج ظاهر: بيرجعك لشاشة الدخول ومحدش يفضل داخل من غير ما يعرف */
+  function syncOutBtn() {
+    var outBtn = $('#outBtn');
+    if (!outBtn) return;
+    if (SESSION) {
+      outBtn.style.display = '';
+      outBtn.title = 'خروج — ' + SESSION.name;
+      outBtn.onclick = function () {
+        confirmBox('خروج', 'هترجع لشاشة الدخول. مفيش أي بيانات بتتمسح.', 'خروج', function () {
+          SESSION = null;
+          try { localStorage.removeItem('gm_session'); } catch (e) { }
+          location.reload();
+        });
+      };
+    } else { outBtn.style.display = 'none'; }
+  }
+  syncOutBtn();
   $('#navBack').onclick = function () { document.body.classList.remove('nav-open'); };
   $('#navSide').addEventListener('click', function (e) { if (e.target.closest('a')) document.body.classList.remove('nav-open'); });
   if (usersEnsure().length && !SESSION) loginScreen();
