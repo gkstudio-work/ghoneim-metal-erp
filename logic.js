@@ -279,6 +279,8 @@ var GM = (function () {
         });
         return;
       }
+      /* إيراد للشركة (زي حصة الشركة من صفقة شريك): بيدخل الإيراد والربح زي الفاتورة */
+      if (d.kind === 'income') { rev += docTotal(d); return; }
       if (d.kind !== 'invoice') return;
       var so = d.ref ? (db.docs || []).filter(function (x) { return x.kind === 'sale' && x.no === d.ref; })[0] : null;
       (d.lines || []).forEach(function (l) {

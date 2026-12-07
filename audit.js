@@ -33,8 +33,10 @@
       (db.docs || []).forEach(function (d) {
         var mv = (db.moves || []).filter(function (m) { return m.docId === d.id; });
         var STOCKY = { grn: 1, delivery: 1, damage: 1, opening: 1, production: 1, return: 1, stocktake: 1 };
+        /* أمر التشغيل مالوش سطور — كميته على المستند نفسه (itemId + qty) */
+        var hasStock = (d.lines || []).some(function (l) { return l.itemId; }) || (d.kind === 'production' && d.itemId && Number(d.qty) > 0);
         if (!mv.length) {
-          if (!d.reversed && STOCKY[d.kind] && (d.lines || []).some(function (l) { return l.itemId; }))
+          if (!d.reversed && STOCKY[d.kind] && hasStock)
             bad.push({ doc: d.no, item: '—', moves: 0, lines: 'مفروض يتحرك', note: 'مستند مفيهوش أي حركة مخزون' });
           return;
         }
@@ -51,6 +53,7 @@
           var q = (Number(l.qty) || 0) * (Number(f) || 1);
           exp[l.itemId] = (exp[l.itemId] || 0) + q;
         });
+        if (!(d.lines || []).length && d.kind === 'production' && d.itemId) exp[d.itemId] = Number(d.qty) || 0;
         Object.keys(per).forEach(function (itemId) {
           var want = (exp[itemId] || 0) * sign;
           if (d.reversed) want = 0;
