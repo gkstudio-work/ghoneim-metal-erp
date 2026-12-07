@@ -700,34 +700,45 @@ var GM = (function () {
       perUnit: perUnit, units: units, purchase: purchase, allIn: allIn, used: used, leftover: leftover,
       revenue: revenue, gross: gross, unitProfit: unitProfit, partnerTotal: partnerTotal, returnPct: returnPct, steps: steps };
   }
-  /* النسب: نصيب غنيم ميتل لوحده + حصة الشركة (اللي بتتسجل في الخزنة) + صافي الشريك */
-  function splitLine(d, pct, basis, manual) {
-    var auto = basis === 'revenue' ? d.revenue : (basis === 'capital' ? d.capital : d.gross);
-    var base = (manual == null || manual === '') ? auto : Math.max(0, Number(manual) || 0);
-    return { pct: Number(pct) || 0, basis: basis, basisName: pcBasisName(basis), base: base, autoBase: auto, manual: (manual == null || manual === ''), amount: r2(base * (Number(pct) || 0) / 100) };
-  }
-  function partnerSplits(db, input) {
+  /* نصيب الشريك: رأسماله + نصيبه من الربح، والخسارة بنسبته — شاشة الشريك لوحدها */
+  function partnerSplit(db, input) {
     var i = input || {};
     var d = partnerDeal(db, i);
-    var ghoneim = splitLine(d, i.pct, i.basis || 'revenue', i.base);
-    var company = splitLine(d, i.companyPct, i.companyBasis || 'revenue', i.companyBase);
-    var cuts = r2(ghoneim.amount + company.amount);
-    var netPartner = r2(d.gross - cuts);
-    var partnerTotal = r2(d.capital + netPartner);
-    var partnerReturnPct = d.capital > 0 ? r2(netPartner / d.capital * 100) : 0;
-    var partnerKeepPct = d.gross > 0 ? r2(netPartner / d.gross * 100) : 0;
-    var steps = [];
-    steps.push({ label: 'الأساس: ' + ghoneim.basisName, formula: ghoneim.manual ? 'بيجي من حاسبة الشريك' : 'إنت كتبته بإيدك', value: ghoneim.base });
-    steps.push({ label: 'نصيب غنيم ميتل ' + fmt(ghoneim.pct) + '%', formula: fmt(ghoneim.base) + ' × ' + fmt(ghoneim.pct) + '%', value: ghoneim.amount });
-    steps.push({ label: 'حصة الشركة ' + fmt(company.pct) + '% من ' + company.basisName, formula: fmt(company.base) + ' × ' + fmt(company.pct) + '%', value: company.amount });
-    steps.push({ label: 'إجمالي اللي بيطلع من ربح الشريك', formula: fmt(ghoneim.amount) + ' + ' + fmt(company.amount), value: cuts, kind: 'total' });
-    steps.push({ label: 'صافي ربح الشريك', formula: fmt(d.gross) + ' − ' + fmt(cuts), value: netPartner, kind: 'total' });
-    steps.push({ label: 'اللي يرجعله', formula: fmt(d.capital) + ' + ' + fmt(netPartner), value: partnerTotal, kind: 'total' });
-    steps.push({ label: 'نصيبه كنسبة من رأس المال', formula: fmt(netPartner) + ' ÷ ' + fmt(d.capital) + ' × 100', value: partnerReturnPct, text: fmt(partnerReturnPct) + '%' });
-    steps.push({ label: 'نصيبه كنسبة من ربح الصفقة', formula: fmt(netPartner) + ' ÷ ' + fmt(d.gross) + ' × 100', value: partnerKeepPct, text: fmt(partnerKeepPct) + '%' });
-    return { deal: d, ghoneim: ghoneim, company: company, cuts: cuts, netPartner: netPartner,
-      partnerTotal: partnerTotal, partnerReturnPct: partnerReturnPct, partnerKeepPct: partnerKeepPct, steps: steps };
+    var sharePct = (i.sharePct == null || i.sharePct === '') ? 50 : (Number(i.sharePct) || 0);
+    var lossPct = (i.lossPct == null || i.lossPct === '') ? 50 : (Number(i.lossPct) || 0);
+    var profit = d.gross;
+    var partnerShare = r2(profit * sharePct / 100);
+    var partnerLoss = profit < 0 ? r2(Math.abs(profit) * lossPct / 100) : 0;
+    var partnerTake = profit >= 0 ? r2(d.capital + partnerShare) : r2(d.capital - partnerLoss);
+    var returnPct = d.capital > 0 ? r2((partnerTake - d.capital) / d.capital * 100) : 0;
+    var steps = d.steps.slice(0, Math.max(0, d.steps.length - 2));
+    steps.push({ label: profit >= 0 ? 'نصيب الشريك من الربح ' + fmt(sharePct) + '%' : 'نصيب الشريك من الخسارة ' + fmt(lossPct) + '%',
+      formula: profit >= 0 ? fmt(profit) + ' × ' + fmt(sharePct) + '%' : fmt(Math.abs(profit)) + ' × ' + fmt(lossPct) + '%',
+      value: profit >= 0 ? partnerShare : -partnerLoss });
+    steps.push({ label: 'اللي يرجعله', formula: profit >= 0 ? fmt(d.capital) + ' + ' + fmt(partnerShare) : fmt(d.capital) + ' − ' + fmt(partnerLoss), value: partnerTake, kind: 'total' });
+    steps.push({ label: 'على رأس ماله', formula: fmt(partnerTake - d.capital) + ' ÷ ' + fmt(d.capital) + ' × 100', value: returnPct, text: fmt(returnPct) + '%' });
+    return { deal: d, sharePct: sharePct, lossPct: lossPct, profit: profit, partnerShare: partnerShare,
+      partnerLoss: partnerLoss, partnerTake: partnerTake, returnPct: returnPct, steps: steps };
   }
+  /* حصة غنيم ميتل من الشريك: نصيب الشركة من نفس الصفقة، شاشة لوحدها */
+  function companyShare(db, input) {
+    var i = input || {};
+    var d = partnerDeal(db, i);
+    var basis = i.basis || 'profit';
+    var pct = (i.pct == null || i.pct === '') ? 50 : (Number(i.pct) || 0);
+    var autoBase = basis === 'revenue' ? d.revenue : (basis === 'capital' ? d.capital : d.gross);
+    var manual = (i.base == null || i.base === '') ? null : Math.max(0, Number(i.base) || 0);
+    var base = manual == null ? autoBase : manual;
+    var raw = r2(base * pct / 100);
+    var amount = raw > 0 ? raw : 0;
+    var steps = [];
+    steps.push({ label: 'الأساس: ' + (basis === 'revenue' ? 'قيمة البيع' : (basis === 'capital' ? 'رأس المال' : 'ربح الصفقة')), formula: manual == null ? 'بيجي من حاسبة الشريك' : 'إنت كتبته بإيدك', value: base });
+    steps.push({ label: 'نسبة غنيم ميتل', formula: 'نسبة من الأساس', value: pct, text: fmt(pct) + '%' });
+    steps.push({ label: 'حصة غنيم ميتل', formula: fmt(base) + ' × ' + fmt(pct) + '%', value: amount, kind: 'total' });
+    return { deal: d, basis: basis, basisName: basis === 'revenue' ? 'قيمة البيع' : (basis === 'capital' ? 'رأس المال' : 'ربح الصفقة'),
+      pct: pct, base: base, autoBase: autoBase, manual: manual, amount: amount, loss: d.gross < 0, steps: steps };
+  }
+
   /* إيراد للشركة: مستند عادي زي أي حركة مالية، بيتعكس ولا بيتمسح */
   function addIncome(db, data) {
     var amt = Number(data.amount) || 0;
@@ -758,7 +769,7 @@ var GM = (function () {
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
-    partnerDeal: partnerDeal, partnerSplits: partnerSplits, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
+    partnerDeal: partnerDeal, partnerSplit: partnerSplit, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
     settingsOf: settingsOf, autoSettle: autoSettle, autoDocFor: autoDocFor, collectedFor: collectedFor
   };
 })();
