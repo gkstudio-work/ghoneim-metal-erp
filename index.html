@@ -1393,6 +1393,8 @@ var GM_XLSX = (function () {
           if (!d.seq) d.seq = {};
           if (!d.whs || !d.whs.length) d.whs = [{ id: 'w1', name: 'المخزن الرئيسي' }];
           d.units = d.units || []; d.cats = d.cats || [];
+          if (!d.meta) d.meta = {};
+          if (d.meta.group == null) d.meta.group = 'مجموعة غنيم القابضة';
           /* ترحيل: أسعار النوعين القديمة بقت قائمة أنواع على الصنف */
           (d.items || []).forEach(function (i) {
             if (!i.types) {
@@ -2715,7 +2717,7 @@ var GM_XLSX = (function () {
     return GM.docTotal(d);
   }
   function loginScreen() {
-    var html = '<div class="login"><div class="login-card"><div class="brand" style="border:0;padding-bottom:8px"><div class="logo">GM</div><div><b>غنيم ميتل</b><span>نظام الإدارة</span></div></div>' +
+    var html = '<div class="login"><div class="login-card"><div class="brand" style="border:0;padding-bottom:8px"><div class="logo">GM</div><div><b>' + esc(coName(coActive()) || (db.meta && db.meta.group) || 'نظام الإدارة') + '</b><span>نظام الإدارة</span></div></div>' +
       '<label class="fld"><span>المستخدم</span><select id="lgUser">' + usersEnsure().map(function (u) {
         var cs = (coList() || []).filter(function (c) { return u.owner || u.co[c.id]; }).map(function (c) { return c.name; });
         return '<option value="' + u.id + '">' + esc(u.name) + (cs.length ? ' — ' + esc(cs.join('، ')) : '') + '</option>';
@@ -3048,7 +3050,10 @@ var GM_XLSX = (function () {
         (live ? '' : '<button class="btn primary sm" data-co-open="' + c.id + '">افتح</button>') + '</div></div>' +
         '<div style="padding:12px 16px">' + body + '</div></div>';
     }).join('');
-    return '<div class="page-head"><div><h1>الشركات</h1><p class="muted">كل شركة دفترها لوحده: خزنتها ومخزنها وأصنافها وعملاءها وتقاريرها. الأرقام تحت كل شركة بتاعتها لوحدها، ومفيش جمع بين شركتين.</p></div>' +
+    return '<div class="card" style="margin-bottom:10px"><div style="padding:12px 14px"><label class="fld"><span>اسم المجموعة (اللي فوق كل الشركات)</span>' +
+      '<input id="grpName" value="' + esc((db.meta && db.meta.group) || '') + '" placeholder="اكتب اسم المجموعة"></label>' +
+      '<button class="btn primary sm" data-act="saveGroup">حفظ اسم المجموعة</button></div></div>' +
+      '<div class="page-head"><div><h1>الشركات</h1><p class="muted">كل شركة دفترها لوحده: خزنتها ومخزنها وأصنافها وعملاءها وتقاريرها. الأرقام تحت كل شركة بتاعتها لوحدها، ومفيش جمع بين شركتين.</p></div>' +
       '<div class="qa">' + (isOwner() ? '<button class="btn primary" data-act="coNew">+ شركة جديدة</button>' : '') + '</div></div>' +
       cards +
       '<div class="card"><div class="card-h"><h3>ملاحظة</h3></div><div style="padding:4px 16px 14px"><p class="muted">الشركة المفتوحة بس هي اللي بتتسجل عليها أي حركة. لو عايز تشتغل في التانية، دوس «افتح» جنبها. الاسم اللي فوق في كل شاشة وفي كل طباعة هو اسم الشركة المفتوحة.</p></div></div>';
@@ -3315,6 +3320,12 @@ var GM_XLSX = (function () {
     }
     if (a === 'coNew') {
       formModal('شركة جديدة', [{ name: 'name', label: 'اسم الشركة' }], 'إنشاء', function (d) { coAdd(d.name); });
+      return;
+    }
+    if (a === 'saveGroup') {
+      var gv = ($('#grpName') ? $('#grpName').value : '').trim();
+      if (!gv) return toast('اكتب اسم المجموعة', true);
+      db.meta = db.meta || {}; db.meta.group = gv; save(); render(); toast('اتحفظ اسم المجموعة');
       return;
     }
     if (a === 'wbExport') { exportWorkbook(); return; }
@@ -4082,10 +4093,10 @@ var GM_XLSX = (function () {
   /* ---------- whatsapp ---------- */
   var WA_TOK_KEY = 'gm_wa_token';
   var WA_DEF = {
-    invoice: 'أهلاً {name}، تم تسجيل فاتورة رقم {no} بتاريخ {date} بإجمالي {total} ج.م. شكراً لتعاملكم مع غنيم ميتل.',
-    delivered: 'أهلاً {name}، تم تجهيز وتسليم طلبكم رقم {no} بتاريخ {date}. غنيم ميتل.',
-    reminder: 'أهلاً {name}، تذكير ودّي: المتبقي على حضرتك {due} ج.م من فاتورة رقم {no}. غنيم ميتل.',
-    due: 'أهلاً {name}، إجمالي المتبقي على حضرتك {due} ج.م. غنيم ميتل.'
+    invoice: 'أهلاً {name}، تم تسجيل فاتورة رقم {no} بتاريخ {date} بإجمالي {total} ج.م. شكراً لتعاملكم مع {company}.',
+    delivered: 'أهلاً {name}، تم تجهيز وتسليم طلبكم رقم {no} بتاريخ {date}. {company}.',
+    reminder: 'أهلاً {name}، تذكير ودّي: المتبقي على حضرتك {due} ج.م من فاتورة رقم {no}. {company}.',
+    due: 'أهلاً {name}، إجمالي المتبقي على حضرتك {due} ج.م. {company}.'
   };
   function waCfg() {
     db.settings = db.settings || {};
@@ -4101,7 +4112,9 @@ var GM_XLSX = (function () {
     var c = waCfg(); if (!c.enabled) return;
     var p = partner(partnerId); if (!p || !p.phone) return;
     var tpl = c.templates[key] || '';
-    var txt = tpl.replace(/\{(\w+)\}/g, function (m, k) { return vars && vars[k] !== undefined ? vars[k] : m; });
+    var allVars = { company: coName(coActive()) || (db.meta && db.meta.group) || '' };
+    if (vars) Object.keys(vars).forEach(function (k) { allVars[k] = vars[k]; });
+    var txt = tpl.replace(/\{(\w+)\}/g, function (m, k) { return allVars[k] !== undefined ? allVars[k] : m; });
     db.waQueue.push({ id: GM.uid('w'), at: new Date().toISOString(), to: String(p.phone).replace(/[^0-9+]/g, ''), text: txt, status: 'pending', tries: 0, key: key });
     save();
     waPump();
@@ -4160,7 +4173,7 @@ var GM_XLSX = (function () {
       [['invoice', 'تأكيد فاتورة'], ['delivered', 'تم التسليم'], ['reminder', 'تذكير بفاتورة'], ['due', 'تذكير بالمتبقي']].map(function (t) {
         return '<label class="fld"><span>' + t[1] + '</span><textarea id="waTpl_' + t[0] + '" rows="3">' + esc(c.templates[t[0]]) + '</textarea></label>';
       }).join('') +
-      '<p class="muted" style="font-size:12px">المتغيرات: {name} اسم العميل، {no} رقم المستند، {date} التاريخ، {total} الإجمالي، {due} المتبقي. زر الحفظ بيلتقط أي تعديل هنا.</p>' +
+      '<p class="muted" style="font-size:12px">المتغيرات: {name} اسم العميل، {no} رقم المستند، {date} التاريخ، {total} الإجمالي، {due} المتبقي، {company} اسم الشركة. زر الحفظ بيلتقط أي تعديل هنا.</p>' +
       '<div class="qa wrap"><button class="btn primary" data-act="waSaveTpl">حفظ الرسائل</button></div></div></div>' +
       '<div class="card"><div class="card-h"><h3>قائمة الإرسال</h3><div class="muted">' + q.filter(function (e) { return e.status === 'pending'; }).length + ' في الانتظار</div></div>' +
       (q.length ? '<table class="tbl"><thead><tr><th>الوقت</th><th>الرقم</th><th>الرسالة</th><th>الحالة</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p class="empty">مفيش رسائل. أي فاتورة جديدة بتتحط هنا أوتوماتيك لما الإرسال يكون مفعّل.</p>') +
