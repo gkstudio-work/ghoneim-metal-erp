@@ -52,7 +52,7 @@ console.log('1) دفتر سليم');
 {
   const db = cleanBook();
   const r = AUDIT.run(db);
-  ok(r.total === 6, 'المدقق بيفحص 6 ثوابت');
+  ok(r.total === 7, 'المدقق بيفحص 7 ثوابت (زاد بند التحصيل التلقائي للفاتورة النقدية)');
   r.checks.forEach(c => ok(c.ok, 'الثابت سليم: ' + c.title, c.detail));
   ok(r.failed === 0, 'مفيش أي فرق في دفتر سليم');
   ok(GM.physical(db, 'i1') === 6, 'الرصيد 6 بعد البيع (اختبار الكتاب نفسه)');
