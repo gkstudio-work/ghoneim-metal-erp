@@ -748,13 +748,13 @@
   }
   function paHistory(acc) {
     var rows = (acc.entries || []).slice().reverse().map(function (e) {
-      return '<tr' + (e.reversed ? ' style="opacity:.55"' : '') + '><td class="mono">' + e.date + '</td>' +
-        '<td>' + paTypeLabel(e.type) + (e.dealNo ? '<div class="muted" style="font-size:10.5px">' + esc(e.dealNo) + '</div>' : '') + (e.reversed ? ' <span class="pill rev">معكوسة</span>' : '') + '</td>' +
+      return '<tr' + (e.reversed ? ' style="opacity:.55"' : '') + '><td class="mono" style="white-space:nowrap;font-size:10.5px">' + e.date + '</td>' +
+        '<td style="width:100%">' + paTypeLabel(e.type) + (e.dealNo ? '<div class="muted" style="font-size:10px">' + esc(e.dealNo) + '</div>' : '') + (e.reversed ? ' <span class="pill rev">معكوسة</span>' : '') + '</td>' +
         '<td><b>' + GM.fmt(e.amount) + '</b></td>' +
-        '<td>' + GM.fmt(e.capitalAfter) + '</td><td>' + GM.fmt(e.profitAfter) + '</td><td>' + GM.fmt(e.withdrawnAfter) + '</td>' +
-        '<td class="row-act">' + (e.reversed ? '' : '<button class="btn sm ghost" data-pa-rev="' + e.id + '">عكس</button>') + '</td></tr>';
+        '<td>' + GM.fmt(e.capitalAfter) + '</td><td>' + GM.fmt(e.profitAfter) + '</td><td class="m-hide">' + GM.fmt(e.withdrawnAfter) + '</td>' +
+        '<td class="row-act">' + (e.reversed ? '' : '<button class="btn sm ghost" style="padding:6px 7px" data-pa-rev="' + e.id + '">عكس</button>') + '</td></tr>';
     }).join('');
-    return rows ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>التاريخ</th><th>الحركة</th><th>المبلغ</th><th>رأس المال</th><th>الربح</th><th>المسحوب</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    return rows ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>التاريخ</th><th style="width:100%">الحركة</th><th>المبلغ</th><th>رأس المال</th><th>الربح</th><th class="m-hide">المسحوب</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<p class="empty">مفيش حركات لسه.</p>';
   }
   R.partnerAcc = function () {
