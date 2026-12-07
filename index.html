@@ -471,6 +471,9 @@ var GM = (function () {
     if (!d) return { error: 'المستند غير موجود' };
     if (d.reversed) return { error: 'معكوس بالفعل' };
     if (d.kind === 'purchase' && d.status === 'received') return { error: 'اعكس إذن الاستلام بدل أمر الشراء' };
+    /* فاتورة عليها تحصيلات/دفعات مسجلة بالإيد: مانعكسش الفاتورة ونسيب التحصيل معلق برصيد وهمي */
+    var linked = db.docs.filter(function (x) { return !x.reversed && !x.auto && x.ref === d.no && (x.kind === 'receipt' || x.kind === 'payment'); });
+    if (linked.length) return { error: 'عليها مستندات مالية مسجلة (' + linked.map(function (x) { return x.no; }).join('، ') + ') — اعكسها الأول وبعدين اعكس ' + d.no };
     d.reversed = true; d.reversedAt = new Date().toISOString(); d.reason = reason || '';
     // stock: undo every move of this doc
     db.moves.filter(function (m) { return m.docId === d.id; }).forEach(function (m) {
