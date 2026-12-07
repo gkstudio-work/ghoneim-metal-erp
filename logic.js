@@ -563,10 +563,43 @@ var GM = (function () {
     if (data.auto) { d.auto = true; d.sourceId = data.sourceId || ''; }
     db.docs.push(d); log(db, data.auto ? 'دفعة تلقائية' : 'دفعة لمورد', d.no + ' ' + money(docTotal(d)) + (data.ref ? ' — ' + data.ref : '')); return d;
   }
+  /* أقسام المصروفات: هو اللي بيكتبها. مفيش قسم ثابت في الكود. */
+  var EXP_DEFAULT_CATS = [{ id: 'ec_admin', name: 'مصاريف إدارية' }, { id: 'ec_gen', name: 'مصاريف عمومية وتشغيل' }];
+  function ensureExpCats(db) {
+    if (!(db.expCats instanceof Array) || !db.expCats.length) db.expCats = EXP_DEFAULT_CATS.map(function (c) { return { id: c.id, name: c.name }; });
+    return db.expCats;
+  }
+  function expCat(db, id) { return (ensureExpCats(db) || []).filter(function (c) { return c.id === id; })[0] || null; }
+  function expCatName(db, d) {
+    if (!d) return 'بدون قسم';
+    var c = d.cat ? expCat(db, d.cat) : null;
+    return c ? c.name : (d.catName || 'بدون قسم');
+  }
+  /* مجموع المصروفات لكل قسم في فترة — الأقسام اللي مالهاش مصروف بتظهر بصفر */
+  function expenseSummary(db, from, to) {
+    var cats = ensureExpCats(db).map(function (c) { return { id: c.id, name: c.name, total: 0, count: 0 }; });
+    var none = { id: '', name: 'بدون قسم', total: 0, count: 0 };
+    var total = 0, count = 0;
+    (db.docs || []).forEach(function (d) {
+      if (d.kind !== 'expense' || d.reversed) return;
+      if (from && d.date < from) return;
+      if (to && d.date > to) return;
+      var amt = docTotal(d);
+      var row = d.cat ? cats.filter(function (c) { return c.id === d.cat; })[0] : null;
+      if (!row) row = none;
+      row.total = r2(row.total + amt); row.count++;
+      total = r2(total + amt); count++;
+    });
+    var rows = cats.concat(none.count ? [none] : []);
+    return { rows: rows, total: total, count: count, from: from || '', to: to || '' };
+  }
+
   function addExpense(db, data) {
+    ensureExpCats(db);
     var d = { id: uid('d'), kind: 'expense', no: nextNo(db, 'EX'), date: data.date || today(), note: data.note || '', status: 'posted',
+      cat: data.cat || '', catName: data.cat ? ((expCat(db, data.cat) || {}).name || '') : '',
       lines: [{ qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: -(Number(data.amount) || 0) }] };
-    db.docs.push(d); log(db, 'مصروف', d.no + ' ' + money(docTotal(d))); return d;
+    db.docs.push(d); log(db, 'مصروف', d.no + ' ' + money(docTotal(d)) + (d.catName ? ' — ' + d.catName : '')); return d;
   }
 
   /* reversal: opposite entries, never deletion */
@@ -977,7 +1010,7 @@ var GM = (function () {
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
-    addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, reverseDoc: reverseDoc, addMove: addMove,
+    addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, ensureExpCats: ensureExpCats, expCat: expCat, expCatName: expCatName, expenseSummary: expenseSummary, reverseDoc: reverseDoc, addMove: addMove,
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,

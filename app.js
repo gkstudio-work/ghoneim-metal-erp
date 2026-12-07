@@ -1496,6 +1496,17 @@ var GM_XLSX = (function () {
   /* ---------- print ---------- */
   function printDoc(d) {
     var hp = hidePrices();
+    if (d.kind === 'expense') {
+      var eAcc = (d.pay && d.pay[0]) ? (acc(d.pay[0].accountId) || {}).name : '';
+      $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div>' +
+        '<div class="p-meta"><b>مصروف ' + esc(d.no) + '</b><br>التاريخ: ' + d.date + '</div></div>' +
+        '<table class="p-tbl"><thead><tr><th>البيان</th><th>القسم</th><th>يُخصم من</th><th>المبلغ</th></tr></thead><tbody>' +
+        '<tr><td>' + esc(d.note || '—') + '</td><td>' + esc(GM.expCatName(db, d)) + '</td><td>' + esc(eAcc || '—') + '</td><td>' + GM.money(GM.docTotal(d)) + '</td></tr>' +
+        '</tbody></table><div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>';
+      document.body.classList.add('printing');
+      setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
+      return;
+    }
     var ti = GM.taxInfo(db);
     var isTaxDoc = (d.kind === 'invoice' || d.kind === 'ret');
     var hasTax = (Number(d.taxAmt) || 0) > 0;
@@ -1905,6 +1916,12 @@ var GM_XLSX = (function () {
     d1.push([{ v: 'تنبيهات المخزون', t: 'tb' }]);
     d1.push(H(['الصنف', 'الرصيد', 'الحد']));
     low.forEach(function (i) { d1.push([X(i.name), N(GM.physical(db, i.id)), N(i.min || 0)]); });
+    var er4 = expRange(), es4 = GM.expenseSummary(db, er4.from, er4.to);
+    d1.push([]);
+    d1.push([{ v: 'المصروفات حسب القسم — ' + er4.label, t: 'tb' }]);
+    d1.push(H(['القسم', 'عدد المستندات', 'الإجمالي']));
+    es4.rows.forEach(function (r) { d1.push([X(r.name), N(r.count), N(r.total)]); });
+    d1.push([{ v: 'إجمالي المصروفات', t: 'hn' }, N(es4.count), B(es4.total)]);
     S.push({ name: 'لوحة التحكم', widths: [26, 18, 18, 18], rows: d1, freeze: 0, filter: null });
 
     /* مستندات: نفس الأعمدة اللي على الشاشة بالحرف */
@@ -2029,9 +2046,9 @@ var GM_XLSX = (function () {
     S.push(docSheet('تحويل بين الحسابات', ['acctransfer'], ['الرقم', 'التاريخ', 'من', 'إلى', 'المبلغ'], function (d) {
       return [X(d.no), D(d.date), X(accName(d.fromAcc)), X(accName(d.toAcc)), N(GM.docTotal(d))];
     }, 4));
-    S.push(docSheet('المصروفات', ['expense'], ['الرقم', 'التاريخ', 'البيان', 'المبلغ'], function (d) {
-      return [X(d.no), D(d.date), X(d.note || ''), N(GM.docTotal(d))];
-    }, 3));
+    S.push(docSheet('المصروفات', ['expense'], ['الرقم', 'التاريخ', 'البيان', 'القسم', 'المبلغ'], function (d) {
+      return [X(d.no), D(d.date), X(d.note || ''), X(GM.expCatName(db, d)), N(GM.docTotal(d))];
+    }, 4));
 
     /* الحركات المالية — نفس شاشة الخزنة والبنوك */
     var fm = [H(['الرقم', 'النوع', 'التاريخ', 'الطرف', 'المبلغ'])];
@@ -2235,6 +2252,12 @@ var GM_XLSX = (function () {
       [
         { t: 'مبيعات الفترة: ' + GM.money(k.sales), s: 'مجموع الفواتير المرحّلة في الفترة' },
         { t: 'مصروفات الفترة: ' + GM.money(k.expenses), s: 'مستندات المصروفات في الفترة' },
+        (function () {
+          var es = GM.expenseSummary(db, monthStart, today);
+          var topCat = es.rows.slice().sort(function (a, b) { return b.total - a.total; })[0];
+          if (!topCat || !(topCat.total > 0)) return { t: 'أكتر قسم بياكل مصروفات: مفيش مصروفات في الفترة', s: 'من ' + monthStart + ' لحد ' + today };
+          return { t: 'أكتر قسم بياكل مصروفات: ' + esc(topCat.name) + ' — ' + GM.money(topCat.total), s: topCat.count + ' مستند، من إجمالي ' + GM.money(es.total) + ' في الفترة (' + monthStart + ' لحد ' + today + ')' };
+        })(),
         { t: 'ربح الشركة لحد النهارده: ' + GM.money(cp.profit), s: 'مبيعات − تكلفة البضاعة المبيعة − مصروفات، على كل الفترة مش الشهر بس' },
         { t: top.length ? 'أكتر أصناف بتجيب ربح في الفترة: ' + top.map(function (x) { return esc(x.name) + ' ' + GM.money(x.gp); }).join(' — ') : 'مفيش فواتير في الشهر ده لسه', s: 'ربح كل صنف = الكمية × (سعر البيع − تكلفتها وقت التسليم)' }
       ], '');
@@ -2380,17 +2403,17 @@ var GM_XLSX = (function () {
       return '<div class="kpi ' + (cls || '') + '"><span>' + label + '</span><b>' + val + '</b><i>' + (unit == null ? 'ج.م' : unit) + '</i></div>';
     };
     var cards = rows.map(function (r) {
-      var head = '<div class="card-h"><h3>' + esc(r.c.name) +
+      var head = '<div class="card-h"><h3 style="flex:1 1 auto;min-width:0">' + esc(r.c.name) +
         (r.live ? ' <span class="pill">مفتوحة</span>' : '') +
         (ranked.length > 1 && !hp && r.profit > 0 && r.profit === best.profit ? ' <span class="pill ok">الأعلى ربحًا</span>' : '') +
         (ranked.length > 1 && !hp && r.profit < 0 ? ' <span class="pill bad">خسرانة</span>' : '') + '</h3>' +
-        '<div class="qa">' + (r.live ? '' : '<button class="btn primary sm" data-co-open="' + r.c.id + '">افتح</button>') + '</div></div>';
+        '<div class="qa" style="flex:0 0 auto">' + (r.live ? '' : '<button class="btn primary sm" data-co-open="' + r.c.id + '">افتح</button>') + '</div></div>';
       if (r.bad) return '<div class="card">' + head + '<div style="padding:12px 16px"><p class="muted" style="color:#c0392b">مقدرتش أقرا دفتر الشركة دي على الجهاز. متلمسش حاجة وقول للمحاسب.</p></div></div>';
       if (hp) return '<div class="card">' + head + '<div style="padding:12px 16px"><p class="muted">الأرقام مخفية لحسابك.</p></div></div>';
       return '<div class="card">' + head + '<div style="padding:12px 16px">' +
         '<div class="kpis small" style="margin:0">' +
         kpi('المبيعات', GM.fmt(r.sales), 'blue') +
-        kpi('الربح حتى الآن', GM.fmt(r.profit), r.profit < 0 ? 'red' : 'green') +
+        kpi('الربح حتى الآن', GM.fmt(r.profit), r.profit < 0 ? 'red' : (r.profit > 0 ? 'green' : '')) +
         kpi('الهامش', r.margin == null ? '—' : GM.fmt(r.margin), '', '%') +
         kpi('كاش وبنوك', GM.fmt(r.cash), 'green') +
         kpi('مستحق على العملاء', GM.fmt(r.due), '') +
@@ -2408,7 +2431,7 @@ var GM_XLSX = (function () {
       (hp || !good.length ? '' : '<div class="card" style="border:2px solid #cfd6df"><div class="card-h"><h3>إجمالي المجموعة</h3><span class="muted" style="font-size:12px">جمع بين الشركات — هنا بس</span></div>' +
         '<div style="padding:12px 16px"><div class="kpis small" style="margin:0">' +
         kpi('المبيعات', GM.fmt(tot.sales), 'blue') +
-        kpi('الربح', GM.fmt(tot.profit), tot.profit < 0 ? 'red' : 'green') +
+        kpi('الربح', GM.fmt(tot.profit), tot.profit < 0 ? 'red' : (tot.profit > 0 ? 'green' : '')) +
         kpi('كاش وبنوك', GM.fmt(tot.cash), 'green') +
         kpi('مستحق على العملاء', GM.fmt(tot.due), '') +
         kpi('قيمة المخزون (FIFO)', GM.fmt(tot.stock), '') +
@@ -2852,6 +2875,9 @@ var GM_XLSX = (function () {
     if (x && e.target.tagName !== 'SELECT') { pcSetExtra(x, e.target.value, false); }
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'expPer') { EXP_PERIOD.mode = e.target.value; render(); return; }
+    if (e.target.id === 'expFrom') { EXP_PERIOD.from = e.target.value; render(); return; }
+    if (e.target.id === 'expTo') { EXP_PERIOD.to = e.target.value; render(); return; }
     if (e.target.id === 'paPick') { paSet(e.target.value); return; }
     var gsKey = e.target.getAttribute && e.target.getAttribute('data-gs');
     if (gsKey) { gsSet(gsKey, e.target.value, true); return; }
@@ -2968,6 +2994,42 @@ var GM_XLSX = (function () {
         var gsD = GM.addIncome(db, { amount: gsR.amount, accountId: gsAcc, date: GM.today(), ref: 'PARTNER-SHARE', source: 'partner', note: 'حصة غنيم ميتل من صفقة الشريك — ' + GM.fmt(gsR.pct) + '% من ' + gsR.basisName });
         save(); render(); toast('اتسجلت: ' + gsD.no + ' — ' + GM.money(gsR.amount));
       });
+      return;
+    }
+    if (e.target.closest('[data-act="expCatAdd"]')) {
+      var ncEl = $('#expCatNew'); var ncName = ncEl ? String(ncEl.value || '').trim() : '';
+      if (!ncName) { toast('اكتب اسم القسم', true); return; }
+      var cats0 = GM.ensureExpCats(db);
+      if (cats0.some(function (c) { return c.name === ncName; })) { toast('فيه قسم بنفس الاسم', true); return; }
+      cats0.push({ id: GM.uid('ec'), name: ncName });
+      GM.log(db, 'قسم مصروف جديد', ncName); save(); render(); toast('اتضاف قسم ' + ncName);
+      return;
+    }
+    var ecRen = e.target.closest('[data-expcat-rename]');
+    if (ecRen) {
+      var ecId = ecRen.getAttribute('data-expcat-rename');
+      var inp = $('#expCatName_' + ecId); var nm2 = inp ? String(inp.value || '').trim() : '';
+      if (!nm2) { toast('الاسم مطلوب', true); return; }
+      var cc = GM.expCat(db, ecId); if (!cc) return;
+      var oldName = cc.name; cc.name = nm2;
+      (db.docs || []).forEach(function (d) { if (d.kind === 'expense' && d.cat === ecId) d.catName = nm2; });
+      GM.log(db, 'تغيير اسم قسم', oldName + ' ← ' + nm2); save(); render(); toast('اتغير الاسم');
+      return;
+    }
+    var ecDel = e.target.closest('[data-expcat-del]');
+    if (ecDel) {
+      var delId = ecDel.getAttribute('data-expcat-del');
+      var dc = GM.expCat(db, delId); if (!dc) return;
+      var used = (db.docs || []).filter(function (d) { return d.kind === 'expense' && d.cat === delId && !d.reversed; }).length;
+      confirmBox('حذف قسم', 'هيتشال قسم «' + dc.name + '» من القايمة.' + (used ? ' مصروفاته (' + used + ' مستند) هتفضل باسمها زي ما هي.' : ' مفيش مصروفات عليه.'), 'احذف', function () {
+        var cats1 = GM.ensureExpCats(db);
+        var keep = cats1.filter(function (c) { return c.id !== delId; });
+        if (!keep.length) { toast('لازم يفضل قسم واحد على الأقل', true); return; }
+        db.expCats = keep;
+        (db.docs || []).forEach(function (d) { if (d.kind === 'expense' && d.cat === delId) d.cat = ''; });
+        if (GM.settingsOf(db).lastExpCat === delId) GM.settingsOf(db).lastExpCat = keep[0].id;
+        GM.log(db, 'حذف قسم مصروف', dc.name); save(); render(); toast('اتحذف');
+      }, true);
       return;
     }
     if (e.target.closest('[data-act="pcReset"]')) {
@@ -3269,14 +3331,29 @@ var GM_XLSX = (function () {
     });
   }
   function expenseForm() {
+    var cats = GM.ensureExpCats(db);
+    var st = GM.settingsOf(db);
+    var last = st.lastExpCat && cats.some(function (c) { return c.id === st.lastExpCat; }) ? st.lastExpCat : (cats[0] || {}).id || '';
     formModal('مصروف', [
       { name: 'note', label: 'البيان' },
       { name: 'amount', label: 'المبلغ', type: 'number', step: '0.01' },
+      { name: 'cat', label: 'القسم', type: 'select', value: last, options: cats.map(function (c) { return { value: c.id, label: c.name }; }) },
+      { name: 'catNew', label: 'أو قسم جديد (اكتب اسمه هنا)' },
       { name: 'accountId', label: 'يُخصم من', type: 'select', options: accOptions() },
       { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() }
     ], 'تسجيل', function (d) {
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
-      act(function () { return GM.addExpense(db, d); }); toast('تم تسجيل المصروف');
+      var catId = d.cat;
+      if (String(d.catNew || '').trim()) {
+        var nm = String(d.catNew).trim();
+        var found = GM.ensureExpCats(db).filter(function (c) { return c.name === nm; })[0];
+        if (found) catId = found.id;
+        else { var nc = { id: GM.uid('ec'), name: nm }; GM.ensureExpCats(db).push(nc); catId = nc.id; }
+      }
+      if (!catId) return toast('اختار قسم للمصروف', true);
+      d.cat = catId;
+      GM.settingsOf(db).lastExpCat = catId;
+      act(function () { return GM.addExpense(db, d); }); toast('تم تسجيل المصروف — ' + ((GM.expCat(db, catId) || {}).name || ''));
     });
   }
 
@@ -3478,11 +3555,60 @@ var GM_XLSX = (function () {
       }, 'مفيش تحويلات.');
   };
   function accName(id) { var a = db.accounts.find(function (x) { return x.id === id; }); return a ? a.name : '—'; }
+  /* فترة ملخص المصروفات: الشهر الحالي / الشهر اللي فات / مدى بتختاره */
+  var EXP_PERIOD = { mode: 'month', from: '', to: '' };
+  function expRange() {
+    var today = GM.today();
+    if (EXP_PERIOD.mode === 'last') {
+      var d0 = new Date(today + 'T00:00:00'); d0.setDate(1); d0.setMonth(d0.getMonth() - 1);
+      var y = d0.getFullYear(), m = d0.getMonth();
+      var lastDay = new Date(y, m + 1, 0).getDate();
+      var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+      return { from: y + '-' + pad(m + 1) + '-01', to: y + '-' + pad(m + 1) + '-' + pad(lastDay), label: 'الشهر اللي فات' };
+    }
+    if (EXP_PERIOD.mode === 'custom') {
+      return { from: EXP_PERIOD.from || '', to: EXP_PERIOD.to || today, label: 'من ' + (EXP_PERIOD.from || 'البداية') + ' لحد ' + (EXP_PERIOD.to || today) };
+    }
+    return { from: today.slice(0, 8) + '01', to: today, label: 'الشهر الحالي' };
+  }
   R.expenses = function () {
-    return pageHead('المصروفات العامة', '', '<button class="btn primary" data-act="expense">+ مصروف</button>') +
-      docTable('expense', ['الرقم', 'التاريخ', 'البيان', 'المبلغ', ''], function (d) {
-        return '<td>' + esc(d.note || '—') + '</td><td><b>' + GM.fmt(GM.docTotal(d)) + '</b></td>';
-      }, 'مفيش مصروفات.');
+    var cats = GM.ensureExpCats(db);
+    var rg = expRange();
+    var sm = GM.expenseSummary(db, rg.from, rg.to);
+    var catRows = cats.map(function (c) {
+      return '<tr><td style="width:100%"><input id="expCatName_' + c.id + '" value="' + esc(c.name) + '" style="width:100%;border:1px solid var(--border);border-radius:8px;padding:6px 8px;font:inherit;background:#fff"></td>' +
+        '<td><button class="btn sm ghost" data-expcat-rename="' + c.id + '">حفظ الاسم</button></td>' +
+        '<td><button class="btn sm danger" data-expcat-del="' + c.id + '">حذف</button></td></tr>';
+    }).join('');
+    var sumRows = sm.rows.map(function (r) {
+      return '<tr><td style="width:100%">' + esc(r.name) + '</td><td>' + r.count + '</td><td><b>' + GM.fmt(r.total) + '</b></td></tr>';
+    }).join('');
+    var sumTable = '<div class="card"><div class="card-h"><h3>ملخص المصروفات حسب القسم</h3><span class="muted" style="font-size:11.5px">' + esc(rg.label) + '</span></div>' +
+      '<div style="padding:0 16px 10px"><div class="qa wrap">' +
+        '<select id="expPer" style="border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit;background:#fff">' +
+          '<option value="month"' + (EXP_PERIOD.mode === 'month' ? ' selected' : '') + '>الشهر الحالي</option>' +
+          '<option value="last"' + (EXP_PERIOD.mode === 'last' ? ' selected' : '') + '>الشهر اللي فات</option>' +
+          '<option value="custom"' + (EXP_PERIOD.mode === 'custom' ? ' selected' : '') + '>مدى بتختاره</option>' +
+        '</select>' +
+        (EXP_PERIOD.mode === 'custom'
+          ? '<input id="expFrom" type="date" value="' + esc(EXP_PERIOD.from) + '" style="border:1px solid var(--border);border-radius:8px;padding:7px;font:inherit"><input id="expTo" type="date" value="' + esc(EXP_PERIOD.to) + '" style="border:1px solid var(--border);border-radius:8px;padding:7px;font:inherit">'
+          : '') +
+      '</div></div>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>القسم</th><th>عدد المستندات</th><th>الإجمالي</th></tr></thead><tbody>' +
+        sumRows +
+        '<tr style="border-top:2px solid #cfd6df"><td><b>الإجمالي</b></td><td><b>' + sm.count + '</b></td><td><b>' + GM.fmt(sm.total) + '</b></td></tr>' +
+      '</tbody></table></div></div>';
+    var catCard = '<div class="card"><div class="card-h"><h3>أقسام المصروفات</h3><span class="muted" style="font-size:11.5px">إنت اللي بتكتبها وتغيّرها</span></div>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>القسم</th><th></th><th></th></tr></thead><tbody>' + catRows + '</tbody></table></div>' +
+      '<div style="padding:10px 16px 14px"><label class="fld"><span>قسم جديد</span><input id="expCatNew" placeholder="مثال: المصعد"></label>' +
+      '<button class="btn primary sm" data-act="expCatAdd">+ ضيف القسم</button>' +
+      '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:8px 0 0">لو حذفت قسم، مصروفاته القديمة بتفضل باسمها ومش بتضيع.</p></div></div>';
+    return pageHead('المصروفات العامة', 'مصروفات مقسّمة بأقسامها — إداري، عمومي وتشغيل، والمصعد لوحده', '<button class="btn primary" data-act="expense">+ مصروف</button>') +
+      sumTable + catCard +
+      '<div class="card"><div class="card-h"><h3>كل المصروفات</h3></div>' +
+      docTable('expense', ['الرقم', 'التاريخ', 'البيان', 'القسم', 'المبلغ', ''], function (d) {
+        return '<td>' + esc(d.note || '—') + '</td><td>' + esc(GM.expCatName(db, d)) + '</td><td><b>' + GM.fmt(GM.docTotal(d)) + '</b></td>';
+      }, 'مفيش مصروفات.') + '</div>';
   };
   R.moves = function () {
     var docs = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'income', 'acctransfer', 'opening'].indexOf(d.kind) >= 0; });
