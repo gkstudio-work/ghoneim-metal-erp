@@ -6535,7 +6535,15 @@ var GM_XLSX = (function () {
   }
   function usersEnsure() {
     var a = usersList();
-    if (a) { if (!a.some(function (x) { return x.owner; })) { a[0].owner = true; saveUsers(a); } return a; }
+    if (a) {
+      if (!a.some(function (x) { return x.owner; })) {
+        a[0].owner = true;
+        /* المالك بيعرض «كل حاجة» — فلازم الدور المخزّن يبقى admin، وإلا الشاشة تكدب */
+        if (a[0].co) Object.keys(a[0].co).forEach(function (k) { if (a[0].co[k]) a[0].co[k] = 'admin'; });
+        saveUsers(a);
+      }
+      return a;
+    }
     a = [];
     (coList() || []).forEach(function (c) {
       var b = readBook(c.id); if (!b) return;
@@ -7045,7 +7053,10 @@ var GM_XLSX = (function () {
       if (txt) { try { body = JSON.parse(txt); } catch (e) { body = txt; } }
       if (!r.ok) {
         var m = (body && (body.message || body.error_description || body.msg || body.hint)) || ('HTTP ' + r.status);
-        throw new Error(String(m));
+        var e2 = new Error(String(m));
+        /* جدول مش موجود في المشروع = المسار مش متاح، مش «مش مصرح لك» */
+        e2.noTable = /PGRST205|42P01|does not exist|Could not find the table/i.test(String(m)) || r.status === 404;
+        throw e2;
       }
       return body;
     }
@@ -7066,25 +7077,47 @@ var GM_XLSX = (function () {
       var b = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: email, password: pass }) });
       var uid = b.user && b.user.id;
       setSes({ access_token: b.access_token, refresh_token: b.refresh_token, email: (b.user && b.user.email) || email, uid: uid || '' });
-      // مفيش منح ملكية تلقائي: لازم المستخدم يكون مضاف مسبقاً في gm_members
-      var me = await call('/rest/v1/gm_members?select=role&user_id=eq.' + encodeURIComponent(uid || ''));
-      if (!me || !me.length) { setSes(null); throw new Error('الحساب ده مش مصرح له بالدخول على القاعدة. اطلب من المسؤول يضيفك.'); }
+      /* العضوية في company_members (الجدول الموجود فعلًا). لو الجدول نفسه مش موجود،
+         الرسالة لازم تقول الحقيقة: المسار مش متاح — مش إن المستخدم مش مصرح له. */
+      var me;
+      try {
+        me = await call('/rest/v1/company_members?select=role&user_id=eq.' + encodeURIComponent(uid || ''));
+      } catch (e3) {
+        setSes(null);
+        if (e3 && e3.noTable) throw new Error('الدخول على السحابة لسه مش متاح على السيرفر ده — جداول المزامنة مش موجودة. الدفتر شغال على الجهاز، والنسخة الاحتياطية بكود الاسترجاع شغالة.');
+        throw e3;
+      }
+      if (!me || !me.length) { setSes(null); throw new Error('الحساب ده مش مضاف على الشركة — اطلب من المالك يضيفك من شاشة المستخدمين.'); }
+      return true;
+    }
+    /* gm_state مش موجود في المشروع (404 PGRST205). المسار القديم بيتقفل برسالة صحيحة
+       بدل ما يسقط بـ«مش مصرح» أو يوعد بمزامنة مش موجودة. */
+    var NO_STATE_MSG = 'المزامنة بين جهازين لسه مش متاحة على السيرفر ده — النسخة الاحتياطية والاسترجاع بكود الاسترجاع شغالين.';
+    function legacyDown(e) {
+      if (!e || !e.noTable) return false;
+      err = NO_STATE_MSG;
       return true;
     }
     async function pull() {
-      var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&select=doc,rev');
-      return (rows && rows[0]) || null;
+      try {
+        var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&select=doc,rev');
+        return (rows && rows[0]) || null;
+      } catch (e) { if (legacyDown(e)) return null; throw e; }
     }
     async function create() {
-      var rows = await call('/rest/v1/gm_state', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ id: rowId(), doc: db, rev: 1 }]) });
-      return rows;
+      try {
+        var rows = await call('/rest/v1/gm_state', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ id: rowId(), doc: db, rev: 1 }]) });
+        return rows;
+      } catch (e) { if (legacyDown(e)) return null; throw e; }
     }
     async function pushDoc() {
-      var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&rev=eq.' + rev(), {
-        method: 'PATCH', headers: { Prefer: 'return=representation' },
-        body: JSON.stringify({ doc: db, rev: rev() + 1, updated_at: new Date().toISOString() })
-      });
-      return !!(rows && rows.length);
+      try {
+        var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&rev=eq.' + rev(), {
+          method: 'PATCH', headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ doc: db, rev: rev() + 1, updated_at: new Date().toISOString() })
+        });
+        return !!(rows && rows.length);
+      } catch (e) { if (legacyDown(e)) return false; throw e; }
     }
     function adopt(row) {
       db = row.doc; setRev(row.rev); saveLocal(); setDirty(false); err = '';
@@ -7107,10 +7140,12 @@ var GM_XLSX = (function () {
       return false;
     }
     async function pushOver(row) {
-      var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&rev=eq.' + row.rev, { method: 'PATCH', headers: { Prefer: 'return=representation' },
-        body: JSON.stringify({ doc: db, rev: row.rev + 1, updated_at: new Date().toISOString() }) });
-      if (rows && rows.length) { setRev(row.rev + 1); setDirty(false); return true; }
-      return false;
+      try {
+        var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&rev=eq.' + row.rev, { method: 'PATCH', headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ doc: db, rev: row.rev + 1, updated_at: new Date().toISOString() }) });
+        if (rows && rows.length) { setRev(row.rev + 1); setDirty(false); return true; }
+        return false;
+      } catch (e) { if (legacyDown(e)) return false; throw e; }
     }
     var asking = false;
     function conflictAsk(row) {
@@ -9936,7 +9971,12 @@ var GM_XLSX = (function () {
   function userForm(uid) {
     var ul = usersEnsure(), cos = coList() || [];
     var u = uid ? ul.filter(function (x) { return x.id === uid; })[0] : null;
-    var body = '<label class="fld"><span>الاسم</span><input id="uName" value="' + esc(u ? u.name : '') + '"></label>' +
+    /* أول مستخدم في البرنامج بيبقى المالك تلقائيًا — نقولها صريحة بدل ما نخبيها،
+       ونقفل اختيار الدور عشان اللي بيتخزن يبقى هو اللي بيتعرض. */
+    var firstOwner = !u && !ul.some(function (x) { return x.owner; });
+    var body = (firstOwner ? '<p style="background:#eef6ff;border:1px solid #cfe3f7;border-radius:8px;padding:8px 10px;margin:0 0 10px;line-height:1.7">' +
+      '<b>أول مستخدم في البرنامج هو المالك</b> — بيشوف كل الشركات وكل حاجة. الدور هنا مقفول على «كل حاجة».</p>' : '') +
+      '<label class="fld"><span>الاسم</span><input id="uName" value="' + esc(u ? u.name : '') + '"></label>' +
       '<label class="fld"><span>الموبايل (للدخول)</span><input id="uPhone" inputmode="tel" value="' + esc(u ? (u.phone || '') : '') + '"></label>' +
       '<label class="fld"><span>الرقم السري</span><input id="uPin" type="password" inputmode="numeric" value="" placeholder="' + (u ? 'سيبه فاضي = من غير تغيير' : '٤ أرقام') + '"></label>' +
       (u && u.owner ? '<p class="muted">ده حساب المالك — بيشوف كل الشركات وكل حاجة، ومحدش يقدر يقفله.</p>' : '') +
@@ -9944,8 +9984,10 @@ var GM_XLSX = (function () {
         var b = readBook(c.id);
         var cfg = b ? ensureRoles(b) : {};
         var cur = u && u.co[c.id] ? u.co[c.id] : '';
-        return '<label class="lvl-row"><span>' + esc(c.name) + '</span><select data-uco="' + c.id + '">' +
-          '<option value="">بدون — مش في الشركة دي</option>' +
+        var lockSel = firstOwner ? ' disabled' : '';
+        if (firstOwner && !cur) cur = 'admin';
+        return '<label class="lvl-row"><span>' + esc(c.name) + '</span><select data-uco="' + c.id + '"' + lockSel + '>' +
+          (firstOwner ? '' : '<option value="">بدون — مش في الشركة دي</option>') +
           Object.keys(cfg).map(function (k) { return '<option value="' + k + '"' + (cur === k ? ' selected' : '') + '>' + esc(cfg[k].name) + '</option>'; }).join('') +
           '</select></label>';
       }).join('') + '</div>';
@@ -10661,7 +10703,9 @@ var GM_XLSX = (function () {
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
       '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
       '#/ghoneimShare': 'قسمة غنيم', '#/partnerAcc': 'حساب الشراكة', '#/settings': 'الإعدادات' };
-    $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
+    /* الهيدر بياخد عنوان الصفحة نفسه — أي مسار جديد يبان باسمه، مش «لوحة التحكم» */
+    var h1el = $('#view').querySelector('h1');
+    $('#topTitle').textContent = (h1el && h1el.textContent.trim()) || titles[h] || titles[canonRoute(h)] || screenLabel(canonRoute(h)) || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
   }
