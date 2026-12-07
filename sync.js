@@ -308,6 +308,8 @@
     function pushTable(companyId, table, list, hooks) {
       var ups = list.filter(function (c) { return c.op === 'upsert'; }).map(function (c) {
         var row = {}; Object.keys(c.row).forEach(function (k) { row[k] = c.row[k]; }); row.company_id = companyId;
+        /* كل صف لازم يطلع بـid — السيرفر بيرفض صف بـid فاضي (23502) ويسيب الجدول فاضي */
+        if (row.id == null || row.id === '') row.id = c.id || (table + '-' + Math.random().toString(36).slice(2, 10));
         /* doc_payments في النسخة المنشورة id بتاعه bigserial، فمابنكتبوش من العميل.
            عشان إعادة المحاولة ماتعملش تكرار: بنمسح حركات المستند الأول وبعدين نكتبها. */
         if (table === 'doc_payments') delete row.id;

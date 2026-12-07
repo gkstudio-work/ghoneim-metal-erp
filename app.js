@@ -2387,7 +2387,7 @@ var GM_XLSX = (function () {
       '<div id="teamList"><p class="muted">بنجيب المستخدمين…</p></div>' +
       '<hr style="border:0;border-top:1px solid #e5e9ef;margin:12px 0">' +
       '<p class="muted">على جهاز جديد: اكتب الكود اللي وصلك عشان تنضم للشركة (الجهاز لازم يكون دفتره فاضي).</p>' +
-      '<label class="fld"><span>كود الدعوة</span><input id="joinCode" dir="ltr" placeholder="ABCD1234" autocapitalize="characters"></label>' +
+      '<label class="fld"><span>كود الدعوة</span><input id="joinCodeCard" dir="ltr" placeholder="ABCD1234" autocapitalize="characters"></label>' +
       '<div class="qa wrap"><button class="btn" data-act="join">انضم بالكود</button></div>' +
       '</div>';
   }
@@ -4803,7 +4803,11 @@ var GM_XLSX = (function () {
     if (a === 'join') {
       /* حقل الانضمام بقى ليه id مختلف: قبل كده كان نفس الـid مرتين، فالهاندلر كان
          بيقرا حقل تاني ويسكت من غير أي رسالة */
-      var jcEl = $('#joinCodeNew') || $('#joinCode');
+      /* كل حقل انضمام ليه id خاص، والقراءة من الكارت اللي فيه الزرار اللي اتضغط —
+         قبل كده كان نفس الـid في مكانين فالهاندلر كان بيقرا حقل تاني ويسكت */
+      var cardEl = (t.closest && t.closest('.card')) || null;
+      var jcEl = cardEl ? cardEl.querySelector('input[id^="joinCode"]') : null;
+      jcEl = jcEl || $('#joinCodeNew') || $('#joinCodeCard') || $('#joinCode');
       var code = String((jcEl && jcEl.value) || '').trim().toUpperCase();
       if (!code) return toast('اكتب الكود الأول', true);
       if ((db.docs || []).length || (db.items || []).length || (db.partners || []).length) {

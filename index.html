@@ -2008,6 +2008,8 @@ if (typeof module !== 'undefined') module.exports = GM;
     function pushTable(companyId, table, list, hooks) {
       var ups = list.filter(function (c) { return c.op === 'upsert'; }).map(function (c) {
         var row = {}; Object.keys(c.row).forEach(function (k) { row[k] = c.row[k]; }); row.company_id = companyId;
+        /* كل صف لازم يطلع بـid — السيرفر بيرفض صف بـid فاضي (23502) ويسيب الجدول فاضي */
+        if (row.id == null || row.id === '') row.id = c.id || (table + '-' + Math.random().toString(36).slice(2, 10));
         /* doc_payments في النسخة المنشورة id بتاعه bigserial، فمابنكتبوش من العميل.
            عشان إعادة المحاولة ماتعملش تكرار: بنمسح حركات المستند الأول وبعدين نكتبها. */
         if (table === 'doc_payments') delete row.id;
@@ -8703,7 +8705,7 @@ var GM_XLSX = (function () {
       '<div id="teamList"><p class="muted">بنجيب المستخدمين…</p></div>' +
       '<hr style="border:0;border-top:1px solid #e5e9ef;margin:12px 0">' +
       '<p class="muted">على جهاز جديد: اكتب الكود اللي وصلك عشان تنضم للشركة (الجهاز لازم يكون دفتره فاضي).</p>' +
-      '<label class="fld"><span>كود الدعوة</span><input id="joinCode" dir="ltr" placeholder="ABCD1234" autocapitalize="characters"></label>' +
+      '<label class="fld"><span>كود الدعوة</span><input id="joinCodeCard" dir="ltr" placeholder="ABCD1234" autocapitalize="characters"></label>' +
       '<div class="qa wrap"><button class="btn" data-act="join">انضم بالكود</button></div>' +
       '</div>';
   }
@@ -11119,7 +11121,11 @@ var GM_XLSX = (function () {
     if (a === 'join') {
       /* حقل الانضمام بقى ليه id مختلف: قبل كده كان نفس الـid مرتين، فالهاندلر كان
          بيقرا حقل تاني ويسكت من غير أي رسالة */
-      var jcEl = $('#joinCodeNew') || $('#joinCode');
+      /* كل حقل انضمام ليه id خاص، والقراءة من الكارت اللي فيه الزرار اللي اتضغط —
+         قبل كده كان نفس الـid في مكانين فالهاندلر كان بيقرا حقل تاني ويسكت */
+      var cardEl = (t.closest && t.closest('.card')) || null;
+      var jcEl = cardEl ? cardEl.querySelector('input[id^="joinCode"]') : null;
+      jcEl = jcEl || $('#joinCodeNew') || $('#joinCodeCard') || $('#joinCode');
       var code = String((jcEl && jcEl.value) || '').trim().toUpperCase();
       if (!code) return toast('اكتب الكود الأول', true);
       if ((db.docs || []).length || (db.items || []).length || (db.partners || []).length) {
