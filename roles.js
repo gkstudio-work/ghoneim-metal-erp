@@ -101,6 +101,15 @@ var ROLES = (function () {
     { key: 'cheque', ar: 'شيك', table: 'cheques', kind: null, group: 'financial',
       fields: ['no', 'date', 'dueDate', 'direction', 'amount', 'bank', 'status', 'note'] },
 
+    { key: 'damage', ar: 'تالف', table: 'docs_damage', kind: 'damage', group: 'operational',
+      fields: ['date', 'whId', 'reason', 'note'] },
+
+    { key: 'production', ar: 'أمر تشغيل', table: 'docs_production', kind: 'production', group: 'operational',
+      fields: ['date', 'itemId', 'qty', 'status', 'note'] },
+
+    { key: 'transfer', ar: 'تحويل مخزون', table: 'docs_transfer', kind: 'transfer', group: 'operational',
+      fields: ['date', 'fromWh', 'toWh', 'note'] },
+
     { key: 'asset', ar: 'أصل', table: 'assets', kind: null, group: 'financial',
       fields: ['name', 'cost', 'date', 'note'] },
 

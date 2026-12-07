@@ -1359,7 +1359,9 @@ var GM_XLSX = (function () {
       if (lockNow('fOk')) return;
       var data = {};
       $('#frm').querySelectorAll('[name]').forEach(function (i) { data[i.name] = i.value; });
-      closeModal(); onSubmit(data);
+      /* onSubmit بيرجّع false = الفورم يفضل مفتوح والقيم زي ما هي (حارس صلاحية مثلاً) */
+      var keep = onSubmit(data);
+      if (keep !== false) closeModal();
     };
     var first = $('#frm').querySelector('input,select'); if (first) first.focus();
   }
@@ -2148,8 +2150,8 @@ var GM_XLSX = (function () {
     return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px">' +
         '<div class="kpi"><span>' + (r.profit < 0 ? 'نصيب الشريك من الخسارة' : 'نصيب الشريك من الربح') + '</span><b>' + GM.fmt(r.profit < 0 ? r.partnerLoss : r.partnerShare) + '</b></div>' +
         '<div class="kpi"><span>اللي يرجعله</span><b>' + GM.fmt(r.partnerTake) + '</b></div>' +
-        '<div class="kpi"><span>' + (r.profit < 0 ? 'الخسارة على غنيم' : 'نصيب غنيم الشخصي') + '</span><b>' + GM.fmt(r.captainShare) + '</b></div>' +
-        '<div class="kpi"><span>نصيب شركة غنيم ميتال</span><b>' + GM.fmt(r.companyAmt) + '</b></div>' +
+        '<div class="kpi"><span>' + (r.profit < 0 ? 'الخسارة على غنيم' : 'نصيب غنيم الشخصي (' + GM.fmt(r.profit ? Math.round(r.captainShare / r.profit * 1000) / 10 : 0) + '%)') + '</span><b>' + GM.fmt(r.captainShare) + '</b></div>' +
+        '<div class="kpi"><span>نصيب شركة غنيم ميتال (' + GM.fmt(r.profit ? Math.round(r.companyAmt / r.profit * 1000) / 10 : 0) + '%)</span><b>' + GM.fmt(r.companyAmt) + '</b></div>' +
       '</div>' +
       '<p class="muted" style="font-size:11px;line-height:1.7;margin:0;padding:8px 16px 0">' + (r.profit < 0
         ? 'الصفقة خسرانة: الشريك مابيتحمّلش خسارة، والخسارة كلها على غنيم.'
@@ -2721,6 +2723,7 @@ var GM_XLSX = (function () {
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش أوامر تشغيل.</p>') + '</div>';
   };
   function prForm() {
+    if (!permCan('add', 'production')) return toast(permWhy('add', 'production'), true);
     if (!db.items.length) return toast('أضف صنف أول', true);
     var stages = [{ name: 'تشطيب', worker: '', pieces: 1, rate: 15 }];
     var html = '<label class="fld"><span>الصنف المنتج</span><select id="prItem">' + db.items.map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + '</option>'; }).join('') + '</select></label>' +
@@ -2792,6 +2795,31 @@ var GM_XLSX = (function () {
       '<pre id="dayShort" style="' + box + '">' + esc(short) + '</pre>' +
       '<div class="qa wrap" style="margin-top:10px"><a class="btn" href="https://wa.me/201025563612?text=' + encodeURIComponent(short) + '" target="_blank" rel="noopener">إرسال الملخص على واتساب</a></div></div>';
   };
+  /* أعمار الديون: جاري / 0-30 / 31-60 / 61-90 / +90 لكل عميل ومورد — الكابتن طلبها بالاسم */
+  function agingCard() {
+    if (typeof ANALYTICS === 'undefined' || !ANALYTICS.agingReport) return '';
+    var r = ANALYTICS.agingReport(db, { asOf: GM.today() });
+    var head = '<tr><th>الاسم</th><th>الإجمالي</th><th>جاري</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>متأخر</th></tr>';
+    var line = function (x) {
+      return '<tr><td>' + esc(x.name || '—') + '</td><td>' + GM.fmt(x.total) + '</td><td>' + GM.fmt(x.current) + '</td>' +
+        '<td>' + GM.fmt(x.b0_30) + '</td><td>' + GM.fmt(x.b31_60) + '</td><td>' + GM.fmt(x.b61_90) + '</td>' +
+        '<td>' + GM.fmt(x.b90plus) + '</td><td' + (x.overdue > 0 ? ' style="color:#b02a2a;font-weight:700"' : '') + '>' + GM.fmt(x.overdue) + '</td></tr>';
+    };
+    var tot = function (rows) {
+      var t = { total: 0, current: 0, b0_30: 0, b31_60: 0, b61_90: 0, b90plus: 0, overdue: 0 };
+      rows.forEach(function (x) { Object.keys(t).forEach(function (k) { t[k] += Number(x[k]) || 0; }); });
+      return t;
+    };
+    var block = function (title, rows) {
+      if (!rows.length) return '<div class="card"><div class="card-h"><h3>' + title + '</h3></div><p class="empty">مفيش أرصدة.</p></div>';
+      var t = tot(rows);
+      return '<div class="card"><div class="card-h"><h3>' + title + '</h3><span class="pill ' + (t.overdue > 0 ? 'rev' : 'ok') + '">متأخر ' + GM.fmt(t.overdue) + '</span></div>' +
+        '<div class="tblwrap"><table class="tbl"><thead>' + head + '</thead><tbody>' + rows.map(line).join('') +
+        '<tr><td><b>الإجمالي</b></td><td><b>' + GM.fmt(t.total) + '</b></td><td><b>' + GM.fmt(t.current) + '</b></td><td><b>' + GM.fmt(t.b0_30) + '</b></td><td><b>' + GM.fmt(t.b31_60) + '</b></td><td><b>' + GM.fmt(t.b61_90) + '</b></td><td><b>' + GM.fmt(t.b90plus) + '</b></td><td><b>' + GM.fmt(t.overdue) + '</b></td></tr>' +
+        '</tbody></table></div><p class="muted" style="padding:6px 12px 10px;font-size:11.5px">الأعمار محسوبة بتاريخ ' + esc(r.asOf || GM.today()) + ' على أساس تاريخ الاستحقاق.</p></div>';
+    };
+    return block('أعمار ديون العملاء', r.customers || []) + block('أعمار مستحقات الموردين', r.suppliers || []);
+  }
   R.reports = function () {
     var invs = db.docs.filter(function (d) { return d.kind === 'invoice' && !d.reversed; });
     var rows = db.items.map(function (i) {
@@ -2799,6 +2827,7 @@ var GM_XLSX = (function () {
       return { n: i.name, q: p, c: c, v: p * c };
     });
     return '<div class="page-head"><div><h1>التقارير</h1></div></div>' +
+      agingCard() +
       '<div class="card"><div class="card-h"><h3>المخزون والتقييم</h3></div>' +
       (rows.length ? '<table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد</th><th>متوسط التكلفة</th><th>القيمة</th></tr></thead><tbody>' +
         rows.map(function (r) { return '<tr><td>' + esc(r.n) + '</td><td>' + GM.fmt(r.q) + '</td><td>' + GM.fmt(r.c) + '</td><td>' + GM.fmt(r.v) + '</td></tr>'; }).join('') +
@@ -3000,6 +3029,7 @@ var GM_XLSX = (function () {
   };
   function whName(id) { var w = db.whs.find(function (x) { return x.id === id; }); return w ? w.name : '—'; }
   function transferForm() {
+    if (!permCan('add', 'transfer')) return toast(permWhy('add', 'transfer'), true);
     if (db.whs.length < 2) return toast('لازم مخزنين على الأقل', true);
     if (!db.items.length) return toast('أضف صنف أول', true);
     var html = '<label class="fld"><span>من مخزن</span><select id="tfFrom">' + db.whs.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('') + '</select></label>' +
@@ -3037,6 +3067,7 @@ var GM_XLSX = (function () {
     };
   }
   function damageForm() {
+    if (!permCan('add', 'damage')) return toast(permWhy('add', 'damage'), true);
     if (!db.items.length) return toast('أضف صنف أول', true);
     var html = '<label class="fld"><span>الصنف</span><select id="dmItem">' + db.items.map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + '</option>'; }).join('') + '</select></label>' +
       '<label class="fld"><span>الكمية التالفة</span><input id="dmQty" type="number" min="0" step="0.01" value="1"></label>' +
@@ -3488,7 +3519,8 @@ var GM_XLSX = (function () {
   function permWhy(action, kind) {
     var e = (typeof PERM !== 'undefined' && PERM.entityOfKind(kind)) || '';
     var ent = (typeof ROLES !== 'undefined' && e && ROLES.entityOf(e)) || null;
-    var ar = { add: 'يضيف', edit: 'يعدّل', 'delete': 'يمسح', approve: 'يعتمد', view: 'يشوف' }[action] || action;
+    /* الجملة بعد «إنك» لازم تبقى بصيغة المخاطب: «إنك تضيف» مش «إنك يضيف» */
+    var ar = { add: 'تضيف', edit: 'تعدّل', 'delete': 'تمسح', approve: 'تعتمد', view: 'تشوف' }[action] || action;
     return 'صلاحيتك ماتسمحش إنك ' + ar + ' ' + ((ent && ent.ar) || 'المستند ده');
   }
   function canEdit(h) { return lvl(h || location.hash) >= 2; }
@@ -4635,6 +4667,7 @@ var GM_XLSX = (function () {
       GM.log(db, 'إضافة أصل', d.name); save(); render(); toast('تمت الإضافة');
     }); return; }
     if (a === 'newProdOrder') {
+      if (!permCan('add', 'production')) return toast(permWhy('add', 'production'), true);
       if (!db.items.length) return toast('أضف صنف أول', true);
       formModal('أمر إنتاج جديد', [{ name: 'itemId', label: 'الصنف', type: 'select', options: itemOptions() }, { name: 'qty', label: 'الكمية المطلوبة', type: 'number', step: '0.01', value: 1 }, { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() }], 'حفظ', function (d) {
         var doc = { id: GM.uid('d'), kind: 'prodorder', no: GM.nextNo(db, 'PD'), date: d.date || GM.today(), itemId: d.itemId, qty: Number(d.qty) || 0, status: 'open' };
@@ -5575,7 +5608,7 @@ var GM_XLSX = (function () {
       { name: 'ref', label: 'مرجع / ملاحظة' },
       { name: 'advance', label: 'نوع الحركة', type: 'select', options: [{ value: '', label: 'دفعة على المستحق' }, { value: '1', label: 'دفعة مقدمة (أكبر من المستحق)' }] }
     ], 'تسجيل', function (d) {
-      if (!permCan('add', 'supplierPayment')) return toast(permWhy('add', 'supplierPayment'), true);
+      if (!permCan('add', 'supplierPayment')) { toast(permWhy('add', 'supplierPayment'), true); return false; }
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var r = act(function () { return GM.addPayment(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
       if (r) toast('تم تسجيل الدفعة');
@@ -5596,7 +5629,7 @@ var GM_XLSX = (function () {
       { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() }
     ], 'تسجيل', function (d) {
       /* الحارس جوّه الحفظ كمان: ممكن الفورم يفتح والصلاحية تتلغى قبل ما يدوس تسجيل */
-      if (!permCan('add', 'expense')) return toast(permWhy('add', 'expense'), true);
+      if (!permCan('add', 'expense')) { toast(permWhy('add', 'expense'), true); return false; }
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var catId = d.cat;
       if (String(d.catNew || '').trim()) {

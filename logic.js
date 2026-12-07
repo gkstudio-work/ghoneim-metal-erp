@@ -1247,8 +1247,13 @@ var GM = (function () {
     if (profit >= 0) {
       partnerShare = r2(profit * sharePct / 100);
       captainShare = r2(profit * captainPct / 100);
-      /* فرق التقريب بيتحمّل على الشركة — المجموع لازم يساوي الربح بالقرش */
+      /* ممنوع أي رقم سالب: لو النسب زادت عن 100% بنقص من نصيب الكابتن الأول،
+         ولو الشريك لوحده فوق 100% بنحدّه بالربح كله. فرق التقريب على الشركة. */
+      if (partnerShare > profit) partnerShare = r2(profit);
+      if (captainShare < 0) captainShare = 0;
+      if (r2(partnerShare + captainShare) > profit) captainShare = r2(Math.max(0, profit - partnerShare));
       companyAmt = r2(profit - partnerShare - captainShare);
+      if (companyAmt < 0) companyAmt = 0;
     } else {
       partnerLoss = r2(Math.abs(profit) * lossPct / 100);
       captainLoss = r2(profit + partnerLoss);   /* الباقي كله على الكابتن */

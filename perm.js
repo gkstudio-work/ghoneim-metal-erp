@@ -29,6 +29,7 @@ var PERM = (function () {
        وإلا إلغاء صلاحية التحصيل/الدفعة/الصنف/الطرف/الجرد كان بيقع على «حكم الفاتورة» ومابيعملش حاجة */
     collection: 'collection', supplierPayment: 'supplierPayment', item: 'item', partner: 'partner',
     stocktake: 'item', partnerShare: 'partnerShare', salesOrder: 'salesOrder', purchaseOrder: 'purchaseOrder',
+    damage: 'damage', production: 'production', prodorder: 'production', transfer: 'transfer', cxout: 'transfer', cxin: 'transfer',
     asset: 'asset', salary: 'expense', opening: 'expense'
   };
   /* أسماء المستندات (قيم المصفوفة) مقبولة زي الـkind بالظبط */
