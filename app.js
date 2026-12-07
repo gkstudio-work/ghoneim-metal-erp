@@ -1575,9 +1575,10 @@ var GM_XLSX = (function () {
     '#/partnerCalc': ['admin', 'accountant'],
     '#/ghoneimShare': ['admin', 'accountant'],
     '#/partnerAcc': ['admin', 'accountant'],
-    '#/truecost': ['admin', 'accountant', 'store', 'viewer']
+    '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
+    '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/companies'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies'];
   var ROLES_KEY = 'gm_roles';
   function makeDefaultRoles() {
     var base = {
@@ -1679,7 +1680,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -1952,6 +1953,145 @@ var GM_XLSX = (function () {
       toast('تم تنزيل ملف إكسل — ' + sheets.length + ' ورقة');
     } catch (e) { toast('تعذر تجهيز ملف إكسل: ' + (e && e.message ? e.message : ''), true); }
   }
+  /* ---------- غنيم AI: قراءة كتبه بقواعد على بياناته، من غير إنترنت ولا خدمة برة ---------- */
+  R.insights = function () {
+    var hp = hidePrices();
+    var today = GM.today();
+    var monthStart = today.slice(0, 8) + '01';
+    var sec = [];
+    function dayDiff(d) {
+      if (!d) return 0;
+      var a = new Date(d + 'T00:00:00').getTime(), b = new Date(today + 'T00:00:00').getTime();
+      return Math.max(0, Math.round((b - a) / 86400000));
+    }
+    function box(title, note, lines, emptyTxt) { sec.push({ title: title, note: note, lines: lines, empty: emptyTxt || 'مفيش حاجة هنا دلوقتي.' }); }
+    function uTxt(i) { return i && i.unit ? ' ' + i.unit : ''; }
+    var nowNote = 'الأرقام من كل الحركات لحد ' + today + '.';
+
+    /* 1) حد التنبيه */
+    var low = db.items.filter(function (i) { var av = GM.available(db, i.id); return (Number(i.min) || 0) > 0 && av <= (Number(i.min) || 0); });
+    box('أصناف عند حد التنبيه أو تحته',
+      'المتاح = الرصيد ناقص المحجوز لأوامر بيع. الحد هو اللي إنت كتبته على الصنف. ' + nowNote,
+      low.map(function (i) {
+        var av = GM.available(db, i.id), mn = Number(i.min) || 0;
+        return { t: esc(i.name) + ' — متاح ' + GM.fmt(av) + uTxt(i) + '، الحد ' + GM.fmt(mn) + '، ناقص ' + GM.fmt(Math.max(0, mn - av)) + uTxt(i), s: 'الرصيد ' + GM.fmt(GM.physical(db, i.id)) + ' — محجوز ' + GM.fmt(GM.reserved(db, i.id)) + ' — الحد ' + GM.fmt(mn) };
+      }), 'كل الأصناف فوق حد التنبيه اللي إنت محدده.');
+
+    /* 2) بيع بأقل من التكلفة */
+    var under = [], underCust = [];
+    db.items.forEach(function (i) {
+      if (GM.isSet(i)) return;
+      var c = GM.avgCost(db, i.id), pr = Number(i.price) || 0;
+      if (c > 0 && pr > 0 && pr < c) under.push({ t: esc(i.name) + ' — بيتباع ' + GM.fmt(pr) + ' والتكلفة ' + GM.fmt(c) + '، خسارة ' + GM.fmt(c - pr) + ' على كل ' + (i.unit || 'وحدة'), s: 'سعر البيع من الصنف، والتكلفة متوسط FIFO من حركات المخزون' });
+      (i.customers || []).forEach(function (r) {
+        if (!(Number(r.price) > 0) || !(c > 0)) return;
+        if (Number(r.price) < c) {
+          var pn2 = (db.partners.find(function (x) { return x.id === r.partnerId; }) || {}).name || '؟';
+          underCust.push({ t: esc(i.name) + ' عند ' + esc(pn2) + ' — سعره ' + GM.fmt(r.price) + ' والتكلفة ' + GM.fmt(c), s: 'السعر من قائمة أسعار العميل على الصنف' });
+        }
+      });
+    });
+    box('أصناف بتتباع بأقل من تكلفتها', 'سعر البيع مقابل متوسط التكلفة (FIFO) من المخزون. ' + nowNote, under.concat(underCust), 'مفيش صنف سعره أقل من تكلفته.');
+
+    /* 3) الكاش */
+    var negAcc = [], dues = 0;
+    db.accounts.forEach(function (a) { var b = GM.accountBalance(db, a.id); if (b < 0) negAcc.push({ t: esc(a.name) + ' — الرصيد ' + GM.money(b), s: 'الرصيد من الحركات المالية المسجلة على الحساب' }); });
+    db.partners.forEach(function (p) { if (p.kind === 'supplier') { var b = GM.partnerBalance(db, p.id); if (b < 0) dues += -b; } });
+    var cashNow = db.accounts.reduce(function (t, a) { return t + GM.accountBalance(db, a.id); }, 0);
+    var cashLines = negAcc.slice();
+    cashLines.push({ t: 'الخزائن والبنوك دلوقتي: ' + GM.money(cashNow), s: 'مجموع أرصدة الحسابات من الحركات المسجلة' });
+    if (dues > 0) cashLines.push({ t: 'علينا للموردين: ' + GM.money(dues) + (cashNow - dues < 0 ? ' — لو اتسددوا كلهم الكاش يبقى ' + GM.money(cashNow - dues) : ''), s: 'مجموع أرصدة الموردين اللي علينا' });
+    cashLines.push({ t: 'مش بنقدر نتوقع كاش الشهر الجاي', s: 'مفيش تواريخ استحقاق مسجلة على الفواتير. عشان نتوقع، لازم تاريخ استحقاق لكل فاتورة (أو مدة سداد للعميل والمورد)' });
+    box('الكاش', 'أرصدة فعلية من المستندات، مش توقع. ' + nowNote, cashLines, '');
+
+    /* 4) عملاء عليهم متأخر */
+    var overdue = [];
+    db.partners.forEach(function (p) {
+      if (p.kind !== 'customer') return;
+      var bal = GM.partnerBalance(db, p.id);
+      if (!(bal > 0.5)) return;
+      var invs = db.docs.filter(function (d) { return d.kind === 'invoice' && !d.reversed && d.partnerId === p.id; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+      var paid = db.docs.filter(function (d) { return d.kind === 'receipt' && !d.reversed && d.partnerId === p.id; }).reduce(function (t, d) { return t + GM.docTotal(d); }, 0);
+      var rest = paid, oldest = null;
+      invs.forEach(function (d) {
+        var amt = GM.docTotal(d);
+        if (rest >= amt) { rest -= amt; return; }
+        if (!oldest) oldest = d;
+      });
+      var from = oldest ? oldest.date : (invs[0] ? invs[0].date : '');
+      overdue.push({ t: esc(p.name) + ' — عليه ' + GM.money(bal) + (from ? '، أقدم فاتورة لسه مش متحصلة ' + esc(oldest ? oldest.no : invs[0].no) + ' من ' + dayDiff(from) + ' يوم' : ''), s: from ? 'العمر محسوب من أقدم فاتورة لسه مش متغطية بالتحصيلات (التحصيل بيتخصم من الأقدم)' : 'مفيش فاتورة مسجلة ليه' });
+    });
+    box('عملاء عليهم فلوس متأخرة', 'الرصيد اللي على العميل، وعمر أقدم فاتورة لسه مش متحصلة. ' + nowNote, overdue, 'مفيش عميل عليه رصيد.');
+
+    /* 5) أوامر واقفة */
+    var stuck = [];
+    db.docs.forEach(function (d) {
+      if (d.reversed) return;
+      if (d.kind === 'sale' && (d.status === 'open' || d.status === 'partial')) {
+        var rem = (d.lines || []).reduce(function (t, l) { return t + GM.soRemaining(l); }, 0);
+        if (rem > 0) stuck.push({ t: 'أمر بيع ' + esc(d.no) + ' — ' + esc((db.partners.find(function (x) { return x.id === d.partnerId; }) || {}).name || '') + '، لسه ' + GM.fmt(rem) + ' مش مسلّمة، فاتح من ' + dayDiff(d.date) + ' يوم', s: 'من ' + d.date + ' — الحالة ' + esc(d.status) });
+      }
+      if (d.kind === 'purchase' && (d.status === 'open' || d.status === 'partial')) {
+        var remP = (d.lines || []).reduce(function (t, l) { return t + GM.poRemaining(l); }, 0);
+        if (remP > 0) stuck.push({ t: 'أمر شراء ' + esc(d.no) + ' — لسه ' + GM.fmt(remP) + ' مش مستلمة، فاتح من ' + dayDiff(d.date) + ' يوم', s: 'من ' + d.date + ' — الحالة ' + esc(d.status) });
+      }
+    });
+    box('أوامر واقفة', 'أوامر بيع فيها كمية مش مسلّمة، وأوامر شراء فيها كمية مش مستلمة. ' + nowNote, stuck, 'مفيش أوامر واقفة.');
+
+    /* 6) إعادة الطلب */
+    box('إعادة الطلب',
+      'القاعدة اللي استخدمتها: المقترح = (حد التنبيه × 2) − المتاح، ولو الناتج صفر أو أقل مفيش اقتراح. القاعدة دي مش رقم من عندنا، غيّرها زي ما تحب. ' + nowNote,
+      low.map(function (i) {
+        var av = GM.available(db, i.id), mn = Number(i.min) || 0, sug = Math.ceil((mn * 2 - av) * 100) / 100;
+        if (!(sug > 0)) return null;
+        return { t: esc(i.name) + ' — اطلب ' + GM.fmt(sug) + uTxt(i), s: '(الحد ' + GM.fmt(mn) + ' × 2) − المتاح ' + GM.fmt(av) + ' = ' + GM.fmt(sug) };
+      }).filter(Boolean), 'مفيش صنف محتاج إعادة طلب.');
+
+    /* 7) هامش كل صنف */
+    var marg = db.items.filter(function (i) { return !GM.isSet(i) && (Number(i.price) || 0) > 0 && GM.avgCost(db, i.id) > 0; }).map(function (i) {
+      var pr = Number(i.price) || 0, c = GM.avgCost(db, i.id);
+      return { i: i, pr: pr, c: c, pct: (pr - c) / pr * 100 };
+    }).sort(function (a, b) { return a.pct - b.pct; });
+    box('هامش كل صنف', 'الهامش = (سعر البيع − متوسط التكلفة) ÷ سعر البيع. الأضعف الأول. ' + nowNote,
+      marg.map(function (m) { return { t: esc(m.i.name) + ' — هامش ' + GM.fmt(m.pct) + '% (' + GM.fmt(m.pr) + ' − ' + GM.fmt(m.c) + ')', s: 'سعر البيع ' + GM.fmt(m.pr) + '، التكلفة ' + GM.fmt(m.c) + ' من حركات المخزون' }; }),
+      'مفيش صنف عنده سعر وتكلفة معروفين.');
+
+    /* 8) قراءة الشهر */
+    var k = GM.kpis(db, monthStart, today), cp = GM.coProfit(db);
+    var byItem = {};
+    db.docs.forEach(function (d) {
+      if (d.kind !== 'invoice' || d.reversed || d.date < monthStart) return;
+      var so = d.ref ? db.docs.filter(function (x) { return x.kind === 'sale' && x.no === d.ref; })[0] : null;
+      (d.lines || []).forEach(function (l) {
+        var sl = so ? (so.lines || []).filter(function (x) { return x.id === l.soLineId; })[0] : null;
+        var c = (sl && sl.cost != null) ? Number(sl.cost) : GM.avgCost(db, l.itemId) * GM.lineFactor(db, l);
+        var gp = (Number(l.qty) || 0) * ((Number(l.price) || 0) - (Number(c) || 0));
+        byItem[l.itemId] = (byItem[l.itemId] || 0) + gp;
+      });
+    });
+    var top = Object.keys(byItem).map(function (id) { var it = db.items.find(function (x) { return x.id === id; }) || {}; return { name: it.name || id, gp: byItem[id] }; }).sort(function (a, b) { return b.gp - a.gp; }).slice(0, 3);
+    box('قراءة الشهر',
+      'من ' + monthStart + ' لحد ' + today + '.',
+      [
+        { t: 'مبيعات الفترة: ' + GM.money(k.sales), s: 'مجموع الفواتير المرحّلة في الفترة' },
+        { t: 'مصروفات الفترة: ' + GM.money(k.expenses), s: 'مستندات المصروفات في الفترة' },
+        { t: 'ربح الشركة لحد النهارده: ' + GM.money(cp.profit), s: 'مبيعات − تكلفة البضاعة المبيعة − مصروفات، على كل الفترة مش الشهر بس' },
+        { t: top.length ? 'أكتر أصناف بتجيب ربح في الفترة: ' + top.map(function (x) { return esc(x.name) + ' ' + GM.money(x.gp); }).join(' — ') : 'مفيش فواتير في الشهر ده لسه', s: 'ربح كل صنف = الكمية × (سعر البيع − تكلفتها وقت التسليم)' }
+      ], '');
+
+    var totalLines = sec.reduce(function (t, x) { return t + x.lines.length; }, 0);
+    var cards = sec.map(function (x) {
+      return '<div class="card" style="margin-bottom:10px"><div class="card-h"><h3>' + esc(x.title) + '</h3><span class="muted" style="font-size:11.5px">' + x.lines.length + '</span></div>' +
+        (x.note ? '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:0;padding:0 14px 8px">' + x.note + '</p>' : '') +
+        (x.lines.length
+          ? '<div style="padding:2px 14px 10px;font-size:13px;line-height:1.7">' + x.lines.map(function (l) { return '<div style="padding:7px 0;border-top:1px solid var(--border)"><div>' + l.t + '</div><div class="muted" style="font-size:11.5px">' + l.s + '</div></div>'; }).join('') + '</div>'
+          : '<p class="muted" style="font-size:12.5px;margin:0;padding:0 14px 12px">' + esc(x.empty) + '</p>') +
+        '</div>';
+    }).join('');
+    return '<div class="page-head"><div><h1>غنيم AI</h1><p class="muted" style="margin:4px 0 0;font-size:12.5px">بيقرا كتبك إنت بس — من غير إنترنت ومن غير أي خدمة برة. كل سطر مكتوب جنبه الرقم اللي جاله منه.</p></div></div>' +
+      (totalLines === 0 ? '<div class="card"><p style="padding:16px 14px;margin:0">مفيش حاجة محتاجة انتباه دلوقتي.</p></div>' : '') + cards;
+  };
+
   /* ---------- التكلفة الحقيقية: رقمه هو ورقم المخزون، جنب بعض ومش بنوفّق بينهم ---------- */
   R.truecost = function () {
     var hp = hidePrices();
@@ -2045,13 +2185,13 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/companies': R.companies };
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
 
   var NAV = [
-    { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/reports', t: 'التقارير' }] },
+    { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }] },
     { g: 'المبيعات', items: [{ h: '#/sales', t: 'أوامر البيع' }, { h: '#/quotations', t: 'عروض الأسعار' }, { h: '#/deliveries', t: 'التسليمات' }, { h: '#/invoices', t: 'الفواتير' }, { h: '#/returns', t: 'المرتجعات' }] },
     { g: 'المشتريات', items: [{ h: '#/purchases', t: 'أوامر الشراء' }, { h: '#/grn', t: 'إذن استلام البضاعة' }] },
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
@@ -2104,7 +2244,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/roles': 'الصلاحيات' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
