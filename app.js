@@ -494,11 +494,15 @@
       (hp ? '' : '<th>سعر الشراء</th><th>سعر البيع</th><th class="m-hide">متوسط التكلفة</th><th>القيمة</th>') + '<th></th>';
     var rows = list.map(function (i) {
       var isSet = GM.isSet(i);
-      var ph = isSet ? GM.setPhysical(db, i.id) : GM.physical(db, i.id), r = isSet ? GM.setReserved(db, i.id) : GM.reserved(db, i.id), c = isSet ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
-      var recipeTxt = isSet ? ' <span class="muted" style="font-size:11.5px">(' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + ')</span>' : '';
+      var rawSets = !!GM.settingsOf(db).decSets;
+      var ph = isSet ? (rawSets ? GM.setPhysical(db, i.id) : GM.setWhole(db, i.id)) : GM.physical(db, i.id);
+      var r = isSet ? GM.setReserved(db, i.id) : GM.reserved(db, i.id);
+      var c = isSet ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
+      var leftTxt = isSet && !rawSets ? GM.setLeftover(db, i.id).map(function (x) { return GM.fmt(x.qty) + ' ' + esc(x.name); }).join(' + ') : '';
+      var recipeTxt = isSet ? ' <span class="muted" style="font-size:11.5px">(' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + ')' + (leftTxt ? ' · فاضل ' + leftTxt : '') + '</span>' : '';
       return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
         '<td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
-        (hp ? '' : '<td>' + GM.fmt(isSet ? GM.setCost(db, i.id) : (i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? ' <span class="muted" style="font-size:11px">(من المكونات)</span>' : (isSet ? ' <span class="muted" style="font-size:11px">(ثابت)</span>' : '')) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
+        (hp ? '' : '<td>' + (isSet ? GM.fmt(GM.setRecipeBuy(db, i.id)) + ' <span class="muted" style="font-size:11px">(وصفة)</span>' : GM.fmt(i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? ' <span class="muted" style="font-size:11px">(من المكونات)</span>' : (isSet ? ' <span class="muted" style="font-size:11px">(ثابت)</span>' : '')) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
         '<td class="row-act"><button class="btn sm primary only-mobile" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
@@ -581,6 +585,7 @@
       '<button class="btn ghost" data-act="demo">تحميل بيانات تجريبية</button>' +
       '<button class="btn danger" data-act="wipe">مسح كل البيانات</button></div>' +
       '<label class="fld"><span>تاريخ بداية النظام</span><input id="startDate" type="date" value="' + db.meta.startDate + '"><button class="btn sm" id="saveStart">حفظ</button></label>' +
+      '<label class="chk"><input type="checkbox" id="decSets"' + (GM.settingsOf(db).decSets ? ' checked' : '') + '><span>أعرض أرصدة الأطقم بأرقام عشرية (زي ٩.٥ طقم) بدل الأطقم الكاملة</span></label>' +
       '</div>' +
       payCard() +
       cloudCard() +
@@ -1172,10 +1177,12 @@
     if ((a === 'csvStock' || a === 'csvInv') && hidePrices()) { toast('حساب الإدخال ممنوع يصدّر أسعار', true); return; }
     if (a === 'csvStock') csv('stock', [['الصنف','النوع','الرصيد','متوسط التكلفة','القيمة','سعر البيع','المكونات']].concat(db.items.map(function (i) {
       var isS = GM.isSet(i);
-      var q = isS ? GM.setPhysical(db, i.id) : GM.physical(db, i.id);
+      var rawSets = !!GM.settingsOf(db).decSets;
+      var q = isS ? (rawSets ? GM.setPhysical(db, i.id) : GM.setWhole(db, i.id)) : GM.physical(db, i.id);
       var c = isS ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
       var sell = isS ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0);
       var rec = isS ? i.recipe.map(function (r) { var ci = db.items.find(function (y) { return y.id === r.itemId; }); return GM.fmt(r.qty) + ' ' + (ci ? ci.name : ''); }).join(' + ') : '';
+      if (isS && !rawSets) { var lf = GM.setLeftover(db, i.id).map(function (x) { return GM.fmt(x.qty) + ' ' + x.name; }).join(' + '); if (lf) rec += ' | فاضل ' + lf; }
       return [i.name, isS ? 'طقم' : 'صنف', q, c.toFixed(2), (q * c).toFixed(2), sell.toFixed(2), rec];
     })));
     if (a === 'csvInv') csv('invoices', [['الفاتورة','التاريخ','العميل','الإجمالي']].concat(db.docs.filter(function (d) { return d.kind === 'invoice' && !d.reversed; }).map(function (d) { return [d.no, d.date, partner(d.partnerId).name, GM.docTotal(d).toFixed(2)]; })));
@@ -1301,6 +1308,7 @@
     }, true);
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'decSets') { GM.settingsOf(db).decSets = e.target.checked; save(); toast(e.target.checked ? 'هيتعرض بالكسور' : 'هيتعرض أطقم كاملة'); render(); return; }
     if (e.target.id === 'restoreFile' && e.target.files[0]) {
       var f = e.target.files[0], rd = new FileReader();
       rd.onload = function () {

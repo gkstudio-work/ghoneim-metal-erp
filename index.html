@@ -474,6 +474,20 @@ var GM = (function () {
     });
     return out;
   }
+  function componentNeed(db, lines) {
+    var need = {};
+    (lines || []).forEach(function (l) {
+      expandQty(db, l.itemId, Number(l.qty) || 0).forEach(function (e) { need[e.itemId] = (need[e.itemId] || 0) + e.qty; });
+    });
+    return need;
+  }
+  function shortOf(db, need, whId) {
+    for (var k in need) {
+      var ph = physical(db, k, whId);
+      if (ph + 1e-9 < need[k]) { var it = db.items.find(function (x) { return x.id === k; }); return { itemId: k, name: it ? it.name : k, have: ph, need: need[k] }; }
+    }
+    return null;
+  }
   function setPhysical(db, itemId) {
     var it = db.items.find(function (x) { return x.id === itemId; });
     if (!isSet(it)) return physical(db, itemId);
@@ -498,6 +512,24 @@ var GM = (function () {
     var it = db.items.find(function (x) { return x.id === itemId; });
     if (!isSet(it)) return available(db, itemId);
     return Math.max(0, Math.floor((setPhysical(db, itemId) - setReserved(db, itemId)) * 1000) / 1000);
+  }
+  function setWhole(db, itemId) { return Math.floor(setPhysical(db, itemId) + 1e-9); }
+  function setWholeAvailable(db, itemId) { return Math.max(0, Math.floor(setAvailable(db, itemId) + 1e-9)); }
+  function setLeftover(db, itemId) {
+    var it = db.items.find(function (x) { return x.id === itemId; });
+    if (!isSet(it)) return [];
+    var whole = setWhole(db, itemId), out = [];
+    it.recipe.forEach(function (r) {
+      var ci = db.items.find(function (y) { return y.id === r.itemId; });
+      var left = physical(db, r.itemId) - whole * Number(r.qty);
+      if (left > 1e-9) out.push({ name: ci ? ci.name : r.itemId, qty: left });
+    });
+    return out;
+  }
+  function setRecipeBuy(db, itemId) {
+    var it = db.items.find(function (x) { return x.id === itemId; });
+    if (!isSet(it)) return 0;
+    return it.recipe.reduce(function (s, r) { return s + (Number(r.qty) || 0) * priceFor(db, r.itemId, r.type || '', 'purchase'); }, 0);
   }
   function setCost(db, itemId) {
     var it = db.items.find(function (x) { return x.id === itemId; });
@@ -725,14 +757,16 @@ var GM = (function () {
   /* ---------- inventory operations ---------- */
   function createTransfer(db, data) {
     if (data.fromWh === data.toWh) return { error: 'المخزن نفسه' };
-    var bad = (data.lines || []).find(function (l) { return physical(db, l.itemId, data.fromWh) < l.qty; });
-    if (bad) { var it = db.items.find(function (i) { return i.id === bad.itemId; }); return { error: 'الرصيد غير كافي: ' + (it ? it.name : '') }; }
+    var shortT = shortOf(db, componentNeed(db, data.lines), data.fromWh);
+    if (shortT) return { error: 'الرصيد غير كافي: ' + shortT.name + ' — على المخزن ' + fmt(shortT.have) + '، المطلوب ' + fmt(shortT.need) };
     var d = { id: uid('d'), kind: 'transfer', no: nextNo(db, 'TR'), date: data.date || today(), fromWh: data.fromWh, toWh: data.toWh, lines: normLines(data.lines), status: 'posted' };
     db.docs.push(d);
     d.lines.forEach(function (l) {
-      var c = avgCost(db, l.itemId);
-      addMove(db, { itemId: l.itemId, whId: d.fromWh, qty: -l.qty, cost: c, kind: 'transfer-out', docId: d.id, docNo: d.no });
-      addMove(db, { itemId: l.itemId, whId: d.toWh, qty: l.qty, cost: c, kind: 'transfer-in', docId: d.id, docNo: d.no });
+      expandQty(db, l.itemId, l.qty).forEach(function (e) {
+        var c = avgCost(db, e.itemId);
+        addMove(db, { itemId: e.itemId, whId: d.fromWh, qty: -e.qty, cost: c, kind: 'transfer-out', docId: d.id, docNo: d.no });
+        addMove(db, { itemId: e.itemId, whId: d.toWh, qty: e.qty, cost: c, kind: 'transfer-in', docId: d.id, docNo: d.no });
+      });
     });
     log(db, 'تحويل مخزون', d.no); return { ok: d };
   }
@@ -748,8 +782,8 @@ var GM = (function () {
     db.docs.push(d); log(db, 'جرد', d.no); return { ok: d };
   }
   function createDamage(db, data) {
-    var bad = (data.lines || []).find(function (l) { return physical(db, l.itemId, data.whId) < l.qty; });
-    if (bad) return { error: 'الرصيد غير كافي للتالف' };
+    var shortD = shortOf(db, componentNeed(db, data.lines), data.whId);
+    if (shortD) return { error: 'الرصيد غير كافي للتالف: ' + shortD.name + ' — على المخزن ' + fmt(shortD.have) + '، المطلوب ' + fmt(shortD.need) };
     var d = { id: uid('d'), kind: 'damage', no: nextNo(db, 'DM'), date: data.date || today(), whId: data.whId, lines: normLines(data.lines), reason: data.reason || '', status: 'posted' };
     db.docs.push(d);
     d.lines.forEach(function (l) { expandQty(db, l.itemId, l.qty).forEach(function (e) { addMove(db, { itemId: e.itemId, whId: d.whId, qty: -e.qty, cost: avgCost(db, e.itemId), kind: 'damage', docId: d.id, docNo: d.no }); }); });
@@ -839,7 +873,7 @@ var GM = (function () {
     return { accounts: accRows, partners: partRows, stock: stockRows, checks: checks, ok: checks.every(function (c) { return c.ok; }) };
   }
 
-  return { setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
+  return { setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
@@ -1353,11 +1387,15 @@ if (typeof module !== 'undefined') module.exports = GM;
       (hp ? '' : '<th>سعر الشراء</th><th>سعر البيع</th><th class="m-hide">متوسط التكلفة</th><th>القيمة</th>') + '<th></th>';
     var rows = list.map(function (i) {
       var isSet = GM.isSet(i);
-      var ph = isSet ? GM.setPhysical(db, i.id) : GM.physical(db, i.id), r = isSet ? GM.setReserved(db, i.id) : GM.reserved(db, i.id), c = isSet ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
-      var recipeTxt = isSet ? ' <span class="muted" style="font-size:11.5px">(' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + ')</span>' : '';
+      var rawSets = !!GM.settingsOf(db).decSets;
+      var ph = isSet ? (rawSets ? GM.setPhysical(db, i.id) : GM.setWhole(db, i.id)) : GM.physical(db, i.id);
+      var r = isSet ? GM.setReserved(db, i.id) : GM.reserved(db, i.id);
+      var c = isSet ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
+      var leftTxt = isSet && !rawSets ? GM.setLeftover(db, i.id).map(function (x) { return GM.fmt(x.qty) + ' ' + esc(x.name); }).join(' + ') : '';
+      var recipeTxt = isSet ? ' <span class="muted" style="font-size:11.5px">(' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + ')' + (leftTxt ? ' · فاضل ' + leftTxt : '') + '</span>' : '';
       return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
         '<td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
-        (hp ? '' : '<td>' + GM.fmt(isSet ? GM.setCost(db, i.id) : (i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? ' <span class="muted" style="font-size:11px">(من المكونات)</span>' : (isSet ? ' <span class="muted" style="font-size:11px">(ثابت)</span>' : '')) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
+        (hp ? '' : '<td>' + (isSet ? GM.fmt(GM.setRecipeBuy(db, i.id)) + ' <span class="muted" style="font-size:11px">(وصفة)</span>' : GM.fmt(i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? ' <span class="muted" style="font-size:11px">(من المكونات)</span>' : (isSet ? ' <span class="muted" style="font-size:11px">(ثابت)</span>' : '')) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
         '<td class="row-act"><button class="btn sm primary only-mobile" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
@@ -1440,6 +1478,7 @@ if (typeof module !== 'undefined') module.exports = GM;
       '<button class="btn ghost" data-act="demo">تحميل بيانات تجريبية</button>' +
       '<button class="btn danger" data-act="wipe">مسح كل البيانات</button></div>' +
       '<label class="fld"><span>تاريخ بداية النظام</span><input id="startDate" type="date" value="' + db.meta.startDate + '"><button class="btn sm" id="saveStart">حفظ</button></label>' +
+      '<label class="chk"><input type="checkbox" id="decSets"' + (GM.settingsOf(db).decSets ? ' checked' : '') + '><span>أعرض أرصدة الأطقم بأرقام عشرية (زي ٩.٥ طقم) بدل الأطقم الكاملة</span></label>' +
       '</div>' +
       payCard() +
       cloudCard() +
@@ -2031,10 +2070,12 @@ if (typeof module !== 'undefined') module.exports = GM;
     if ((a === 'csvStock' || a === 'csvInv') && hidePrices()) { toast('حساب الإدخال ممنوع يصدّر أسعار', true); return; }
     if (a === 'csvStock') csv('stock', [['الصنف','النوع','الرصيد','متوسط التكلفة','القيمة','سعر البيع','المكونات']].concat(db.items.map(function (i) {
       var isS = GM.isSet(i);
-      var q = isS ? GM.setPhysical(db, i.id) : GM.physical(db, i.id);
+      var rawSets = !!GM.settingsOf(db).decSets;
+      var q = isS ? (rawSets ? GM.setPhysical(db, i.id) : GM.setWhole(db, i.id)) : GM.physical(db, i.id);
       var c = isS ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
       var sell = isS ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0);
       var rec = isS ? i.recipe.map(function (r) { var ci = db.items.find(function (y) { return y.id === r.itemId; }); return GM.fmt(r.qty) + ' ' + (ci ? ci.name : ''); }).join(' + ') : '';
+      if (isS && !rawSets) { var lf = GM.setLeftover(db, i.id).map(function (x) { return GM.fmt(x.qty) + ' ' + x.name; }).join(' + '); if (lf) rec += ' | فاضل ' + lf; }
       return [i.name, isS ? 'طقم' : 'صنف', q, c.toFixed(2), (q * c).toFixed(2), sell.toFixed(2), rec];
     })));
     if (a === 'csvInv') csv('invoices', [['الفاتورة','التاريخ','العميل','الإجمالي']].concat(db.docs.filter(function (d) { return d.kind === 'invoice' && !d.reversed; }).map(function (d) { return [d.no, d.date, partner(d.partnerId).name, GM.docTotal(d).toFixed(2)]; })));
@@ -2160,6 +2201,7 @@ if (typeof module !== 'undefined') module.exports = GM;
     }, true);
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'decSets') { GM.settingsOf(db).decSets = e.target.checked; save(); toast(e.target.checked ? 'هيتعرض بالكسور' : 'هيتعرض أطقم كاملة'); render(); return; }
     if (e.target.id === 'restoreFile' && e.target.files[0]) {
       var f = e.target.files[0], rd = new FileReader();
       rd.onload = function () {

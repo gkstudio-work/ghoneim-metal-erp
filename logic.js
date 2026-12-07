@@ -262,6 +262,20 @@ var GM = (function () {
     });
     return out;
   }
+  function componentNeed(db, lines) {
+    var need = {};
+    (lines || []).forEach(function (l) {
+      expandQty(db, l.itemId, Number(l.qty) || 0).forEach(function (e) { need[e.itemId] = (need[e.itemId] || 0) + e.qty; });
+    });
+    return need;
+  }
+  function shortOf(db, need, whId) {
+    for (var k in need) {
+      var ph = physical(db, k, whId);
+      if (ph + 1e-9 < need[k]) { var it = db.items.find(function (x) { return x.id === k; }); return { itemId: k, name: it ? it.name : k, have: ph, need: need[k] }; }
+    }
+    return null;
+  }
   function setPhysical(db, itemId) {
     var it = db.items.find(function (x) { return x.id === itemId; });
     if (!isSet(it)) return physical(db, itemId);
@@ -286,6 +300,24 @@ var GM = (function () {
     var it = db.items.find(function (x) { return x.id === itemId; });
     if (!isSet(it)) return available(db, itemId);
     return Math.max(0, Math.floor((setPhysical(db, itemId) - setReserved(db, itemId)) * 1000) / 1000);
+  }
+  function setWhole(db, itemId) { return Math.floor(setPhysical(db, itemId) + 1e-9); }
+  function setWholeAvailable(db, itemId) { return Math.max(0, Math.floor(setAvailable(db, itemId) + 1e-9)); }
+  function setLeftover(db, itemId) {
+    var it = db.items.find(function (x) { return x.id === itemId; });
+    if (!isSet(it)) return [];
+    var whole = setWhole(db, itemId), out = [];
+    it.recipe.forEach(function (r) {
+      var ci = db.items.find(function (y) { return y.id === r.itemId; });
+      var left = physical(db, r.itemId) - whole * Number(r.qty);
+      if (left > 1e-9) out.push({ name: ci ? ci.name : r.itemId, qty: left });
+    });
+    return out;
+  }
+  function setRecipeBuy(db, itemId) {
+    var it = db.items.find(function (x) { return x.id === itemId; });
+    if (!isSet(it)) return 0;
+    return it.recipe.reduce(function (s, r) { return s + (Number(r.qty) || 0) * priceFor(db, r.itemId, r.type || '', 'purchase'); }, 0);
   }
   function setCost(db, itemId) {
     var it = db.items.find(function (x) { return x.id === itemId; });
@@ -513,14 +545,16 @@ var GM = (function () {
   /* ---------- inventory operations ---------- */
   function createTransfer(db, data) {
     if (data.fromWh === data.toWh) return { error: 'المخزن نفسه' };
-    var bad = (data.lines || []).find(function (l) { return physical(db, l.itemId, data.fromWh) < l.qty; });
-    if (bad) { var it = db.items.find(function (i) { return i.id === bad.itemId; }); return { error: 'الرصيد غير كافي: ' + (it ? it.name : '') }; }
+    var shortT = shortOf(db, componentNeed(db, data.lines), data.fromWh);
+    if (shortT) return { error: 'الرصيد غير كافي: ' + shortT.name + ' — على المخزن ' + fmt(shortT.have) + '، المطلوب ' + fmt(shortT.need) };
     var d = { id: uid('d'), kind: 'transfer', no: nextNo(db, 'TR'), date: data.date || today(), fromWh: data.fromWh, toWh: data.toWh, lines: normLines(data.lines), status: 'posted' };
     db.docs.push(d);
     d.lines.forEach(function (l) {
-      var c = avgCost(db, l.itemId);
-      addMove(db, { itemId: l.itemId, whId: d.fromWh, qty: -l.qty, cost: c, kind: 'transfer-out', docId: d.id, docNo: d.no });
-      addMove(db, { itemId: l.itemId, whId: d.toWh, qty: l.qty, cost: c, kind: 'transfer-in', docId: d.id, docNo: d.no });
+      expandQty(db, l.itemId, l.qty).forEach(function (e) {
+        var c = avgCost(db, e.itemId);
+        addMove(db, { itemId: e.itemId, whId: d.fromWh, qty: -e.qty, cost: c, kind: 'transfer-out', docId: d.id, docNo: d.no });
+        addMove(db, { itemId: e.itemId, whId: d.toWh, qty: e.qty, cost: c, kind: 'transfer-in', docId: d.id, docNo: d.no });
+      });
     });
     log(db, 'تحويل مخزون', d.no); return { ok: d };
   }
@@ -536,8 +570,8 @@ var GM = (function () {
     db.docs.push(d); log(db, 'جرد', d.no); return { ok: d };
   }
   function createDamage(db, data) {
-    var bad = (data.lines || []).find(function (l) { return physical(db, l.itemId, data.whId) < l.qty; });
-    if (bad) return { error: 'الرصيد غير كافي للتالف' };
+    var shortD = shortOf(db, componentNeed(db, data.lines), data.whId);
+    if (shortD) return { error: 'الرصيد غير كافي للتالف: ' + shortD.name + ' — على المخزن ' + fmt(shortD.have) + '، المطلوب ' + fmt(shortD.need) };
     var d = { id: uid('d'), kind: 'damage', no: nextNo(db, 'DM'), date: data.date || today(), whId: data.whId, lines: normLines(data.lines), reason: data.reason || '', status: 'posted' };
     db.docs.push(d);
     d.lines.forEach(function (l) { expandQty(db, l.itemId, l.qty).forEach(function (e) { addMove(db, { itemId: e.itemId, whId: d.whId, qty: -e.qty, cost: avgCost(db, e.itemId), kind: 'damage', docId: d.id, docNo: d.no }); }); });
@@ -627,7 +661,7 @@ var GM = (function () {
     return { accounts: accRows, partners: partRows, stock: stockRows, checks: checks, ok: checks.every(function (c) { return c.ok; }) };
   }
 
-  return { setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
+  return { setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
