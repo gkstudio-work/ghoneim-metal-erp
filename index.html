@@ -1976,7 +1976,7 @@ var GM_XLSX = (function () {
     var list = db.items.filter(function (i) { return (i.cat || 'product') === cat; });
     var hp = hidePrices();
     var head = '<th class="m-hide">الكود</th><th style="width:100%">الصنف</th><th class="m-hide">التصنيف</th><th>الرصيد</th><th class="m-hide">محجوز</th><th>متاح</th>' +
-      (hp ? '' : '<th>سعر الشراء</th><th>سعر البيع</th><th class="m-hide">متوسط التكلفة</th><th>القيمة</th>') + '<th></th>';
+      (hp ? '' : '<th>سعر الشراء</th><th>سعر البيع</th><th class="m-hide">متوسط التكلفة (FIFO)</th><th class="m-hide">تكلفتي</th><th>القيمة</th>') + '<th></th>';
     var rows = list.map(function (i) {
       var isSet = GM.isSet(i);
       var rawSets = !!GM.settingsOf(db).decSets;
@@ -1990,7 +1990,7 @@ var GM_XLSX = (function () {
       var attnNow = (mn0 > 0 && avail0 <= mn0) || avail0 < 0 || ((i.buy || 0) > 0 && (i.price || 0) > 0 && (i.price || 0) < (i.buy || 0)) ? '1' : '0';
       return '<tr data-nm="' + esc(((i.name || '') + ' ' + (i.code || '')).toLowerCase()) + '" data-cat="' + esc(i.catName || '') + '" data-unit="' + esc(i.unit || '') + '" data-attn="' + attnNow + '"><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
         '<td class="m-hide">' + esc(i.catName || '—') + '</td><td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
-        (hp ? '' : '<td>' + (isSet ? GM.fmt(GM.setRecipeBuy(db, i.id)) + '<span class="muted" style="font-size:10.5px">*</span>' : GM.fmt(i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? '<span class="muted" style="font-size:10.5px">*</span>' : '') + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
+        (hp ? '' : '<td>' + (isSet ? GM.fmt(GM.setRecipeBuy(db, i.id)) + '<span class="muted" style="font-size:10.5px">*</span>' : GM.fmt(i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? '<span class="muted" style="font-size:10.5px">*</span>' : '') + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td class="m-hide">' + ((i.costRows || []).length ? GM.fmt((i.costRows || []).reduce(function (t2, r2) { return t2 + (Number(r2.amount) || 0); }, 0)) : '—') + '</td><td>' + GM.fmt(ph * c) + '</td>') +
         '<td class="row-act"><button class="btn sm primary only-mobile" style="padding:6px 7px" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
     var catsNow = [], unitsNow = [];
