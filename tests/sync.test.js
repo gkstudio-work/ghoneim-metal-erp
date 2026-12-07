@@ -160,6 +160,26 @@ var online = function (sink) {
   ok('a fast partner arrives', (book4.fastPartners || []).length, 1);
   ok('an unknown slice is ignored', (book4.users || []).length, 0);
 
+  /* 11 — backfill: شيكات وجرد اتسجلوا قبل ما gm_slices تتوجد لازم يترفعوا في أول مزامنة */
+  var st3 = mem();
+  var sink3 = { pushed: [], pullRows: [] };
+  var s8 = GM_SYNC.create({ storage: st3, transport: online(sink3), companyId: 'co1' });
+  var oldBook = GM.emptyDB('2026-01-01');
+  oldBook.items.push({ id: 'i1', name: 'صنف', unit: 'قطعة', price: 10, min: 0, cost: 0, cat: 'product', types: [] });
+  s8.capture(oldBook);
+  await s8.push();
+  ok('the first sync drained its queue', s8.pending(), 0);
+  /* دلوقتي المستخدم بيسجل شيك وجرد على الجهاز — من غير ما يعمل أي حاجة */
+  oldBook.cheques = [{ id: 'chOld', no: 'CH-9', amount: 700 }];
+  oldBook.stocktakes = [{ id: 'stOld', no: 'ST-9', lines: [] }];
+  s8.capture(oldBook);
+  var queued = s8.queue().filter(function (c) { return c.table === 'gm_slices'; });
+  ok('a cheque recorded before the feature is queued by itself', queued.length, 2);
+  ok('and it carries the right slices', queued.map(function (c) { return c.row.slice; }).sort(), ['cheques', 'stocktakes']);
+  sink3.pushed.length = 0;
+  await s8.push();
+  ok('the backfill actually reaches the server', sink3.pushed.filter(function (c) { return c.table === 'gm_slices'; }).length, 2);
+
   console.log('---');
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
