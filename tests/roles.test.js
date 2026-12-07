@@ -32,13 +32,14 @@ var ENTITY_KEYS = ['invoice', 'salesOrder', 'purchaseOrder', 'grn', 'delivery', 
 var EMPLOYEE_ALLOWED = {
   salesOrder: ['view', 'add'],
   grn: ['view', 'add'],
-  delivery: ['view', 'add']
+  delivery: ['view', 'add'],
+  partner: ['view']
 };
 
 function expectedFor(role, entity) {
   if (role === 'admin' || role === 'accountant') return ALL;
   if (role === 'viewer') return entity === 'user' ? [] : ['view'];
-  return EMPLOYEE_ALLOWED[entity] || [];
+  if (role === 'employee') return EMPLOYEE_ALLOWED[entity] || [];
 }
 
 /* ---------- 1) الأدوار والحركات والمستندات ---------- */
@@ -130,7 +131,7 @@ test('الموظف بيضيف ويشوف المستندات اليومية بس'
 
 test('الموظف ممنوع من كل المستندات المالية والبيانات الأساسية', function () {
   ['invoice', 'purchaseOrder', 'return', 'expense', 'cheque', 'partnerShare', 'collection',
-    'supplierPayment', 'item', 'partner', 'user'].forEach(function (e) {
+    'supplierPayment', 'item', 'user'].forEach(function (e) {
       ALL.forEach(function (a) { eq(R.can('employee', a, e), false, 'الموظف ' + a + ' ' + e); });
     });
 });
@@ -438,7 +439,7 @@ test('entitiesFor بترجع المستندات المسموحة للحركة', 
   same(R.entitiesFor('viewer', 'approve'), [], 'قراءة فقط بيعتمد');
   eq(R.entitiesFor('admin', 'delete').length, ENTITY_KEYS.length, 'المدير بيمسح كل حاجة');
   eq(R.entitiesFor('accountant', 'approve').length, ENTITY_KEYS.length, 'المحاسب بيعتمد كل حاجة');
-  eq(R.entitiesFor('employee', 'view').length, 3, 'الموظف بيشوف تلات مستندات');
+  eq(R.entitiesFor('employee', 'view').length, 4, 'الموظف بيشوف أربع مستندات (تلات يومية + قايمة الأطراف)');
 });
 
 /* ---------- 11) نقاء الوحدة ---------- */

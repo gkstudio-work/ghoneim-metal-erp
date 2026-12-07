@@ -160,7 +160,7 @@ var ROLES = (function () {
     admin: [],
     accountant: [],
     viewer: [],
-    employee: ['cost', 'profit', 'margin', 'cash', 'bank', 'cashbox', 'accountBalance', 'opening']
+    employee: ['cost', 'profit', 'margin', 'cash', 'bank', 'cashbox', 'accountBalance', 'opening', 'balance']
   };
 
   /* ---------- أدوات داخلية ---------- */
