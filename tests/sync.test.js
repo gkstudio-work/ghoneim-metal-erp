@@ -80,6 +80,60 @@ var online = function (sink) {
   ok('the existing posted document was NOT overwritten', pullBook.docs.filter(function (d) { return d.id === so.id; })[0].no, 'SO-00001');
   ok('master data is updated from the server', pullBook.items[0].price, 11);
 
+  /* 7 — السطور والمدفوعات وحسابات الشركاء وتصنيفات المصاريف بتتطبق (كانت بتترفع ومابتتطبقش) */
+  var book2 = GM.emptyDB('2026-01-01');
+  var s4 = GM_SYNC.create({ storage: mem(), transport: online({ pushed: [], pullRows: [
+    { table: 'expense_categories', row: { id: 'cat1', name: 'نقل' } },
+    { table: 'partner_accounts', row: { id: 'pa1', name: 'شريك', status: 'open', entries: [{ id: 'e1', amount: 100 }], deals: [] } },
+    { table: 'documents', row: { id: 'd1', kind: 'invoice', no: 'INV-7', doc_date: '2026-02-01', status: 'posted',
+        partner_id: 'c1', net_amt: 600, total_cost: 400, tax_amt: 0, reversed: false } },
+    { table: 'document_lines', row: { id: 'l1', document_id: 'd1', item_id: 'i1', qty: 4, price: 150, cost: 100, factor: 1, tax_rate: 0, tax_amt: 0, delivs: [] } },
+    { table: 'doc_payments', row: { id: 'd1:0', document_id: 'd1', account_id: 'a1', amount: -600 } },
+    { table: 'stock_moves', row: { id: 'm1', move_date: '2026-02-01', item_id: 'i1', wh_id: 'w1', qty: 4, cost: 100, kind: 'delivery', document_id: 'd1' } }
+  ] }), companyId: 'co1' });
+  var pr2 = await s4.pull(book2);
+  ok('pull applied the rows a second device needs', pr2.ok, true);
+  ok('expense categories arrive', (book2.expCats || []).length, 1);
+  ok('partner accounts arrive with their entries', ((book2.partnerAccs || [])[0] || {}).entries.length, 1);
+  var inv = book2.docs.filter(function (d) { return d.id === 'd1'; })[0];
+  ok('the document keeps its partner and money', { p: inv.partnerId, net: inv.netAmt, cost: inv.totalCost }, { p: 'c1', net: 600, cost: 400 });
+  ok('the invoice line arrives on the document', inv.lines.length, 1);
+  ok('the line keeps its cost (not zero)', inv.lines[0].cost, 100);
+  ok('docTotal on the new device equals the server figure', GM.docTotal(inv), 600);
+  ok('the payment arrives on the document', inv.pay, [{ accountId: 'a1', amount: -600 }]);
+  ok('the stock move arrives', book2.moves.length, 1);
+
+  /* 8 — مستند موجود: حالة العكس بتتستقبل، والرقم والسطور ماب تتلمسش */
+  var s5 = GM_SYNC.create({ storage: mem(), transport: online({ pushed: [], pullRows: [
+    { table: 'documents', row: { id: 'd1', kind: 'invoice', no: 'HACKED', doc_date: '2026-02-01', status: 'reversed',
+        reversed: true, reversed_at: '2026-02-05', reason: 'غلط', net_amt: 1 } }
+  ] }), companyId: 'co1' });
+  await s5.pull(book2);
+  var inv2 = book2.docs.filter(function (d) { return d.id === 'd1'; })[0];
+  ok('a reversal from the other device is applied', { s: inv2.status, r: inv2.reversed, why: inv2.reason }, { s: 'reversed', r: true, why: 'غلط' });
+  ok('the document number is never overwritten by the server', inv2.no, 'INV-7');
+  ok('the amount is never overwritten by the server', inv2.netAmt, 600);
+  ok('the lines survive an update from the server', inv2.lines.length, 1);
+
+  /* 9 — فصل الفشل: الجدول اللي فشل بيفضل في الطابور، والباقي بيتفضّى */
+  var st2 = mem();
+  var half = {
+    push: function (co, q) {
+      var failed = {};
+      q.forEach(function (c) { if (c.table === 'document_lines') failed.document_lines = 'boom'; });
+      return Promise.resolve({ ok: true, failed: failed, rev: 9 });
+    },
+    pull: function () { return Promise.resolve({ ok: true, rows: [], rev: 9 }); }
+  };
+  var s6 = GM_SYNC.create({ storage: st2, transport: half, companyId: 'co1' });
+  s6.enqueue([
+    { table: 'documents', id: 'd9', op: 'upsert', row: { id: 'd9', kind: 'sale', no: 'SO-9' } },
+    { table: 'document_lines', id: 'l9', op: 'upsert', row: { id: 'l9', document_id: 'd9' } }
+  ]);
+  var r6 = await s6.push();
+  ok('the failed table is reported by name', Object.keys(r6.failed || {}), ['document_lines']);
+  ok('only the failed rows stay queued', s6.queue().map(function (c) { return c.table; }), ['document_lines']);
+
   console.log('---');
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

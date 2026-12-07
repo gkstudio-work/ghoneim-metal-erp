@@ -52,8 +52,9 @@ global.fetch = function (url, opt) {
   });
   bad.enqueue([{ table: 'items', id: 'i1', op: 'upsert', row: { id: 'i1', name: 'x' } }]);
   var r3 = await bad.push();
-  ok('a rejected push is reported as offline', r3.ok, false);
-  ok('a rejected push keeps the queue', bad.pending(), 1);
+  /* الفشل بقى لكل جدول لوحده: الرفع بيرجع ok مع قايمة failed، والطابور بيفضل للجداول اللي فشلت */
+  ok('a rejected table is named in failed', Object.keys(r3.failed || {}), ['items']);
+  ok('a rejected push keeps its rows in the queue', bad.pending(), 1);
 
   /* رقم مستند متكرر: القاعدة بترفض بـ409 (مفتاح فريد company_id,no)،
      والمزامنة بتاخد رقم جديد من البرنامج وتعيد مرة واحدة بدل ما تضيع المستند */
@@ -75,6 +76,27 @@ global.fetch = function (url, opt) {
   ok('duplicate document number is retried, not dropped', r2.ok, true);
   ok('a fresh number was requested once', hookCalls, 1);
   ok('the retry carried the new number', attempts.some(function (a) { return a.body.indexOf('SO-00042') >= 0; }), true);
+
+  /* ترتيب الرفع: المستند قبل سطوره، والصنف والطرف قبل المستند */
+  var order = [];
+  global.fetch = function (url, opt) {
+    if ((opt || {}).method === 'POST') {
+      var m = url.match(/rest\/v1\/([a-z_]+)/);
+      if (m) order.push(m[1]);
+    }
+    return Promise.resolve({ ok: true, status: 201, text: function () { return Promise.resolve(''); } });
+  };
+  var t3 = GM_SYNC.postgrest(url, key, { token: 'device-token' });
+  await t3.push('co-1', [
+    { table: 'stock_moves', id: 'm1', op: 'upsert', row: { id: 'm1', document_id: 'd1' } },
+    { table: 'document_lines', id: 'l1', op: 'upsert', row: { id: 'l1', document_id: 'd1' } },
+    { table: 'documents', id: 'd1', op: 'upsert', row: { id: 'd1', no: 'SO-1' } },
+    { table: 'items', id: 'i1', op: 'upsert', row: { id: 'i1', name: 'x' } },
+    { table: 'partners', id: 'p1', op: 'upsert', row: { id: 'p1', name: 'y' } }
+  ]);
+  ok('items and partners go before the document', order.indexOf('items') < order.indexOf('documents') && order.indexOf('partners') < order.indexOf('documents'), true);
+  ok('the document goes before its lines', order.indexOf('documents') < order.indexOf('document_lines'), true);
+  ok('stock moves go after the document and its lines', order.indexOf('stock_moves') > order.indexOf('document_lines'), true);
 
   console.log('---');
   console.log(pass + ' passed, ' + fail + ' failed');

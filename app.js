@@ -393,7 +393,7 @@ var GM_XLSX = (function () {
       return SYNCX.push().then(function (r1) {
         return SYNCX.pull(db).then(function (r2) {
           SYNC_STATE.applied = r2.applied || 0;
-          SYNC_STATE.last = '';
+          SYNC_STATE.last = syncFailText(r1 && r1.failed);
           if (location.hash === '#/settings') render();
           if (r2.applied) render();
           return { pushed: r1.pushed || 0, applied: r2.applied || 0 };
@@ -440,6 +440,15 @@ var GM_XLSX = (function () {
     try { var m = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); return m[localId] || localId; } catch (e) { return localId; }
   }
   function syncOn() { try { return localStorage.getItem('gm_sync_on') === '1'; } catch (e) { return false; } }
+  /* اسم الجدول بالعربي — عشان الكارت يقول «فشل رفع: سطور المستندات» بدل رسالة عامة */
+  var SYNC_TABLE_AR = { warehouses: 'المخازن', accounts: 'الحسابات', items: 'الأصناف', partners: 'العملاء والموردين',
+    expense_categories: 'تصنيفات المصاريف', partner_accounts: 'حسابات الشركاء', documents: 'المستندات',
+    document_lines: 'سطور المستندات', doc_payments: 'المدفوعات', stock_moves: 'حركات المخزون' };
+  function syncFailText(failed) {
+    var ks = Object.keys(failed || {});
+    if (!ks.length) return '';
+    return 'فشل رفع: ' + ks.map(function (k) { return SYNC_TABLE_AR[k] || k; }).join('، ') + ' — باقي التعديلات اترفعت';
+  }
   function syncSet(on) { try { localStorage.setItem('gm_sync_on', on ? '1' : '0'); } catch (e) { } }
   var pushTimer = null;
   var RENUMBERING = false;
@@ -447,7 +456,13 @@ var GM_XLSX = (function () {
     if (!syncOn() || !SYNCX || RENUMBERING) return;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(function () {
-      try { SYNCX.push().then(function (r) { if (r && r.ok && location.hash === '#/settings') render(); }, function () { }); } catch (e) { }
+      try {
+        SYNCX.push().then(function (r) {
+          if (!r || !r.ok) return;
+          SYNC_STATE.last = syncFailText(r.failed);
+          if (location.hash === '#/settings') render();
+        }, function () { });
+      } catch (e) { }
     }, 3000);
   }
   function syncCapture() {
