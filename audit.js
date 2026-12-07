@@ -39,8 +39,10 @@
         var hasStock = (d.lines || []).some(function (l) { return l.itemId; }) || (d.kind === 'production' && d.itemId && Number(d.qty) > 0);
         /* أمر التشغيل المفتوح مالوش حركة مخزون — الحركة بتتسجل وقت الإنهاء بس */
         var openPR = d.kind === 'production' && d.status !== 'done';
+        /* جرد بكل بنوده مطابقة (فرق صفر) مالوش حركة بطبيعته — مش مستند ناقص */
+        var zeroDiffST = d.kind === 'stocktake' && (d.lines || []).length && (d.lines || []).every(function (l) { return Number(l.diff || 0) === 0; });
         if (!mv.length) {
-          if (!d.reversed && !openPR && STOCKY[d.kind] && hasStock)
+          if (!d.reversed && !openPR && !zeroDiffST && STOCKY[d.kind] && hasStock)
             bad.push({ doc: d.no, item: '—', moves: 0, lines: 'مفروض يتحرك', note: 'مستند مفيهوش أي حركة مخزون' });
           return;
         }

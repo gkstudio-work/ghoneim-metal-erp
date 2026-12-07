@@ -6530,8 +6530,10 @@ if (typeof module !== 'undefined') module.exports = CLOUDBK;
         var hasStock = (d.lines || []).some(function (l) { return l.itemId; }) || (d.kind === 'production' && d.itemId && Number(d.qty) > 0);
         /* أمر التشغيل المفتوح مالوش حركة مخزون — الحركة بتتسجل وقت الإنهاء بس */
         var openPR = d.kind === 'production' && d.status !== 'done';
+        /* جرد بكل بنوده مطابقة (فرق صفر) مالوش حركة بطبيعته — مش مستند ناقص */
+        var zeroDiffST = d.kind === 'stocktake' && (d.lines || []).length && (d.lines || []).every(function (l) { return Number(l.diff || 0) === 0; });
         if (!mv.length) {
-          if (!d.reversed && !openPR && STOCKY[d.kind] && hasStock)
+          if (!d.reversed && !openPR && !zeroDiffST && STOCKY[d.kind] && hasStock)
             bad.push({ doc: d.no, item: '—', moves: 0, lines: 'مفروض يتحرك', note: 'مستند مفيهوش أي حركة مخزون' });
           return;
         }
@@ -8533,7 +8535,8 @@ var GM_XLSX = (function () {
   }
   /* كارت الإعدادات */
   function cloudBackupCard() {
-    var last = cloudbkLast(), ready = cloudReady(), sec = secretGet(), secSt = secretState();
+    /* كود الاسترجاع مفتاح الشركة: غير المالك مابيقراهوش من التخزين أصلاً */
+    var last = cloudbkLast(), ready = cloudReady(), sec = isOwner() ? secretGet() : '', secSt = isOwner() ? secretState() : '';
     var secPill = !sec ? '<span class="pill warn">لسه ماتولدش</span>'
       : (secSt === 'active' ? '<span class="pill ok">مفعّل على السحابة</span>' : '<span class="pill warn">مستني التفعيل</span>');
     var sep = 'border-top:1px solid hsl(214 18% 94%);margin-top:12px;padding-top:12px';
@@ -8552,26 +8555,29 @@ var GM_XLSX = (function () {
       (rollbackInfo() ? '<button class="btn ghost" data-act="rollbackNow">رجوع لنسخة ما قبل الاسترجاع (' + GM.fmt((rollbackInfo() || {}).docs || 0) + ' مستند)</button>' : '') + '</div>' +
       (ready ? '' : '<p class="muted" style="color:#b26a00">المزامنة مش شغالة على الجهاز ده. شغّلها من كارت «النسخة الاحتياطية السحابية» تحت الأول.</p>') +
 
-      '<div style="' + sep + '"><b>١) جهاز جديد — كود دعوة</b>' +
-      '<p class="muted" style="line-height:1.85">اعمل كود دعوة هنا، وعلى الجهاز الجديد اكتبه في «انضمام بكود»، وبعدها الاسترجاع بينزل الدفتر كامل.</p>' +
-      '<div class="qa wrap"><button class="btn" data-act="inviteDevice">اعمل كود دعوة لجهاز جديد</button></div>' +
-      '<div id="invBox"></div>' +
-      '<label class="fld" style="margin-top:8px"><span>انضمام بكود الدعوة (على الجهاز الجديد)</span><input id="joinCodeNew" placeholder="كود الدعوة" dir="ltr"></label>' +
-      '<div class="qa wrap"><button class="btn" data-act="join">انضمام بكود</button></div></div>' +
+      (isOwner()
+        ? '<div style="' + sep + '"><b>١) جهاز جديد — كود دعوة</b>' +
+          '<p class="muted" style="line-height:1.85">اعمل كود دعوة هنا، وعلى الجهاز الجديد اكتبه في «انضمام بكود»، وبعدها الاسترجاع بينزل الدفتر كامل.</p>' +
+          '<div class="qa wrap"><button class="btn" data-act="inviteDevice">اعمل كود دعوة لجهاز جديد</button></div>' +
+          '<div id="invBox"></div>' +
+          '<label class="fld" style="margin-top:8px"><span>انضمام بكود الدعوة (على الجهاز الجديد)</span><input id="joinCodeNew" placeholder="كود الدعوة" dir="ltr"></label>' +
+          '<div class="qa wrap"><button class="btn" data-act="join">انضمام بكود</button></div></div>' +
 
-      '<div style="' + sep + '"><b>٢) كود استرجاع سري ' + secPill + '</b>' +
-      (sec
-        ? '<div class="kv"><span>الكود</span><b class="mono" id="rcCode" dir="ltr">' + esc(sec) + '</b></div>' +
-          '<div class="qa wrap" style="padding:6px 0"><button class="btn" data-act="copyCode">نسخ الكود</button>' +
-          '<button class="btn ghost" data-act="secretPush">تفعيل على السحابة</button>' +
-          '<button class="btn ghost" data-act="secretNew">تغيير الكود</button></div>'
-        : '<p class="muted" style="line-height:1.85">كود عشوائي ٢٤ حرف، بيتخزن على السحابة كـhash ومحدش يقدر يقراه. تغييره بيلغي القديم.</p>' +
-          '<div class="qa wrap"><button class="btn primary" data-act="secretNew">ولّد كود استرجاع سري</button></div>') +
-      '</div>' +
+          '<div style="' + sep + '"><b>٢) كود استرجاع سري ' + secPill + '</b>' +
+          (sec
+            ? '<div class="kv"><span>الكود</span><b class="mono" id="rcCode" dir="ltr">' + esc(sec) + '</b></div>' +
+              '<div class="qa wrap" style="padding:6px 0"><button class="btn" data-act="copyCode">نسخ الكود</button>' +
+              '<button class="btn ghost" data-act="secretPush">تفعيل على السحابة</button>' +
+              '<button class="btn ghost" data-act="secretNew">تغيير الكود</button></div>'
+            : '<p class="muted" style="line-height:1.85">كود عشوائي ٢٤ حرف، بيتخزن على السحابة كـhash ومحدش يقدر يقراه. تغييره بيلغي القديم.</p>' +
+              '<div class="qa wrap"><button class="btn primary" data-act="secretNew">ولّد كود استرجاع سري</button></div>') +
+          '</div>' +
 
-      '<div style="' + sep + '"><b>٣) استرجاع على جهاز جديد</b>' +
-      '<label class="fld"><span>اكتب الكود (السري أو كود الشركة)</span><input id="rcInput" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" dir="ltr"></label>' +
-      '<div class="qa wrap"><button class="btn primary" data-act="cloudRestore">استرجاع من السحابة</button></div></div>' +
+          '<div style="' + sep + '"><b>٣) استرجاع على جهاز جديد</b>' +
+          '<label class="fld"><span>اكتب الكود (السري أو كود الشركة)</span><input id="rcInput" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" dir="ltr"></label>' +
+          '<div class="qa wrap"><button class="btn primary" data-act="cloudRestore">استرجاع من السحابة</button></div></div>'
+        /* كود الاسترجاع مفتاح الشركة: مش رقم شغل — مايتعرضش لأي حد غير المالك (ولا حتى المحاسب) */
+        : '<div style="' + sep + '"><p class="muted" style="line-height:1.85">النسخة الاحتياطية والاسترجاع وإدارة الأجهزة وكود الاسترجاع <b>للمالك بس</b>. النسخة اليومية بتترفع لوحدها من غير أي إجراء منك.</p></div>') +
       '</div></div>';
   }
 
@@ -9763,6 +9769,9 @@ var GM_XLSX = (function () {
       GM.fmt(b.docs || 0) + ' مستند — بصمة <span dir="ltr">' + esc(b.hashShort || '') + '</span></p>';
   }
   R.settings = function () {
+    /* الإعدادات فيها كود الاسترجاع والدعوات والمسح والمزامنة — كلها مفتاح الشركة، فالشاشة للمالك بس */
+    if (!isOwner()) return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
+      '<div class="card"><p class="empty">الإعدادات والنسخة الاحتياطية والاسترجاع وكود الدعوة للمالك بس. لو محتاج حاجة منها، كلّم الكابتن.</p></div>';
     return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
       '<div class="card"><div class="card-h"><h3>البيانات</h3></div>' +
       '<p class="muted">البيانات محفوظة على هذا الجهاز في هذا المتصفح، وكل شركة ليها نسخة لوحدها. اعمل نسخة احتياطية بانتظام.</p>' +
@@ -11989,8 +11998,10 @@ var GM_XLSX = (function () {
       return;
     }
     if (a === 'wbExport') { exportWorkbook(); return; }
-    if (a === 'cloudBk') { cloudBackupNow(true); return; }
-    if (a === 'rollbackNow') { rollbackRestore(); return; }
+    if (a === 'cloudBk') {
+      if (!isOwner()) return toast('النسخة السحابية للمالك بس', true); cloudBackupNow(true); return; }
+    if (a === 'rollbackNow') {
+      if (!isOwner()) return toast('الرجوع لنسخة ما قبل الاسترجاع للمالك بس', true); rollbackRestore(); return; }
     if (a === 'stNew') {
       if (!db.items.length) return toast('أضف صنف أول', true);
       /* لو فيه جلسة مفتوحة، «+ جرد جديد» بيفتح عدّها بدل ما يعمل جلسة تانية */
@@ -12049,6 +12060,7 @@ var GM_XLSX = (function () {
       return;
     }
     if (a === 'secretPush') {
+      if (!isOwner()) return toast('تفعيل كود الاسترجاع للمالك بس', true);
       var sp = secretGet();
       if (!sp) return toast('مفيش كود سري على الجهاز ده — ولّد واحد الأول', true);
       toast('بنفعّل الكود على السحابة…');
@@ -12059,6 +12071,7 @@ var GM_XLSX = (function () {
       return;
     }
     if (a === 'inviteDevice') {
+      if (!isOwner()) return toast('كود الدعوة للمالك بس', true);
       withTeam(function (tc) {
         if (tc.error) return toast(tc.error, true);
         tc.tr.rpc('make_invite', { cid: tc.cid, p_role: 'accountant', p_label: 'جهاز جديد' }).then(function (code) {
@@ -12073,6 +12086,7 @@ var GM_XLSX = (function () {
       return;
     }
     if (a === 'copyCode') {
+      if (!isOwner()) return toast('الكود للمالك بس', true);
       var cc = secretGet() || restoreCode();
       if (!cc) return toast('مفيش كود استرجاع على الجهاز ده', true);
       try {
@@ -12087,6 +12101,7 @@ var GM_XLSX = (function () {
       cloudRestore(($('#rcInput') || {}).value || ''); return;
     }
     if (a === 'backup') {
+      if (!isOwner()) return toast('النسخ الاحتياطي والاسترجاع للمالك بس', true);
       /* النسخة بقت ملف موقّع: علامة البرنامج + الإصدار + عدد كل حاجة + بصمة sha256 */
       var src = hidePrices() ? sanitize(db) : db;
       var ex = (typeof BACKUP !== 'undefined') ? BACKUP.exportBook(src, { label: 'نسخة يدوية', by: (SESSION && (SESSION.name || SESSION.user)) || '' }) : { error: 'موديول النسخ الاحتياطي مش محمّل' };
@@ -12242,11 +12257,13 @@ var GM_XLSX = (function () {
       render(); return;
     }
     if (a === 'syncNow') {
+      if (!isOwner()) return toast('المزامنة للمالك بس', true);
       toast('بنجرّب المزامنة…'); syncStart();
       setTimeout(function () { if (location.hash === '#/settings') render(); }, 3000);
       return;
     }
     if (a === 'demo') {
+      if (!isOwner()) return toast('البيانات التجريبية للمالك بس', true);
       if (db.items.length || db.docs.length) return toast('البيانات مش فاضية. امسح الأول.', true);
       seedDemo(); save(); render(); toast('تم تحميل بيانات تجريبية');
     }
@@ -12416,6 +12433,7 @@ var GM_XLSX = (function () {
       rd.readAsText(f);
     }
     if (e.target.id === 'empFile' && e.target.files[0]) {
+      if (!isOwner()) { e.target.value = ''; return toast('استيراد شغل موظف للمالك بس', true); }
       var ef = e.target.files[0], er = new FileReader();
       er.onload = function () {
         try {
