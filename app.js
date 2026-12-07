@@ -490,7 +490,7 @@
   function itemsScreen(cat) {
     var list = db.items.filter(function (i) { return (i.cat || 'product') === cat; });
     var hp = hidePrices();
-    var head = '<th class="m-hide">الكود</th><th>الصنف</th><th>الرصيد</th><th class="m-hide">محجوز</th><th>متاح</th>' +
+    var head = '<th class="m-hide">الكود</th><th style="width:100%">الصنف</th><th>الرصيد</th><th class="m-hide">محجوز</th><th>متاح</th>' +
       (hp ? '' : '<th>سعر الشراء</th><th>سعر البيع</th><th class="m-hide">متوسط التكلفة</th><th>القيمة</th>') + '<th></th>';
     var rows = list.map(function (i) {
       var isSet = GM.isSet(i);
@@ -499,16 +499,18 @@
       var r = isSet ? GM.setReserved(db, i.id) : GM.reserved(db, i.id);
       var c = isSet ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
       var leftTxt = isSet && !rawSets ? GM.setLeftover(db, i.id).map(function (x) { return GM.fmt(x.qty) + ' ' + esc(x.name); }).join(' + ') : '';
-      var recipeTxt = isSet ? ' <span class="muted" style="font-size:11.5px">(' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + ')' + (leftTxt ? ' · فاضل ' + leftTxt : '') + '</span>' : '';
+      var subStyle = 'display:block;font-size:10.5px;color:var(--muted);line-height:1.45';
+      var recipeTxt = isSet ? '<span style="' + subStyle + '">' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + '</span>' + (leftTxt ? '<span style="' + subStyle + '">فاضل: ' + leftTxt + '</span>' : '') : '';
       return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
         '<td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
-        (hp ? '' : '<td>' + (isSet ? GM.fmt(GM.setRecipeBuy(db, i.id)) + ' <span class="muted" style="font-size:11px">(وصفة)</span>' : GM.fmt(i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? ' <span class="muted" style="font-size:11px">(من المكونات)</span>' : (isSet ? ' <span class="muted" style="font-size:11px">(ثابت)</span>' : '')) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
-        '<td class="row-act"><button class="btn sm primary only-mobile" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
+        (hp ? '' : '<td>' + (isSet ? GM.fmt(GM.setRecipeBuy(db, i.id)) + '<span class="muted" style="font-size:10.5px">*</span>' : GM.fmt(i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? '<span class="muted" style="font-size:10.5px">*</span>' : '') + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
+        '<td class="row-act"><button class="btn sm primary only-mobile" style="padding:6px 7px" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
-    return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + list.length + ' صنف</p></div>' +
+      var setNote = (!hp && list.some(function (i) { return GM.isSet(i); })) ? '<p class="muted" style="font-size:10.5px;line-height:1.6;margin:0;padding:8px 12px 10px;border-top:1px solid hsl(214 18% 94%)">* الطقم: سعر الشراء = مجموع أسعار شراء مكوناته، وسعر البيع محسوب من مكوناته (إلا لو حطيت له سعر ثابت).</p>' : '';
+      return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + list.length + ' صنف</p></div>' +
       '<div class="qa"><button class="btn primary" data-act="newItem' + (cat === 'consumable' ? 'C' : '') + '">+ صنف</button>' + (cat === 'consumable' ? '' : '<button class="btn" data-act="newSet">+ طقم</button>') + '</div></div>' +
-      '<div class="card">' + (list.length ? '<table class="tbl"><thead><tr>' + head + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>'
+      '<div class="card">' + (list.length ? '<table class="tbl"><thead><tr>' + head + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>' + setNote
         : '<p class="empty">مفيش أصناف هنا. اضغط «+ صنف».</p>') + '</div>';
   }
   R.partners = function () {
