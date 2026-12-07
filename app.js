@@ -1857,6 +1857,7 @@ var GM_XLSX = (function () {
     var B = function (n) { return { v: Number(n) || 0, t: 'nb' }; };
     var X = function (v) { return { v: v == null ? '' : v, t: 's' }; };
     var pn = function (id) { return partner(id).name; };
+    var plain = function (v) { return String(v == null ? '' : v).replace(/<[^>]+>/g, '').trim(); };
     var k = GM.kpis(db, db.meta.startDate, '9999-12-31');
     var S = [];
     var filt = function (rows, cols) { return 'A1:' + String.fromCharCode(64 + cols) + rows; };
@@ -1890,22 +1891,37 @@ var GM_XLSX = (function () {
       return { name: name, widths: head.map(function (h, i) { return i === 0 ? 14 : (i === 1 ? 13 : 20); }), rows: rows, freeze: 1, filter: 'A1:' + String.fromCharCode(64 + cols) + (rows.length - 1) };
     }
     S.push(docSheet('أوامر البيع', ['sale'], ['الرقم', 'التاريخ', 'العميل', 'الإجمالي', 'الحالة'], function (d) {
-      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(statusLabel(d))];
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(plain(statusLabel(d)))];
     }, 3));
     S.push(docSheet('عروض الأسعار', ['quotation'], ['الرقم', 'التاريخ', 'العميل', 'الإجمالي', 'الحالة'], function (d) {
-      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(statusLabel(d))];
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(plain(statusLabel(d)))];
     }, 3));
     S.push(docSheet('التسليمات', ['delivery'], ['الرقم', 'التاريخ', 'العميل', 'أمر البيع', 'الإجمالي'], function (d) {
       return [X(d.no), D(d.date), X(pn(d.partnerId)), X(d.ref || ''), N(GM.docTotal(d))];
     }, 4));
-    S.push(docSheet('الفواتير', ['invoice'], ['الرقم', 'التاريخ', 'العميل', 'الإجمالي', 'الحالة'], function (d) {
-      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(statusLabel(d))];
-    }, 3));
-    S.push(docSheet('المرتجعات', ['ret'], ['الرقم', 'التاريخ', 'النوع', 'الطرف', 'الإجمالي'], function (d) {
-      return [X(d.no), D(d.date), X(d.dir === 'in' ? 'وارد' : 'صادر'), X(pn(d.partnerId)), N(GM.docTotal(d))];
-    }, 4));
+    /* الفواتير والمرتجعات: الضريبة مفصولة عن الصافي، زي ما هي على الشاشة */
+    function taxSheet(name, kind) {
+      var rows = [H(kind === 'invoice' ? ['الرقم', 'التاريخ', 'العميل', 'قبل الضريبة', 'الضريبة', 'الإجمالي', 'الرقم الضريبي', 'الحالة'] : ['الرقم', 'التاريخ', 'النوع', 'الطرف', 'قبل الضريبة', 'الضريبة', 'الإجمالي'])];
+      var list = db.docs.filter(function (d) { return d.kind === kind; }).slice().reverse();
+      list.forEach(function (d) {
+        if (kind === 'invoice') rows.push([X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.netTotal(d)), N(d.taxAmt || 0), N(GM.docTotal(d)), X(d.taxRegNo || ''), X(plain(statusLabel(d)))]);
+        else rows.push([X(d.no), D(d.date), X(d.dir === 'in' ? 'وارد' : 'صادر'), X(pn(d.partnerId)), N(GM.netTotal(d)), N(d.taxAmt || 0), N(GM.docTotal(d))]);
+      });
+      var tot = [{ v: 'الإجمالي', t: 'hn' }];
+      var pad = kind === 'invoice' ? 3 : 4;
+      for (var i = 1; i < pad; i++) tot.push('');
+      tot.push(B(list.reduce(function (t, d) { return t + GM.netTotal(d); }, 0)));
+      tot.push(B(list.reduce(function (t, d) { return t + (Number(d.taxAmt) || 0); }, 0)));
+      tot.push(B(list.reduce(function (t, d) { return t + GM.docTotal(d); }, 0)));
+      if (kind === 'invoice') { tot.push(''); tot.push(''); }
+      rows.push(tot);
+      var cols = rows[0].length;
+      return { name: name, widths: [14, 13, 24, 14, 12, 14, 16, 14].slice(0, cols), rows: rows, freeze: 1, filter: 'A1:' + String.fromCharCode(64 + cols) + (rows.length - 1) };
+    }
+    S.push(taxSheet('الفواتير', 'invoice'));
+    S.push(taxSheet('المرتجعات', 'ret'));
     S.push(docSheet('أوامر الشراء', ['purchase'], ['الرقم', 'التاريخ', 'المورد', 'الإجمالي', 'الحالة'], function (d) {
-      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(statusLabel(d))];
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(plain(statusLabel(d)))];
     }, 3));
     S.push(docSheet('إذن الاستلام', ['grn'], ['الرقم', 'التاريخ', 'المورد', 'أمر الشراء', 'الإجمالي'], function (d) {
       return [X(d.no), D(d.date), X(pn(d.partnerId)), X(d.ref || ''), N(GM.docTotal(d))];
@@ -1922,17 +1938,23 @@ var GM_XLSX = (function () {
 
     /* المنتجات / المستهلكات — نفس أعمدة شاشة الأصناف */
     function itemsSheet(name, cat) {
-      var rows = [H(['الكود', 'الصنف', 'الرصيد', 'محجوز', 'متاح', 'سعر الشراء', 'سعر البيع', 'متوسط التكلفة', 'القيمة'])];
+      var rows = [H(['الكود', 'الصنف', 'الوحدة الأساسية', 'وحدات تانية', 'الرصيد', 'محجوز', 'متاح', 'سعر الشراء', 'سعر البيع', 'متوسط التكلفة (FIFO)', 'تكلفتي', 'الفرق', 'القيمة'])];
       var rawSets = !!GM.settingsOf(db).decSets;
       db.items.filter(function (i) { return (i.cat || 'product') === cat; }).forEach(function (i) {
         var isS = GM.isSet(i);
         var ph = isS ? (rawSets ? GM.setPhysical(db, i.id) : GM.setWhole(db, i.id)) : GM.physical(db, i.id);
         var rs = isS ? GM.setReserved(db, i.id) : GM.reserved(db, i.id);
         var c = isS ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
-        rows.push([X(i.code || ''), X(i.name), N(ph), N(rs), N(ph - rs), N(i.buy || 0), N(i.price || 0), N(c), N(ph * c)]);
+        var extra = (i.units || []).map(function (u) { return u.name + ' = ' + GM.fmt(u.per) + (u.use === 'buy' ? ' (شراء)' : (u.use === 'sell' ? ' (بيع)' : '')); }).join('، ');
+        var mine = (i.costRows || []).reduce(function (t, r) { return t + (Number(r.amount) || 0); }, 0);
+        var hasMine = (i.costRows || []).length > 0;
+        rows.push([X(i.code || ''), X(i.name), X(isS ? '' : (i.unit || '')), X(extra), N(ph), N(rs), N(ph - rs), N(i.buy || 0), N(i.price || 0), N(c), hasMine ? N(mine) : X('—'), hasMine ? N(mine - c) : X('—'), N(ph * c)]);
       });
-      rows.push([{ v: 'الإجمالي', t: 'hn' }, '', '', '', '', '', '', '', B(db.items.filter(function (i) { return (i.cat || 'product') === cat; }).reduce(function (s, i) { return s + GM.physical(db, i.id) * GM.avgCost(db, i.id); }, 0))]);
-      return { name: name, widths: [12, 30, 10, 10, 10, 12, 12, 14, 14], rows: rows, freeze: 1, filter: 'A1:I' + (rows.length - 1) };
+      var totRow = [{ v: 'الإجمالي', t: 'hn' }];
+      for (var z = 1; z < 12; z++) totRow.push('');
+      totRow.push(B(db.items.filter(function (i) { return (i.cat || 'product') === cat; }).reduce(function (s, i) { return s + GM.physical(db, i.id) * GM.avgCost(db, i.id); }, 0)));
+      rows.push(totRow);
+      return { name: name, widths: [12, 30, 14, 26, 10, 10, 10, 12, 12, 16, 12, 12, 14], rows: rows, freeze: 1, filter: 'A1:M' + (rows.length - 1) };
     }
     S.push(itemsSheet('المنتجات', 'product'));
     S.push(itemsSheet('المستهلكات', 'consumable'));
@@ -2008,6 +2030,45 @@ var GM_XLSX = (function () {
     });
     if (!pa.length) pa.push([{ v: 'مفيش حسابات شركاء', t: 'tb' }]);
     S.push({ name: 'حساب الشريك', widths: [14, 28, 14, 14, 14, 14], rows: pa, freeze: 0, filter: null });
+
+    /* بنود المستندات: الوحدة والمعامل والضريبة لكل بند */
+    var ln = [H(['المستند', 'النوع', 'التاريخ', 'الصنف', 'وحدة البند', 'الكمية', 'الكمية بالمخزون', 'السعر', 'الإجمالي', 'ضريبة %', 'الضريبة'])];
+    db.docs.slice().reverse().forEach(function (d) {
+      (d.lines || []).forEach(function (l) {
+        if (!l.itemId) return;
+        var f = GM.lineFactor(db, l), q = Number(l.qty) || 0;
+        ln.push([X(d.no), X(KIND[d.kind] ? KIND[d.kind].label : d.kind), D(d.date), X(item(l.itemId).name),
+          X(GM.lineUnit(db, l) || ''), N(q), N(q * f), N(l.price), N(q * (Number(l.price) || 0)), N(l.taxRate || 0), N(l.taxAmt || 0)]);
+      });
+    });
+    S.push({ name: 'بنود المستندات', widths: [14, 16, 13, 28, 12, 10, 14, 12, 14, 10, 12], rows: ln, freeze: 1, filter: 'A1:K' + ln.length });
+
+    /* التكلفة الحقيقية: رقم المخزون ورقمه هو، جنب بعض */
+    var tc = [H(['الصنف', 'الوحدة', 'الرصيد', 'متوسط التكلفة (FIFO)', 'تكلفتي', 'الفرق', 'سعر البيع', 'هامش على FIFO %', 'هامش على تكلفتي %', 'قيمة المخزون'])];
+    db.items.forEach(function (i) {
+      var isS2 = GM.isSet(i);
+      var q2 = isS2 ? GM.setPhysical(db, i.id) : GM.physical(db, i.id);
+      var c2 = isS2 ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
+      var m2 = (i.costRows || []).reduce(function (t, r) { return t + (Number(r.amount) || 0); }, 0);
+      var hm = (i.costRows || []).length > 0;
+      var pr2 = GM.priceFor(db, i.id, '', 'sale');
+      tc.push([X(i.name), X(isS2 ? '' : (i.unit || '')), N(q2), N(c2), hm ? N(m2) : X('—'), hm ? N(m2 - c2) : X('—'), N(pr2),
+        pr2 ? N((pr2 - c2) / pr2 * 100) : X('—'), (hm && pr2) ? N((pr2 - m2) / pr2 * 100) : X('—'), N(q2 * c2)]);
+    });
+    S.push({ name: 'التكلفة الحقيقية', widths: [28, 12, 10, 18, 12, 12, 12, 16, 16, 14], rows: tc, freeze: 1, filter: 'A1:J' + tc.length });
+
+    /* غنيم AI: نفس سطور الشاشة، كل سطر ومصدره */
+    var ai = [[{ v: 'غنيم AI — قراءة الكتب', t: 'ttl' }], [{ v: 'من غير إنترنت ومن غير أي خدمة برة. كل سطر مكتوب جنبه الرقم اللي جاله منه.', t: 'tb' }], []];
+    insightSections().forEach(function (x) {
+      ai.push([{ v: x.title, t: 'tb' }]);
+      if (x.note) ai.push([{ v: x.note, t: 'tb' }]);
+      if (!x.lines.length) ai.push([{ v: x.empty, t: 'tb' }]);
+      x.lines.forEach(function (l) {
+        ai.push([X(String(l.t).replace(/<[^>]+>/g, '')), X(String(l.s).replace(/<[^>]+>/g, ''))]);
+      });
+      ai.push([]);
+    });
+    S.push({ name: 'غنيم AI', widths: [60, 44], rows: ai, freeze: 0, filter: null });
     return S;
   }
   function accName(id) { var a = (db.accounts || []).filter(function (x) { return x.id === id; })[0]; return a ? a.name : '—'; }
@@ -2025,7 +2086,7 @@ var GM_XLSX = (function () {
     } catch (e) { toast('تعذر تجهيز ملف إكسل: ' + (e && e.message ? e.message : ''), true); }
   }
   /* ---------- غنيم AI: قراءة كتبه بقواعد على بياناته، من غير إنترنت ولا خدمة برة ---------- */
-  R.insights = function () {
+  function insightSections() {
     var hp = hidePrices();
     var today = GM.today();
     var monthStart = today.slice(0, 8) + '01';
@@ -2150,6 +2211,10 @@ var GM_XLSX = (function () {
         { t: top.length ? 'أكتر أصناف بتجيب ربح في الفترة: ' + top.map(function (x) { return esc(x.name) + ' ' + GM.money(x.gp); }).join(' — ') : 'مفيش فواتير في الشهر ده لسه', s: 'ربح كل صنف = الكمية × (سعر البيع − تكلفتها وقت التسليم)' }
       ], '');
 
+    return sec;
+  }
+  R.insights = function () {
+    var sec = insightSections();
     var totalLines = sec.reduce(function (t, x) { return t + x.lines.length; }, 0);
     var cards = sec.map(function (x) {
       return '<div class="card" style="margin-bottom:10px"><div class="card-h"><h3>' + esc(x.title) + '</h3><span class="muted" style="font-size:11.5px">' + x.lines.length + '</span></div>' +
