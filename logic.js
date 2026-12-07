@@ -713,21 +713,27 @@ var GM = (function () {
     if (data.fromWh === data.toWh) return { error: 'المخزن نفسه' };
     var shortT = shortOf(db, componentNeed(db, data.lines), data.fromWh);
     if (shortT) return { error: 'الرصيد غير كافي: ' + shortT.name + ' — على المخزن ' + fmt(shortT.have) + '، المطلوب ' + fmt(shortT.need) };
-    var d = { id: uid('d'), kind: 'transfer', no: nextNo(db, 'TR'), date: data.date || today(), fromWh: data.fromWh, toWh: data.toWh, lines: normLines(data.lines), status: 'posted' };
+    var d = { id: uid('d'), kind: 'transfer', no: nextNo(db, 'TR'), date: data.date || today(), fromWh: data.fromWh, toWh: data.toWh, lines: normLines(data.lines), status: 'posted', totalCost: 0 };
     db.docs.push(d);
     /* التحويل مابيغيّرش قيمة المخزون: البضاعة بتطلع بتكلفة لوطاتها اللي طالعة فعلاً،
-       وبتنزل بنفس اللوطات دي بالظبط. لو رجعت تاني، بترجع بنفس قيمتها. */
+       وبتنزل بنفس اللوطات دي بالظبط. لو رجعت تاني، بترجع بنفس قيمتها.
+       والتكلفة دي بتتسجل على المستند نفسه عشان تبان في التفاصيل والطباعة. */
     d.lines.forEach(function (l) {
+      var lineCost = 0;
       expandQty(db, l.itemId, baseQty(db, l)).forEach(function (e) {
         var fp = fifoPortions(db, e.itemId, e.qty);
         var unit = e.qty > 0 ? r2(fp.total / e.qty) : 0;
+        lineCost += Number(fp.total) || 0;
         addMove(db, { itemId: e.itemId, whId: d.fromWh, qty: -e.qty, cost: unit, kind: 'transfer-out', docId: d.id, docNo: d.no });
         fp.portions.forEach(function (pt) {
           addMove(db, { itemId: e.itemId, whId: d.toWh, qty: pt.qty, cost: pt.cost, kind: 'transfer-in', docId: d.id, docNo: d.no });
         });
       });
+      l.cost = r2(lineCost);
+      l.unitCost = (Number(l.qty) || 0) > 0 ? r2(lineCost / Number(l.qty)) : 0;
+      d.totalCost = r2((Number(d.totalCost) || 0) + lineCost);
     });
-    log(db, 'تحويل مخزون', d.no); return { ok: d };
+    log(db, 'تحويل مخزون', d.no + ' — قيمة ' + money(d.totalCost)); return { ok: d };
   }
   /* ---------- نقل بضاعة بين شركتين بتكلفتها ----------
      البضاعة بتطلع من شركة بتكلفتها الفعلية من لوطات المخزون (FIFO)، وبتدخل الشركة التانية

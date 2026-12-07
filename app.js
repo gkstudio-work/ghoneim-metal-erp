@@ -1382,6 +1382,23 @@ var GM_XLSX = (function () {
       if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
       return;
     }
+    if (d.kind === 'transfer') {
+      var tc = Number(d.totalCost) || 0;
+      var trows = (d.lines || []).map(function (l) {
+        var it = item(l.itemId);
+        return '<tr><td>' + esc(it ? it.name : '—') + '</td><td>' + GM.fmt(l.qty) + (GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.unitCost)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.cost)) + '</td></tr>';
+      }).join('');
+      var tbody = '<div class="doc-meta"><div><span>النوع</span><b>تحويل بين المخازن</b></div><div><span>التاريخ</span><b>' + d.date + '</b></div>' +
+        '<div><span>من</span><b>' + esc(whName(d.fromWh)) + '</b></div><div><span>إلى</span><b>' + esc(whName(d.toWh)) + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div></div>' +
+        '<table class="tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>تكلفة الوحدة</th><th>القيمة</th></tr></thead><tbody>' + trows + '</tbody></table>' +
+        '<div class="tot">قيمة البضاعة المنقولة بتكلفتها: <b>' + (hpV ? '•••' : GM.money(tc)) + '</b></div>' +
+        '<p class="muted">التحويل مابيغيّرش قيمة المخزون — البضاعة بتطلع بتكلفة لوطاتها وبتنزل بنفس التكلفة.</p>' +
+        (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
+      openModal(d.no, tbody, '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' + (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>'), true);
+      if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
+      if ($('#dPrint')) $('#dPrint').onclick = function () { closeModal(); printDoc(d); };
+      return;
+    }
     var lines = (d.lines || []).map(function (l) {
       return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + (GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '') + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.price)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.qty * l.price)) + '</td></tr>';
     }).join('');
@@ -1506,6 +1523,21 @@ var GM_XLSX = (function () {
         '<table class="p-tbl"><thead><tr><th>البيان</th><th>القسم</th><th>يُخصم من</th><th>المبلغ</th></tr></thead><tbody>' +
         '<tr><td>' + esc(d.note || '—') + '</td><td>' + esc(GM.expCatName(db, d)) + '</td><td>' + esc(eAcc || '—') + '</td><td>' + GM.money(GM.docTotal(d)) + '</td></tr>' +
         '</tbody></table><div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>';
+      document.body.classList.add('printing');
+      setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
+      return;
+    }
+    if (d.kind === 'transfer') {
+      var tcp = Number(d.totalCost) || 0;
+      var tprow = (d.lines || []).map(function (l) {
+        var it = item(l.itemId);
+        return '<tr><td>' + esc(it ? it.name : '—') + '</td><td>' + GM.fmt(l.qty) + (GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '') + '</td><td>' + GM.fmt(l.unitCost) + '</td><td>' + GM.fmt(l.cost) + '</td></tr>';
+      }).join('');
+      $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div>' +
+        '<div class="p-meta"><b>تحويل مخزون ' + esc(d.no) + '</b><br>التاريخ: ' + d.date + '<br>من: ' + esc(whName(d.fromWh)) + '<br>إلى: ' + esc(whName(d.toWh)) + '</div></div>' +
+        '<table class="p-tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>تكلفة الوحدة</th><th>القيمة</th></tr></thead><tbody>' + tprow + '</tbody></table>' +
+        '<div class="p-tot">قيمة البضاعة المنقولة بتكلفتها: ' + GM.money(tcp) + '</div>' +
+        '<p class="muted" style="font-size:11px">التحويل مابيغيّرش قيمة المخزون ولا بيعمل ربح.</p>';
       document.body.classList.add('printing');
       setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
       return;
