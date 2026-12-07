@@ -542,8 +542,9 @@
       '<div><span>الطرف</span><b>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div>' +
       (d.ref ? '<div><span>مرجع</span><b class="mono">' + esc(d.ref) + '</b></div>' : '') + '</div>' +
       '<table class="tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + lines + '</tbody></table>' +
-      '<div class="tot">الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
-      (d.kind === 'invoice' && !hidePrices() ? '<p class="muted">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></p>' : '') +
+      '<div class="tot">' +
+        (d.kind === 'invoice' && !hidePrices() ? '<div class="tot-sub">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></div>' : '') +
+        'الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
     var foot = '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +

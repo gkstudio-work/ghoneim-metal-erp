@@ -130,6 +130,8 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
 .lines select,.lines input{width:100%;font-family:inherit;font-size:13px;padding:7px 8px;border:1px solid var(--border);border-radius:8px}
 .tot{position:sticky;bottom:-16px;background:#fff;margin:10px -16px -16px;padding:12px 16px;border-top:1px solid var(--border);font-size:14px;color:var(--muted);z-index:2}
 .tot b{color:var(--fg);font-size:16px}
+.tot-sub{font-size:12px;color:var(--muted);margin-bottom:2px}
+.tot-sub b{font-size:13px;color:var(--fg)}
 .doc-meta{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px}
 .doc-meta div{background:hsl(210 24% 97%);border-radius:10px;padding:8px 10px}
 .doc-meta span{display:block;font-size:11px;color:var(--muted)}
@@ -1141,8 +1143,9 @@ if (typeof module !== 'undefined') module.exports = GM;
       '<div><span>الطرف</span><b>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div>' +
       (d.ref ? '<div><span>مرجع</span><b class="mono">' + esc(d.ref) + '</b></div>' : '') + '</div>' +
       '<table class="tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + lines + '</tbody></table>' +
-      '<div class="tot">الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
-      (d.kind === 'invoice' && !hidePrices() ? '<p class="muted">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></p>' : '') +
+      '<div class="tot">' +
+        (d.kind === 'invoice' && !hidePrices() ? '<div class="tot-sub">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></div>' : '') +
+        'الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
     var foot = '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +
