@@ -7,12 +7,12 @@ var PERM = (function () {
   var ROLES_ = (typeof module !== 'undefined' && module.exports) ? require('./roles.js')
     : (typeof ROLES !== 'undefined' ? ROLES : null);
 
-  /* أدوار البرنامج القديمة → الأدوار الرسمية التلاتة */
+  /* أدوار البرنامج القديمة → الأدوار الرسمية.
+     قاعدة الأمان: أي دور مش في الجدول بيتحوّل لأقل صلاحية ممكنة، مش لأقرب دور.
+     «قراءة فقط» و«شريك» مش بيتحوّلوا لمحاسب — لأن المحاسب ممكن يكون بصلاحيات كاملة. */
   var MAP = {
     admin: 'admin',
     accountant: 'accountant',
-    viewer: 'accountant',
-    partner: 'accountant',
     store: 'employee',
     sales: 'employee',
     dataentry: 'employee'
@@ -24,7 +24,16 @@ var PERM = (function () {
     income: 'partnerShare', receipt: 'collection', payment: 'supplierPayment', cheque: 'cheque'
   };
 
-  function canon(roleKey) { return MAP[roleKey] || 'employee'; }
+  function canon(roleKey) {
+    if (MAP[roleKey]) return MAP[roleKey];
+    /* لو المصفوفة بقى فيها دور قراءة فقط رسمي، «قراءة فقط» و«شريك» يروحوا له.
+       غير كده: أقل صلاحية (موظف) — مفيش ترقية تلقائية لأي دور تاني. */
+    if (roleKey === 'viewer' || roleKey === 'partner') {
+      if (ROLES_ && ROLES_.ROLE && ROLES_.ROLE.VIEWER) return ROLES_.ROLE.VIEWER;
+      return 'employee';
+    }
+    return 'employee';
+  }
   function can(roleKey, action, entity) {
     if (!ROLES_) return true;
     return ROLES_.can(canon(roleKey), action, entity);

@@ -13,7 +13,10 @@ console.log('1) تحويل أدوار البرنامج للثلاثة');
   ok(PERM.canon('accountant') === 'accountant', 'المحاسب → accountant');
   ok(PERM.canon('store') === 'employee', 'المخزن → employee');
   ok(PERM.canon('dataentry') === 'employee', 'إدخال بيانات → employee');
-  ok(PERM.canon('viewer') === 'accountant', 'قراءة فقط → accountant');
+  ok(PERM.canon('viewer') === 'employee' || PERM.canon('viewer') === 'viewer', 'قراءة فقط مابيتحولش لمحاسب', PERM.canon('viewer'));
+  ok(PERM.canOnDoc('viewer', 'add', 'invoice') === false, 'قراءة فقط مايعملش فاتورة');
+  ok(PERM.canOnDoc('partner', 'delete', 'invoice') === false, 'الشريك مايمسحش فاتورة');
+  ok(PERM.canOnDoc('viewer', 'edit', 'grn') === false, 'قراءة فقط مايعدّلش استلام');
   ok(PERM.canon('حاجة غريبة') === 'employee', 'دور مش معروف → أقل صلاحية (fail closed)');
 }
 
