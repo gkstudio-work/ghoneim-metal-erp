@@ -643,9 +643,12 @@ var GM_XLSX = (function () {
     var opts = partnerKind === 'supplier' ? suppOptions() : custOptions();
     if (!opts.length) { toast('أضف ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' أول', true); return; }
     if (!db.items.length) { toast('أضف صنف أول', true); return; }
-    function blank(i) { return { itemId: i.id, qty: 1, pieces: 0, type: '', price: hidePrices() ? 0 : GM.priceFor(db, i.id, '', kind, $('#dPartner') ? $('#dPartner').value : '') }; }
+    function blank(i) {
+      var du = GM.defaultUnit(db, i.id, kind);
+      return { itemId: i.id, qty: 1, pieces: 0, type: '', unitName: du.name, factor: du.per, price: hidePrices() ? 0 : GM.priceFor(db, i.id, '', kind, $('#dPartner') ? $('#dPartner').value : '') * du.per };
+    }
     var lines = existing
-      ? existing.lines.map(function (l) { return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: l.pieces || 0, type: l.type || '', price: l.price, manual: true }; })
+      ? existing.lines.map(function (l) { return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: l.pieces || 0, type: l.type || '', unitName: l.unitName || '', factor: GM.lineFactor(db, l), price: l.price, manual: true }; })
       : [blank(db.items[0])];
     var html = '<label class="fld"><span>' + (partnerKind === 'supplier' ? 'المورد' : 'العميل') + '</span><select id="dPartner">' +
       opts.map(function (o) { return '<option value="' + o.value + '"' + (existing && existing.partnerId === o.value ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select></label>' +
@@ -671,7 +674,13 @@ var GM_XLSX = (function () {
         row.innerHTML = '<div class="cell item"><span class="lb">الصنف</span><select data-i="' + idx + '" class="li">' + db.items.map(function (i) {
           return '<option value="' + i.id + '"' + (i.id === l.itemId ? ' selected' : '') + '>' + esc(i.name) + '</option>';
         }).join('') + '</select></div>' +
-          '<div class="cell"><span class="lb">الكمية</span><input data-i="' + idx + '" class="lq" type="number" min="0" step="0.01" value="' + l.qty + '"></div>' +
+          '<div class="cell"><span class="lb">الكمية</span><input data-i="' + idx + '" class="lq" type="number" min="0" step="0.01" value="' + l.qty + '">' +
+            (GM.unitsOf(db.items.find(function (x) { return x.id === l.itemId; })).length > 1
+              ? '<select data-i="' + idx + '" class="lu" style="width:100%;margin-top:4px;padding:3px 4px;border:1px solid var(--border);border-radius:7px;font-family:inherit;font-size:11.5px;background:#fff">' +
+                GM.unitsOf(db.items.find(function (x) { return x.id === l.itemId; })).map(function (u) { return '<option value="' + esc(u.name) + '" data-per="' + u.per + '"' + ((l.unitName || '') === u.name ? ' selected' : '') + '>' + esc(u.name) + '</option>'; }).join('') +
+                '</select>'
+              : '<div class="muted" style="font-size:11px;margin-top:3px">' + esc((db.items.find(function (x) { return x.id === l.itemId; }) || {}).unit || '') + '</div>') +
+            '</div>' +
           '<div class="cell"><span class="lb">عدد القطع</span><input data-i="' + idx + '" class="lpc" type="number" min="0" step="1" value="' + (l.pieces || 0) + '"></div>' +
           '<div class="cell"><span class="lb">النوع</span><select data-i="' + idx + '" class="lt"><option value="">—</option>' +
             GM.typesOf(db.items.find(function (x) { return x.id === l.itemId; })).map(function (t) { return '<option value="' + esc(t.name) + '"' + (l.type === t.name ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select></div>' +
@@ -680,10 +689,19 @@ var GM_XLSX = (function () {
           '<button class="icon-btn" data-del="' + idx + '">&#10005;</button>';
         box.appendChild(row);
       });
-      box.querySelectorAll('.li').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.itemId = s.value; l.manual = false; l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind, $('#dPartner') ? $('#dPartner').value : ''); draw(); }; });
+      box.querySelectorAll('.li').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.itemId = s.value; l.manual = false; var du = GM.defaultUnit(db, l.itemId, kind); l.unitName = du.name; l.factor = du.per; l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind, $('#dPartner') ? $('#dPartner').value : '') * du.per; draw(); }; });
       box.querySelectorAll('.lq').forEach(function (s) { var h = function () { lines[+s.dataset.i].qty = Number(s.value) || 0; total(); }; s.onchange = h; s.oninput = h; });
       box.querySelectorAll('.lpc').forEach(function (s) { s.onchange = function () { lines[+s.dataset.i].pieces = Number(s.value) || 0; }; });
-      box.querySelectorAll('.lt').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.type = s.value; if (!l.manual) { l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind, $('#dPartner') ? $('#dPartner').value : ''); draw(); } }; });
+      box.querySelectorAll('.lu').forEach(function (s) {
+        s.onchange = function () {
+          var l = lines[+s.dataset.i];
+          var it = db.items.find(function (x) { return x.id === l.itemId; });
+          l.unitName = s.value; l.factor = GM.factorFor(it, s.value);
+          if (!l.manual && !hidePrices()) l.price = GM.priceFor(db, l.itemId, l.type, kind, $('#dPartner') ? $('#dPartner').value : '') * l.factor;
+          draw();
+        };
+      });
+      box.querySelectorAll('.lt').forEach(function (s) { s.onchange = function () { var l = lines[+s.dataset.i]; l.type = s.value; if (!l.manual) { l.price = hidePrices() ? 0 : GM.priceFor(db, l.itemId, l.type, kind, $('#dPartner') ? $('#dPartner').value : '') * (Number(l.factor) || 1); draw(); } }; });
       box.querySelectorAll('.lp').forEach(function (s) { var h = function () { var l = lines[+s.dataset.i]; l.price = Number(s.value) || 0; l.manual = true; total(); }; s.onchange = h; s.oninput = h; });
       box.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () { if (lines.length > 1) { lines.splice(+b.dataset.del, 1); draw(); } }; });
       var ps = $('#dPartner');
@@ -691,7 +709,7 @@ var GM_XLSX = (function () {
         ps.dataset.bound = '1';
         ps.onchange = function () {
           if (hidePrices()) return;
-          lines.forEach(function (l) { if (!l.manual) l.price = GM.priceFor(db, l.itemId, l.type, kind, ps.value); });
+          lines.forEach(function (l) { if (!l.manual) l.price = GM.priceFor(db, l.itemId, l.type, kind, ps.value) * (Number(l.factor) || 1); });
           draw();
         };
       }
@@ -702,13 +720,20 @@ var GM_XLSX = (function () {
       document.querySelectorAll('#dLines .lsum').forEach(function (e) {
         var l = lines[+e.dataset.i]; if (!l) return;
         e.textContent = hidePrices() ? '•••' : GM.fmt(l.price) + ' × ' + GM.fmt(l.qty) + ' = ' + GM.fmt(l.price * l.qty);
+        var f = Number(l.factor) || 1, it = db.items.find(function (x) { return x.id === l.itemId; });
+        if (f !== 1 && it && !hidePrices()) {
+          var sp = document.createElement('div');
+          sp.className = 'muted'; sp.style.fontSize = '11px';
+          sp.textContent = '= ' + GM.fmt(l.qty * f) + ' ' + (it.unit || '') + ' في المخزون';
+          e.appendChild(sp);
+        }
       });
     }
     $('#dAdd').onclick = function () { var last = lines[lines.length - 1]; var it = db.items.find(function (i) { return i.id === (last && last.itemId); }) || db.items[0]; lines.push(blank(it)); draw(); };
     $('#dSave').onclick = function () {
       if (lockNow('dSave')) return;
       var keep = lines.filter(function (l) { return l.qty > 0; }).map(function (l) {
-        return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: Number(l.pieces) || 0, type: l.type || '', price: l.price };
+        return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: Number(l.pieces) || 0, type: l.type || '', price: l.price, unitName: l.unitName || '', factor: Number(l.factor) > 0 ? Number(l.factor) : 1 };
       });
       if (!keep.length) { toast('أضف كمية', true); return; }
       var data = { partnerId: $('#dPartner').value, date: $('#dDate').value || GM.today(), lines: keep };
@@ -745,7 +770,8 @@ var GM_XLSX = (function () {
     if (!rows.length) { toast(kind === 'invoice' ? 'مفيش كمية لسه ما اتفوترتش' : 'مفيش كمية متبقية', true); return; }
     var fields = rows.map(function (r) {
       var it = item(r.l.itemId);
-      return { name: 'q_' + r.l.id, label: it.name + (r.l.type ? ' — ' + r.l.type : '') + ' — المتبقي ' + GM.fmt(r.rem), type: 'number', step: '0.01', value: r.rem };
+      var un = GM.lineUnit(db, r.l);
+      return { name: 'q_' + r.l.id, label: it.name + (r.l.type ? ' — ' + r.l.type : '') + ' — المتبقي ' + GM.fmt(r.rem) + (un ? ' ' + un : ''), type: 'number', step: '0.01', value: r.rem };
     });
     var ttl = kind === 'receive' ? ('استلام ' + d.no) : (kind === 'deliver' ? ('تسليم ' + d.no) : ('فاتورة ' + d.no));
     formModal(ttl, fields, kind === 'invoice' ? 'إصدار الفاتورة' : 'تأكيد', function (data) {
@@ -1297,7 +1323,7 @@ var GM_XLSX = (function () {
       return;
     }
     var lines = (d.lines || []).map(function (l) {
-      return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.price)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.qty * l.price)) + '</td></tr>';
+      return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + (GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '') + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.price)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.qty * l.price)) + '</td></tr>';
     }).join('');
     var collected = GM.collectedFor(db, d);
     var payLine = (d.kind === 'invoice' || d.kind === 'grn' || d.kind === 'sale' || d.kind === 'purchase')
@@ -1412,8 +1438,9 @@ var GM_XLSX = (function () {
   function printDoc(d) {
     var hp = hidePrices();
     var rows = (d.lines || []).map(function (l) {
-      if (hp) return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td></tr>';
-      return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + GM.fmt(l.price) + '</td><td>' + GM.fmt(l.qty * l.price) + '</td></tr>';
+      var uTxt = GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '';
+      if (hp) return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + uTxt + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td></tr>';
+      return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + uTxt + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + GM.fmt(l.price) + '</td><td>' + GM.fmt(l.qty * l.price) + '</td></tr>';
     }).join('');
     $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div><div class="p-meta"><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + ' ' + esc(d.no) + '</b><br>التاريخ: ' + d.date + '<br>الطرف: ' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</div></div>' +
       '<table class="p-tbl"><thead><tr>' + (hp ? '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th>' : '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th>') + '</tr></thead><tbody>' + rows + '</tbody></table>' +
@@ -2553,6 +2580,7 @@ var GM_XLSX = (function () {
     var cats = listOf('cats', db.items.map(function (i) { return i.catName; }));
     var units = listOf('units', db.items.map(function (i) { return i.unit; }));
     var types = (it.types || []).map(function (t) { return { name: t.name || '', price: Number(t.price) || 0 }; });
+    var unitRows = (it.units || []).map(function (u) { return { name: u.name || '', per: Number(u.per) || 0, use: u.use || 'both' }; });
     var costRows = (it.costRows || []).map(function (r) { return { name: r.name || '', amount: Number(r.amount) || 0 }; });
     var settingsBox = '<div class="lvl-box" style="margin-top:8px"><b>إعدادات الصنف (كلها اختيارية)</b>' +
       '<div class="lvl-row"><span>مدة التوريد (أيام)</span><input id="itLead" type="number" min="0" step="1" value="' + (Number(it.lead) || '') + '" style="width:100px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px"></div>' +
@@ -2577,8 +2605,12 @@ var GM_XLSX = (function () {
       '<div id="itCust"></div><button class="btn ghost sm" id="itCustAdd" style="margin-top:8px">+ عميل</button></div>');
     var html = '<label class="fld"><span>الاسم</span><input id="itName" value="' + esc(it.name || '') + '"></label>' +
       '<label class="fld"><span>الكود</span><input id="itCode" value="' + esc(it.code || '') + '"></label>' +
-      '<label class="fld"><span>الوحدة</span><input id="itUnit" list="itUnitsL" value="' + esc(it.unit || '') + '"></label>' +
+      '<label class="fld"><span>الوحدة الأساسية (المخزون بيتحسب بيها)</span><input id="itUnit" list="itUnitsL" value="' + esc(it.unit || '') + '"></label>' +
       '<datalist id="itUnitsL">' + units.map(function (u) { return '<option value="' + esc(u) + '"></option>'; }).join('') + '</datalist>' +
+      '<div class="lvl-box" style="margin-top:8px"><b>وحدات تانية لنفس الصنف (بتشتري بوحدة وبتيبيع بوحدة)</b>' +
+      '<div class="muted" style="font-size:11px;margin:0 0 5px">الاسم — الواحدة = كام من الأساسية — شراء ولا بيع</div>' +
+      '<div id="itUnitsBox"></div><button class="btn ghost sm" id="itUnitAdd" style="margin-top:8px">+ وحدة</button>' +
+      '<p class="muted" style="font-size:11px;margin:8px 0 0">المخزون بيفضل رقم واحد بالوحدة الأساسية. «الواحدة = كام» يعني الوحدة الواحدة بتساوي كام من الوحدة الأساسية.</p></div>' +
       '<label class="fld"><span>التصنيف</span><input id="itCat" list="itCatsL" value="' + esc(it.catName || '') + '"></label>' +
       '<datalist id="itCatsL">' + cats.map(function (c) { return '<option value="' + esc(c) + '"></option>'; }).join('') + '</datalist>' +
       (hp ? '' : '<label class="fld"><span>سعر الشراء</span><input id="itBuy" type="number" step="0.01" value="' + (Number(it.buy) || 0) + '"></label>' +
@@ -2604,6 +2636,25 @@ var GM_XLSX = (function () {
     }
     drawTypes();
     if ($('#itTypeAdd')) $('#itTypeAdd').onclick = function () { types.push({ name: '', price: 0 }); drawTypes(); };
+    function drawUnits() {
+      var box = $('#itUnitsBox'); if (!box) return;
+      box.innerHTML = '';
+      unitRows.forEach(function (u, i) {
+        var row = el('div', 'lvl-row');
+        row.innerHTML = '<input data-i="' + i + '" class="un" placeholder="اسم الوحدة (كيس، لفة، قطعة)" value="' + esc(u.name) + '" style="flex:1;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px">' +
+          '<input data-i="' + i + '" class="up" type="number" min="0" step="0.0001" placeholder="الواحدة = كام" value="' + (u.per || '') + '" style="width:92px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px">' +
+          '<select data-i="' + i + '" class="uu" style="width:86px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px;background:#fff">' +
+          [['both', 'شراء وبيع'], ['buy', 'شراء'], ['sell', 'بيع']].map(function (o) { return '<option value="' + o[0] + '"' + (u.use === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+          '<button class="icon-btn" data-delu="' + i + '">&#10005;</button>';
+        box.appendChild(row);
+      });
+      box.querySelectorAll('.un').forEach(function (x) { x.oninput = function () { unitRows[+x.dataset.i].name = x.value; }; });
+      box.querySelectorAll('.up').forEach(function (x) { x.oninput = function () { unitRows[+x.dataset.i].per = Number(x.value) || 0; }; });
+      box.querySelectorAll('.uu').forEach(function (x) { x.onchange = function () { unitRows[+x.dataset.i].use = x.value; }; });
+      box.querySelectorAll('[data-delu]').forEach(function (b) { b.onclick = function () { unitRows.splice(+b.dataset.delu, 1); drawUnits(); }; });
+    }
+    drawUnits();
+    if ($('#itUnitAdd')) $('#itUnitAdd').onclick = function () { unitRows.push({ name: '', per: 0, use: 'both' }); drawUnits(); };
     function drawCosts() {
       var box = $('#itCosts'); if (!box) return;
       box.innerHTML = '';
@@ -2666,6 +2717,7 @@ var GM_XLSX = (function () {
         patch.vendors = vendors.filter(function (r) { return r.partnerId; }).map(function (r) { return { partnerId: r.partnerId, price: Number(r.price) || 0 }; });
         patch.customers = custs.filter(function (r) { return r.partnerId; }).map(function (r) { return { partnerId: r.partnerId, price: Number(r.price) || 0 }; });
       }
+      patch.units = unitRows.filter(function (u) { return String(u.name || '').trim() && Number(u.per) > 0; }).map(function (u) { return { name: String(u.name).trim(), per: Number(u.per) || 0, use: (u.use === 'buy' || u.use === 'sell') ? u.use : 'both' }; });
       patch.lead = Number($('#itLead').value) || 0;
       patch.terms = $('#itTerms').value || '';
       patch.termDays = Number($('#itDays').value) || 0;
