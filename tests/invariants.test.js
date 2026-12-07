@@ -412,8 +412,8 @@ function fullCompany() {
   var so = sell(db, 'c1', [{ itemId: 'i1', qty: 10, price: 20, factor: 1 }]);
   deliver(db, so);
   invoice(db, so);                                               /* 200 */
-  GM.addReceipt(db, { partnerId: 'c1', amount: 120, accountId: 'a1', date: '2026-12-01' });
-  GM.addPayment(db, { partnerId: 's1', amount: 400, accountId: 'a1', date: '2026-12-01' });
+  GM.addReceipt(db, { partnerId: 'c1', amount: 120, accountId: 'a1', date: '2026-12-01', advance: true });
+  GM.addPayment(db, { partnerId: 's1', amount: 400, accountId: 'a1', date: '2026-12-01', advance: true });
   GM.addExpense(db, { amount: 50, accountId: 'a1', cat: 'ec_admin', date: '2026-12-01' });
   GM.addIncome(db, { amount: 300, accountId: 'a2', date: '2026-12-01', note: 'إيراد' });
   var tr = GM.createTransfer(db, { fromWh: 'w1', toWh: 'w2', date: '2026-12-01', lines: [{ itemId: 'i1', qty: 20, factor: 1 }] });
@@ -471,7 +471,7 @@ function baseCompany(payMode) {
   var db = newDB({ payMode: payMode || 'credit' });
   buy(db, 'i1', 100, 10);
   buy(db, 'i2', 40, 12);
-  GM.addReceipt(db, { partnerId: 'c1', amount: 250, accountId: 'a1', date: '2026-12-01' });
+  GM.addReceipt(db, { partnerId: 'c1', amount: 250, accountId: 'a1', date: '2026-12-01', advance: true });
   GM.addOpening(db, { accountId: 'a2', amount: 1000, date: '2026-12-01' });
   GM.addExpense(db, { amount: 70, accountId: 'a1', cat: 'ec_admin', date: '2026-12-01' });
   return db;
@@ -504,12 +504,12 @@ function reversalCase(label, build, act) {
 }
 t('٦-أ) عكس تحصيل من عميل', function () {
   reversalCase('تحصيل', function () { return baseCompany(); }, function (db) {
-    return GM.addReceipt(db, { partnerId: 'c1', amount: 300, accountId: 'a1', date: '2026-12-01' });
+    return GM.addReceipt(db, { partnerId: 'c1', amount: 300, accountId: 'a1', date: '2026-12-01', advance: true });
   });
 });
 t('٦-ب) عكس دفعة لمورد', function () {
   reversalCase('دفعة', function () { return baseCompany(); }, function (db) {
-    return GM.addPayment(db, { partnerId: 's1', amount: 400, accountId: 'a1', date: '2026-12-01' });
+    return GM.addPayment(db, { partnerId: 's1', amount: 400, accountId: 'a1', date: '2026-12-01', advance: true });
   });
 });
 t('٦-ج) عكس إذن استلام (شراء كاش: بيتعكس معاه الدفع التلقائي)', function () {
@@ -554,8 +554,8 @@ t('٧-أ) كل أرقام المستندات فريدة، وكل نوع بيتس
   for (i = 0; i < 3; i++) buy(db, 'i1', 10, 10);
   var so = sell(db, 'c1', [{ itemId: 'i1', qty: 3, price: 20, factor: 1 }]);
   deliver(db, so); invoice(db, so);
-  GM.addReceipt(db, { partnerId: 'c1', amount: 10, accountId: 'a1', date: '2026-12-01' });
-  GM.addPayment(db, { partnerId: 's1', amount: 10, accountId: 'a1', date: '2026-12-01' });
+  GM.addReceipt(db, { partnerId: 'c1', amount: 10, accountId: 'a1', date: '2026-12-01', advance: true });
+  GM.addPayment(db, { partnerId: 's1', amount: 10, accountId: 'a1', date: '2026-12-01', advance: true });
   GM.addExpense(db, { amount: 5, accountId: 'a1', cat: 'ec_admin', date: '2026-12-01' });
   GM.addIncome(db, { amount: 5, accountId: 'a2', date: '2026-12-01' });
   GM.createReturn(db, { dir: 'in', partnerId: 'c1', date: '2026-12-01', lines: [{ itemId: 'i1', qty: 1, price: 20, factor: 1 }] });
@@ -632,7 +632,7 @@ t('٨-أ) مفيش عكس مرتين، ومفيش عكس مستند عليه م�
   var so = sell(db, 'c1', [{ itemId: 'i1', qty: 10, price: 20, factor: 1 }]);
   var dn = deliver(db, so);
   var inv = invoice(db, so);
-  GM.addReceipt(db, { partnerId: 'c1', amount: 50, accountId: 'a1', date: '2026-12-01', ref: inv.no });
+  GM.addReceipt(db, { partnerId: 'c1', amount: 50, accountId: 'a1', date: '2026-12-01', ref: inv.no, advance: true });
   /* فاتورة عليها تحصيل بالإيد */
   var r1 = GM.reverseDoc(db, inv.id, 'تجربة');
   ok(r1.error, 'فاتورة عليها تحصيل اتعكست — لازم ترفض');
@@ -644,7 +644,7 @@ t('٨-أ) مفيش عكس مرتين، ومفيش عكس مستند عليه م�
   var r3 = GM.reverseDoc(db, po.id, 'تجربة');
   ok(r3.error, 'أمر شراء مستلم اتعكس — لازم يرفض ويطلب عكس الاستلام');
   /* عكس مرتين */
-  var rc = GM.addReceipt(db, { partnerId: 'c1', amount: 10, accountId: 'a1', date: '2026-12-01' });
+  var rc = GM.addReceipt(db, { partnerId: 'c1', amount: 10, accountId: 'a1', date: '2026-12-01', advance: true });
   ok(GM.reverseDoc(db, rc.id, 'أول عكس').ok, 'أول عكس فشل');
   var r4 = GM.reverseDoc(db, rc.id, 'تاني عكس');
   ok(r4.error, 'عكس تاني اتنفذ — لازم يرفض');

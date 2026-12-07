@@ -157,10 +157,10 @@
         var ex = GM.addExpense(db, { date: d.date, amount: d.amount, accountId: d.accountId, note: d.note || d.catName, cat: GM.ensureExpCats(db) && (GM.ensureExpCats(db).filter(function (c) { return low(c.name) === low(d.catName); })[0] || {}).id });
         made.push(ex.no); revId = ex.id;
       } else if (d.kind === 'collect') {
-        var rc = GM.addReceipt(db, { date: d.date, partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, note: d.note });
+        var rc = GM.addReceipt(db, { date: d.date, partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, note: d.note, advance: true });
         made.push(rc.no); revId = rc.id;
       } else if (d.kind === 'pay') {
-        var py = GM.addPayment(db, { date: d.date, partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, note: d.note });
+        var py = GM.addPayment(db, { date: d.date, partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, note: d.note, advance: true });
         made.push(py.no); revId = py.id;
       }
     } catch (e) { err = String((e && e.message) || e); }

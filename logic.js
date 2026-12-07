@@ -127,9 +127,11 @@ var GM = (function () {
     });
     return r;
   }
-  function available(db, itemId) { return physical(db, itemId) - reserved(db, itemId); }
+  /* الحجز ممنوع يخلّي المتاح بالسالب: لو الأوامر المفتوحة بتحجز أكتر من الموجود،
+     المتاح بيقف عند صفر — والباقي طلب مستني توريد. */
+  function available(db, itemId) { return Math.max(0, physical(db, itemId) - reserved(db, itemId)); }
   /* what this document can still take from stock: its own reservation is not held against it */
-  function availableFor(db, itemId, docId) { return physical(db, itemId) - reserved(db, itemId, docId); }
+  function availableFor(db, itemId, docId) { return Math.max(0, physical(db, itemId) - reserved(db, itemId, docId)); }
   function stockValue(db) {
     return db.items.reduce(function (s, it) { return s + stockValueFor(db, it.id); }, 0);
   }
@@ -238,11 +240,14 @@ var GM = (function () {
       if (d.kind === 'payment') pay += docTotal(d);
       if (d.kind === 'expense') exp += docTotal(d);
     });
-    var custDue = 0, suppDue = 0;
+    var custDue = 0, suppDue = 0, custCredit = 0, suppCredit = 0;
     db.partners.forEach(function (p) {
       var b = partnerBalance(db, p.id);
       if (p.kind === 'customer' && b > 0) custDue += b;
       if (p.kind === 'supplier' && b < 0) suppDue += -b;
+      /* الدائن: عميل دفع أكتر من مديونيته (إحنا مديونين له)، أو مورد له رصيد عندنا (لينا) */
+      if (p.kind === 'customer' && b < 0) custCredit += -b;
+      if (p.kind === 'supplier' && b > 0) suppCredit += b;
     });
     var cash = 0, bank = 0;
     db.accounts.forEach(function (a) {
@@ -251,7 +256,7 @@ var GM = (function () {
     });
     return {
       stock: stockValue(db), sales: sales, collections: coll, expenses: exp, payments: pay,
-      custDue: custDue, suppDue: suppDue, cash: cash, bank: bank,
+      custDue: custDue, suppDue: suppDue, custCredit: custCredit, suppCredit: suppCredit, cash: cash, bank: bank,
       openSO: openSales(db).length,
       openPO: db.docs.filter(function (d) { return d.kind === 'purchase' && !d.reversed && (d.status === 'open' || d.status === 'partial'); }).length,
       lowStock: db.items.filter(function (i) { var lv0 = Number(i.min) || 0; return lv0 > 0 && available(db, i.id) <= lv0; }).length
@@ -540,6 +545,19 @@ var GM = (function () {
     grn.autoPayId = (autoSettle(db, grn) || {}).id || '';
     return grn;
   }
+  /* الحجز ممنوع يخلّي «المتاح» بالسالب: أمر البيع بيحجز كمية، فلو الكمية أكبر من
+     المتاح وقت الحجز، بنرفض برسالة بتقول المتاح كام. */
+  function reserveGuard(db, lines) {
+    var short = [];
+    (lines || []).forEach(function (l) {
+      var need = Number(l.qty) || 0;
+      if (need <= 0) return;
+      var it = db.items.find(function (x) { return x.id === l.itemId; }) || null;
+      var av = (it && isSet(it)) ? setAvailable(db, l.itemId) : available(db, l.itemId);
+      if (need > av + 1e-9) short.push((it ? it.name : l.itemId) + ' — المتاح ' + fmt(av) + '، المطلوب ' + fmt(need));
+    });
+    return short.length ? ('المتاح أقل من المطلوب: ' + short.join(' · ') + '. سجّل شراء واستلام الأول، أو قلّل الكمية.') : '';
+  }
   function createSO(db, data) {
     var badLines = checkLines(data.lines, 'sale'); if (badLines) return { error: 'مش هينفع نحفظ: ' + badLines };
     var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
@@ -674,13 +692,30 @@ var GM = (function () {
     inv.autoPayId = (autoSettle(db, inv) || {}).id || '';
     return { ok: inv };
   }
+  /* تحصيل أكبر من المديونية بيحوّل العميل لرصيد داين ليه عندنا. ممنوع يعدّي
+     إلا لو المستخدم اختار صريح «دفعة مقدمة». */
+  function overpayGuard(db, partnerId, amount, advance, kind) {
+    var amt = Number(amount) || 0;
+    if (advance) return '';
+    var b = partnerBalance(db, partnerId);
+    var due = kind === 'receipt' ? (b > 0 ? b : 0) : (b < 0 ? -b : 0);
+    if (amt > due + 0.005) {
+      return 'المبلغ ' + fmt(amt) + ' أكبر من ' + (kind === 'receipt' ? 'مديونية العميل' : 'المستحق للمورد') + ' ' + fmt(due) +
+        '. لو ده دفعة مقدمة اختار «دفعة مقدمة» في نوع الحركة.';
+    }
+    return '';
+  }
   function addReceipt(db, data) {
+    var opErr = overpayGuard(db, data.partnerId, data.amount, data.advance, 'receipt');
+    if (opErr) return { error: opErr };
     var d = { id: uid('d'), kind: 'receipt', no: nextNo(db, 'RC'), date: data.date || today(), partnerId: data.partnerId, ref: data.ref || '', status: 'posted',
       lines: [{ id: uid('l'), qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: Number(data.amount) || 0 }] };
     if (data.auto) { d.auto = true; d.sourceId = data.sourceId || ''; }
     db.docs.push(d); log(db, data.auto ? 'تحصيل تلقائي' : 'تحصيل', d.no + ' ' + money(docTotal(d)) + (data.ref ? ' — ' + data.ref : '')); return d;
   }
   function addPayment(db, data) {
+    var opErr2 = overpayGuard(db, data.partnerId, data.amount, data.advance, 'payment');
+    if (opErr2) return { error: opErr2 };
     var d = { id: uid('d'), kind: 'payment', no: nextNo(db, 'PY'), date: data.date || today(), partnerId: data.partnerId, ref: data.ref || '', status: 'posted',
       lines: [{ id: uid('l'), qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: -(Number(data.amount) || 0) }] };
     if (data.auto) { d.auto = true; d.sourceId = data.sourceId || ''; }
@@ -1331,7 +1366,7 @@ var GM = (function () {
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
-    checkLines: checkLines, accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit, profitFor: profitFor, lineCost: lineCost, dayReport: dayReport, dayReportText: dayReportText, kindAr: kindAr,
+    checkLines: checkLines, overpayGuard: overpayGuard, reserveGuard: reserveGuard, accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit, profitFor: profitFor, lineCost: lineCost, dayReport: dayReport, dayReportText: dayReportText, kindAr: kindAr,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,

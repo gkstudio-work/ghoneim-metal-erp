@@ -55,7 +55,7 @@ function demoBook() {
   var so = ok(GM.createSO(b, { partnerId: 'p2', date: '2026-12-03', lines: [{ itemId: 'i1', qty: 4, price: 150 }] }), 'أمر بيع');
   ok(GM.deliverSO(b, so.id, [{ soLineId: so.lines[0].id, qty: 4 }]), 'تسليم');
   ok(GM.invoiceSO(b, so.id, [{ soLineId: so.lines[0].id, qty: 4 }]), 'فاتورة');
-  GM.addReceipt(b, { partnerId: 'p2', amount: 300, accountId: 'a1', date: '2026-12-04' });
+  GM.addReceipt(b, { partnerId: 'p2', amount: 300, accountId: 'a1', date: '2026-12-04', advance: true });
   GM.addExpense(b, { amount: 100, accountId: 'a1', note: 'كهربا', date: '2026-12-04' });
   return b;
 }
@@ -394,7 +394,7 @@ test('نسخة مقابل دفتر اتغيّر: بيدّي فروق المست�
   var ex = exported(b);
   var after = clone(b);
   GM.addExpense(after, { amount: 250, accountId: 'a1', note: 'كهربا زيادة', date: '2026-12-06' });
-  GM.addReceipt(after, { partnerId: 'p2', amount: 400, accountId: 'a1', date: '2026-12-06' });
+  GM.addReceipt(after, { partnerId: 'p2', amount: 400, accountId: 'a1', date: '2026-12-06', advance: true });
 
   var cmp = ok(B.compareBackups(ex.json, after), 'مقارنة');
   eq(cmp.ok.same, false, 'لازم يبان فيه فرق');
