@@ -2683,7 +2683,7 @@ var GM_XLSX = (function () {
     if (isTaxDoc) {
       var miss = [];
       if (!ti.regNo) miss.push('رقم التسجيل الضريبي مش متسجل في الإعدادات');
-      if (ti.rate == null) miss.push('نسبة الضريبة مش متسجلة في الإعدادات — مفيش ضريبة اتحسبت');
+      if (ti.rate == null && !hasTax) miss.push('نسبة الضريبة مش متسجلة في الإعدادات — مفيش ضريبة اتحسبت');
       if (miss.length) warn = '<div class="p-warn" style="border:1px solid #c00;border-radius:8px;padding:8px 10px;margin:10px 0;font-size:12px;color:#900"><b>فاتورة غير مكتملة — مش فاتورة ضريبية معتمدة:</b><br>' + miss.map(esc).join('<br>') + '</div>';
     }
     var rates = {};
