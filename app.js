@@ -291,7 +291,7 @@
     quotation: { label: 'عرض سعر' }, ret: { label: 'مرتجع' },
     transfer: { label: 'تحويل مخزون' }, stocktake: { label: 'جرد' }, damage: { label: 'تالف' },
     production: { label: 'أمر تشغيل' }, prodorder: { label: 'أمر إنتاج' },
-    acctransfer: { label: 'تحويل بين الحسابات' }, opening: { label: 'رصيد افتتاحي' }
+    acctransfer: { label: 'تحويل بين الحسابات' }, opening: { label: 'رصيد افتتاحي' }, income: { label: 'إيراد' }
   };
   function statusLabel(d) {
     if (d.reversed) return '<span class="pill rev">معكوس</span>';
@@ -555,7 +555,7 @@
     }, null);
   };
   R.finance = function () {
-    var moves = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'opening'].indexOf(d.kind) >= 0; }).slice().reverse();
+    var moves = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'income', 'opening'].indexOf(d.kind) >= 0; }).slice().reverse();
     return '<div class="page-head"><div><h1>الخزنة والبنوك</h1></div><div class="qa"><button class="btn primary" data-act="receipt">+ تحصيل</button><button class="btn" data-act="payment">+ دفع</button><button class="btn" data-act="expense">+ مصروف</button></div></div>' +
       '<div class="kpis">' + db.accounts.map(function (a) {
         return '<div class="kpi ' + (a.kind === 'cash' ? 'green' : 'slate') + '"><span>' + esc(a.name) + '</span><b>' + GM.fmt(GM.accountBalance(db, a.id)) + '</b><i>ج.م</i></div>';
@@ -621,13 +621,14 @@
   function pcReport() {
     var r = GM.partnerDeal(db, pcState());
     return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px">' +
-        '<div class="kpi"><span>ربح الشريك</span><b>' + GM.fmt(r.gross) + '</b></div>' +
-        '<div class="kpi"><span>اللي يرجعله</span><b>' + GM.fmt(r.partnerTotal) + '</b></div>' +
+        '<div class="kpi"><span>ربح الشريك قبل النسب</span><b>' + GM.fmt(r.gross) + '</b></div>' +
+        '<div class="kpi"><span>اللي يرجعله قبل النسب</span><b>' + GM.fmt(r.partnerTotal) + '</b></div>' +
         '<div class="kpi"><span>عدد الوحدات</span><b>' + GM.fmt(r.units) + '</b></div>' +
         '<div class="kpi"><span>فلوس فاضلة</span><b>' + GM.fmt(r.leftover) + '</b></div>' +
       '</div>' +
       pcStepsTable(r.steps) +
       '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:8px 16px 0">' + esc(pcBasisLine(r)) + '</p>' +
+      '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:4px 16px 0">النسب اللي بتطلع من ربحه (نصيب غنيم ميتل وحصة الشركة) على شاشتها لوحدها.</p>' +
       '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="pcPrint">طباعة تقرير الشريك</button>' +
       '<button class="btn" data-go="#/ghoneimShare">نسبة غنيم ميتل من الشريك ›</button>' +
       '<button class="btn ghost" data-act="pcReset">تصفير</button></div>';
@@ -662,7 +663,7 @@
   var GS = null;
   function gsState() {
     if (!GS) {
-      GS = { pct: 5, basis: 'revenue', base: '' };
+      GS = { pct: 5, basis: 'revenue', base: '', companyPct: 15, companyBasis: 'revenue', companyBase: '', accountId: '' };
       var st = GM.settingsOf(db);
       if (st.gs && typeof st.gs === 'object') Object.keys(GS).forEach(function (k) { if (st.gs[k] != null) GS[k] = st.gs[k]; });
     }
@@ -671,35 +672,65 @@
   function gsSave() { GM.settingsOf(db).gs = JSON.parse(JSON.stringify(gsState())); save(); }
   function gsArgs() {
     var g = gsState(), p = pcState();
-    return { basis: g.basis, pct: g.pct, base: g.base, capital: p.capital, buyPer: p.buyPer, labourPer: p.labourPer,
+    return { basis: g.basis, pct: g.pct, base: g.base,
+      companyPct: g.companyPct, companyBasis: g.companyBasis, companyBase: g.companyBase,
+      capital: p.capital, buyPer: p.buyPer, labourPer: p.labourPer,
       sellPer: p.sellPer, capitalCoversLabour: p.capitalCoversLabour === true };
   }
+  function gsAccount() {
+    var g = gsState();
+    var id = g.accountId && db.accounts.some(function (a) { return a.id === g.accountId; }) ? g.accountId : (GM.settingsOf(db).autoAccount || (db.accounts[0] || {}).id || '');
+    return id;
+  }
   function gsReport() {
-    var r = GM.ghoneimShare(db, gsArgs());
+    var g = gsState();
+    var r = GM.partnerSplits(db, gsArgs());
+    var accId = gsAccount();
+    var accName = (db.accounts.find(function (a) { return a.id === accId; }) || {}).name || '—';
+    var postedDoc = GM.incomeDoc(db, 'PARTNER-SHARE', GM.today());
+    var posted = !!postedDoc;
     var all = [['revenue', 'قيمة البيع'], ['gross', 'ربح الشريك'], ['capital', 'رأس المال']].map(function (b) {
-      var g2 = GM.ghoneimShare(db, Object.assign(gsArgs(), { basis: b[0] }));
-      return '<tr><td>' + b[1] + '</td><td>' + GM.fmt(g2.base) + '</td><td>' + GM.fmt(g2.pct) + '%</td><td><b>' + GM.fmt(g2.amount) + '</b></td></tr>';
+      var r2 = GM.partnerSplits(db, Object.assign(gsArgs(), { basis: b[0], companyBasis: b[0] }));
+      return '<tr><td>' + b[1] + '</td><td>' + GM.fmt(r2.ghoneim.amount) + '</td><td>' + GM.fmt(r2.company.amount) + '</td><td><b>' + GM.fmt(r2.netPartner) + '</b></td></tr>';
     }).join('');
-    return '<div style="padding:10px 16px"><div class="kpi" style="text-align:center"><span>نصيب غنيم ميتل</span><b style="font-size:26px">' + GM.fmt(r.amount) + '</b>' +
-        '<div class="muted" style="font-size:11.5px;margin-top:4px">' + GM.fmt(r.pct) + '% من ' + r.basisName + ' = ' + GM.fmt(r.base) + '</div></div></div>' +
+    return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px">' +
+        '<div class="kpi"><span>نصيب غنيم ميتل</span><b>' + GM.fmt(r.ghoneim.amount) + '</b></div>' +
+        '<div class="kpi"><span>حصة الشركة</span><b>' + GM.fmt(r.company.amount) + '</b></div>' +
+        '<div class="kpi"><span>صافي ربح الشريك</span><b>' + GM.fmt(r.netPartner) + '</b></div>' +
+        '<div class="kpi"><span>اللي يرجعله</span><b>' + GM.fmt(r.partnerTotal) + '</b></div>' +
+      '</div>' +
       pcStepsTable(r.steps) +
       '<div class="card-h" style="border-top:1px solid hsl(214 18% 94%)"><h3>لو غيّرت الأساس</h3></div>' +
-      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الأساس</th><th>المبلغ</th><th>النسبة</th><th>الناتج</th></tr></thead><tbody>' + all + '</tbody></table></div>' +
-      '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:8px 16px 0">الشاشة دي لوحدها: النسبة بتتحسب على أرقام الشريك من حاسبة الشريك، ومش بتتخلط مع خزنة الشركة ولا مستحقاتها.</p>' +
-      '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="gsPrint">طباعة النسبة</button>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الأساس</th><th>غنيم ميتل</th><th>حصة الشركة</th><th>صافي الشريك</th></tr></thead><tbody>' + all + '</tbody></table></div>' +
+      '<div style="padding:10px 16px 0">' +
+        (posted
+          ? '<p style="font-size:12px;line-height:1.6;margin:0;background:#eefaf0;border:1px solid #b7e0c0;border-radius:10px;padding:8px 10px">حصة الشركة مسجلة النهارده: ' + esc(postedDoc.no) + ' — ' + GM.fmt(GM.docTotal(postedDoc)) + ' في ' + esc(accName) + '. لو عايز تغيّر المبلغ، اعكسها من الحركات المالية الأول وبعدين سجّل تاني.</p>'
+          : '<button class="btn primary" data-act="gsPost">سجّل حصة الشركة (' + GM.fmt(r.company.amount) + ') في ' + esc(accName) + '</button>') +
+      '</div>' +
+      '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:10px 16px 0">حصة الشركة بتتسجل كإيراد عادي في الخزنة. رأس مال الشريك وتكلفته وإيراده مش داخلين في حسابات الشركة خالص.</p>' +
+      '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="gsPrint">طباعة النسب</button>' +
       '<button class="btn" data-go="#/partnerCalc">‹ حاسبة الشريك</button></div>';
   }
   R.ghoneimShare = function () {
     if (hidePrices()) return '<div class="page-head"><div><h1>نسبة غنيم ميتل من الشريك</h1></div></div><div class="card"><p class="empty">الشاشة دي فيها أرقام — للمالك أو المحاسب بس.</p></div>';
     var g = gsState();
-    return '<div class="page-head"><div><h1>نسبة غنيم ميتل من الشريك</h1><p class="muted">حق الشركة من صفقة الشريك — على شاشة لوحدها، مش مختلط بأرقامه.</p></div></div>' +
-      '<div class="card"><div class="card-h"><h3>النسبة والأساس</h3></div><div style="padding:0 16px 14px">' +
-        '<label class="fld"><span>نسبة غنيم ميتل %</span><input data-gs="pct" type="number" inputmode="decimal" value="' + (g.pct || '') + '" placeholder="5"></label>' +
-        '<label class="fld"><span>النسبة بتتحسب على</span><select data-gs="basis">' +
-          [['revenue', 'قيمة البيع'], ['gross', 'ربح الشريك'], ['capital', 'رأس المال']].map(function (o) {
-            return '<option value="' + o[0] + '"' + (g.basis === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
-          }).join('') + '</select></label>' +
-        '<label class="fld"><span>الأساس اللي بيتحسب عليه (سيبه فاضي = ياخده من حاسبة الشريك)</span><input data-gs="base" type="number" inputmode="decimal" value="' + (g.base === 0 ? '' : (g.base == null ? '' : g.base)) + '" placeholder="من حاسبة الشريك"></label>' +
+    var accOpts = db.accounts.map(function (a) { return '<option value="' + a.id + '"' + (gsAccount() === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('');
+    var basisOpts = function (attr, cur) {
+      return '<select ' + attr + '>' + [['revenue', 'قيمة البيع'], ['gross', 'ربح الشريك'], ['capital', 'رأس المال']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (cur === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select>';
+    };
+    return '<div class="page-head"><div><h1>نسبة غنيم ميتل من الشريك</h1><p class="muted">حق غنيم ميتل وحصة الشركة من صفقة الشريك — على شاشة لوحدها.</p></div></div>' +
+      '<div class="card"><div class="card-h"><h3>نصيب غنيم ميتل</h3></div><div style="padding:0 16px 14px">' +
+        '<label class="fld"><span>النسبة %</span><input data-gs="pct" type="number" inputmode="decimal" value="' + (g.pct === 0 ? '' : (g.pct == null ? '' : g.pct)) + '" placeholder="5"></label>' +
+        '<label class="fld"><span>بتتحسب على</span>' + basisOpts('data-gs="basis"', g.basis || 'revenue') + '</label>' +
+        '<label class="fld"><span>الأساس (سيبه فاضي = ياخده من حاسبة الشريك)</span><input data-gs="base" type="number" inputmode="decimal" value="' + (g.base === 0 ? '' : (g.base == null ? '' : g.base)) + '" placeholder="من حاسبة الشريك"></label>' +
+      '</div></div>' +
+      '<div class="card"><div class="card-h"><h3>حصة الشركة (بتتسجل في الخزنة)</h3></div><div style="padding:0 16px 14px">' +
+        '<label class="fld"><span>النسبة %</span><input data-gs="companyPct" type="number" inputmode="decimal" value="' + (g.companyPct === 0 ? '' : (g.companyPct == null ? '' : g.companyPct)) + '" placeholder="15"></label>' +
+        '<label class="fld"><span>بتتحسب على</span>' + basisOpts('data-gs="companyBasis"', g.companyBasis || 'revenue') + '</label>' +
+        '<label class="fld"><span>الأساس (سيبه فاضي = ياخده من حاسبة الشريك)</span><input data-gs="companyBase" type="number" inputmode="decimal" value="' + (g.companyBase === 0 ? '' : (g.companyBase == null ? '' : g.companyBase)) + '" placeholder="من حاسبة الشريك"></label>' +
+        '<label class="fld"><span>تتسجل في</span><select data-gs="accountId">' + accOpts + '</select></label>' +
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>التقرير</h3></div><div id="gsOut">' + gsReport() + '</div></div>';
   };
@@ -1470,22 +1501,23 @@
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
   function printGhoneimShare() {
-    var r = GM.ghoneimShare(db, gsArgs());
+    var r = GM.partnerSplits(db, gsArgs());
     var rows = r.steps.map(function (st, n) {
       return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
     }).join('');
-    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نسبة غنيم ميتل من الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b><br>' + GM.fmt(r.pct) + '% من ' + r.basisName + '</div></div>' +
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نسبة غنيم ميتل من الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b><br>' + GM.fmt(r.ghoneim.pct) + '% من ' + r.ghoneim.basisName + ' + ' + GM.fmt(r.company.pct) + '% من ' + r.company.basisName + '</div></div>' +
       '<table class="p-tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-      '<div class="p-tot">نصيب غنيم ميتل: ' + GM.money(r.amount) + '</div>' +
-      '<p style="font-size:11px;color:#666;margin-top:8px">النسبة دي بتتحسب على أرقام الشريك من حاسبة الشريك، ومش بتتخلط مع خزنة الشركة ولا مستحقاتها.</p>';
+      '<div class="p-tot">غنيم ميتل: ' + GM.money(r.ghoneim.amount) + ' — حصة الشركة: ' + GM.money(r.company.amount) + '</div>' +
+      '<p style="font-size:11px;color:#666;margin-top:8px">حصة الشركة بتتسجل كإيراد عادي في الخزنة. رأس مال الشريك وتكلفته وإيراده مش داخلين في حسابات الشركة.</p>';
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
   function gsSet(k, v, persist) {
     var g = gsState();
     if (k === 'basis') g.basis = v || 'revenue';
-    else if (k === 'pct') g.pct = (v === '' || v == null) ? '' : (Number(v) || 0);
-    else if (k === 'base') g.base = (v === '' || v == null) ? '' : (Number(v) || 0);
+    else if (k === 'companyBasis') g.companyBasis = v || 'revenue';
+    else if (k === 'accountId') g.accountId = v || '';
+    else if (['pct', 'base', 'companyPct', 'companyBase'].indexOf(k) >= 0) g[k] = (v === '' || v == null) ? '' : (Number(v) || 0);
     if (persist) gsSave();
     var out = $('#gsOut');
     if (out) out.innerHTML = gsReport();
@@ -1550,6 +1582,19 @@
     }
     if (e.target.closest('[data-act="pcPrint"]')) { printPartnerCalc(); return; }
     if (e.target.closest('[data-act="gsPrint"]')) { printGhoneimShare(); return; }
+    if (e.target.closest('[data-act="gsPost"]')) {
+      var gsR = GM.partnerSplits(db, gsArgs());
+      var gsAcc = gsAccount();
+      var gsAccName = (db.accounts.find(function (a) { return a.id === gsAcc; }) || {}).name || '—';
+      if (!(gsR.company.amount > 0)) { toast('النسبة صفر — مفيش حاجة تتسجل', true); return; }
+      var gsPrev = GM.incomeDoc(db, 'PARTNER-SHARE', GM.today());
+      if (gsPrev) { toast('حصة الشركة مسجلة النهارده (' + gsPrev.no + ') — اعكسها الأول لو عايز تغيّرها', true); return; }
+      confirmBox('تسجيل حصة الشركة', 'هيتسجل إيراد ' + GM.money(gsR.company.amount) + ' في ' + gsAccName + ' بتاريخ ' + GM.today() + ' كحصة الشركة من صفقة الشريك. متأكد؟', 'تسجيل', function () {
+        var gsD = GM.addIncome(db, { amount: gsR.company.amount, accountId: gsAcc, date: GM.today(), ref: 'PARTNER-SHARE', source: 'partner', note: 'حصة الشركة من صفقة الشريك — ' + GM.fmt(gsR.company.pct) + '% من ' + gsR.company.basisName });
+        save(); render(); toast('اتسجلت: ' + gsD.no + ' — ' + GM.money(gsR.company.amount));
+      });
+      return;
+    }
     if (e.target.closest('[data-act="pcReset"]')) {
       confirmBox('تصفير الحاسبة', 'هترجع الأرقام كلها صفر والنسب للافتراضي. متأكد؟', 'تصفير', function () { PC = null; GM.settingsOf(db).pc = null; save(); render(); toast('اتصفرت'); });
       return;
@@ -1934,7 +1979,7 @@
       }, 'مفيش مصروفات.');
   };
   R.moves = function () {
-    var docs = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'acctransfer', 'opening'].indexOf(d.kind) >= 0; });
+    var docs = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'income', 'acctransfer', 'opening'].indexOf(d.kind) >= 0; });
     var rows = docs.slice().reverse().map(function (d) {
       return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + d.date + '</td>' +
         '<td>' + esc(d.partnerId ? pname(d.partnerId) : (d.note || (d.kind === 'opening' ? 'رصيد افتتاحي' : '—'))) + '</td><td><b>' + GM.fmt(docAmount(d)) + '</b></td>' +

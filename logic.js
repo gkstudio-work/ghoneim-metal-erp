@@ -694,28 +694,56 @@ var GM = (function () {
     steps.push({ label: capLabour ? 'فلوس فاضلة من المبلغ (مش هتشتغل)' : 'فلوس فاضلة من المبلغ (التكليف مدفوع من بره)', formula: fmt(capital) + ' − ' + fmt(used), value: leftover });
     steps.push({ label: 'قيمة البيع (الإيراد)', formula: fmt(units) + ' × ' + fmt(sellPer), value: revenue, kind: 'total' });
     steps.push({ label: 'ربح الشريك', formula: fmt(revenue) + ' − ' + fmt(purchase) + ' − ' + fmt(labour), value: gross, kind: 'total' });
-    steps.push({ label: 'اللي يرجعله (رأس المال + الربح)', formula: fmt(capital) + ' + ' + fmt(gross), value: partnerTotal, kind: 'total' });
+    steps.push({ label: 'اللي يرجعله قبل أي نسبة (رأس المال + الربح)', formula: fmt(capital) + ' + ' + fmt(gross), value: partnerTotal, kind: 'total' });
     steps.push({ label: 'ربحه كنسبة من رأس المال', formula: fmt(gross) + ' ÷ ' + fmt(capital) + ' × 100', value: returnPct, text: fmt(returnPct) + '%' });
     return { capital: capital, buyPer: buyPer, labourPer: labourPer, sellPer: sellPer, capitalCoversLabour: capLabour,
       perUnit: perUnit, units: units, purchase: purchase, labour: labour, used: used, leftover: leftover,
       revenue: revenue, gross: gross, unitProfit: unitProfit, partnerTotal: partnerTotal, returnPct: returnPct, steps: steps };
   }
-  /* نسبة غنيم ميتل: شاشة لوحدها، بتقرا أرقام الشريك كأساس بس، ومش بتلمس حسابات الشركة */
-  function ghoneimShare(db, input) {
+  /* النسب: نصيب غنيم ميتل لوحده + حصة الشركة (اللي بتتسجل في الخزنة) + صافي الشريك */
+  function splitLine(d, pct, basis, manual) {
+    var auto = basis === 'revenue' ? d.revenue : (basis === 'capital' ? d.capital : d.gross);
+    var base = (manual == null || manual === '') ? auto : Math.max(0, Number(manual) || 0);
+    return { pct: Number(pct) || 0, basis: basis, basisName: pcBasisName(basis), base: base, autoBase: auto, manual: (manual == null || manual === ''), amount: r2(base * (Number(pct) || 0) / 100) };
+  }
+  function partnerSplits(db, input) {
     var i = input || {};
     var d = partnerDeal(db, i);
-    var basis = i.basis || 'revenue';
-    var pct = Number(i.pct) || 0;
-    var autoBase = basis === 'revenue' ? d.revenue : (basis === 'capital' ? d.capital : d.gross);
-    var manual = i.base != null && i.base !== '' ? Number(i.base) : null;
-    var base = manual == null ? autoBase : Math.max(0, manual);
-    var amount = r2(base * pct / 100);
+    var ghoneim = splitLine(d, i.pct, i.basis || 'revenue', i.base);
+    var company = splitLine(d, i.companyPct, i.companyBasis || 'revenue', i.companyBase);
+    var cuts = r2(ghoneim.amount + company.amount);
+    var netPartner = r2(d.gross - cuts);
+    var partnerTotal = r2(d.capital + netPartner);
+    var partnerReturnPct = d.capital > 0 ? r2(netPartner / d.capital * 100) : 0;
+    var partnerKeepPct = d.gross > 0 ? r2(netPartner / d.gross * 100) : 0;
     var steps = [];
-    steps.push({ label: 'الأساس: ' + pcBasisName(basis), formula: manual == null ? 'بيجي من حاسبة الشريك' : 'إنت كتبته بإيدك', value: base });
-    steps.push({ label: 'نسبة غنيم ميتل', formula: 'نسبة من الأساس', value: pct, text: fmt(pct) + '%' });
-    steps.push({ label: 'نصيب غنيم ميتل', formula: fmt(base) + ' × ' + fmt(pct) + '%', value: amount, kind: 'total' });
-    return { basis: basis, basisName: pcBasisName(basis), pct: pct, base: base, autoBase: autoBase, manual: manual,
-      amount: amount, deal: d, steps: steps };
+    steps.push({ label: 'الأساس: ' + ghoneim.basisName, formula: ghoneim.manual ? 'بيجي من حاسبة الشريك' : 'إنت كتبته بإيدك', value: ghoneim.base });
+    steps.push({ label: 'نصيب غنيم ميتل ' + fmt(ghoneim.pct) + '%', formula: fmt(ghoneim.base) + ' × ' + fmt(ghoneim.pct) + '%', value: ghoneim.amount });
+    steps.push({ label: 'حصة الشركة ' + fmt(company.pct) + '% من ' + company.basisName, formula: fmt(company.base) + ' × ' + fmt(company.pct) + '%', value: company.amount });
+    steps.push({ label: 'إجمالي اللي بيطلع من ربح الشريك', formula: fmt(ghoneim.amount) + ' + ' + fmt(company.amount), value: cuts, kind: 'total' });
+    steps.push({ label: 'صافي ربح الشريك', formula: fmt(d.gross) + ' − ' + fmt(cuts), value: netPartner, kind: 'total' });
+    steps.push({ label: 'اللي يرجعله', formula: fmt(d.capital) + ' + ' + fmt(netPartner), value: partnerTotal, kind: 'total' });
+    steps.push({ label: 'نصيبه كنسبة من رأس المال', formula: fmt(netPartner) + ' ÷ ' + fmt(d.capital) + ' × 100', value: partnerReturnPct, text: fmt(partnerReturnPct) + '%' });
+    steps.push({ label: 'نصيبه كنسبة من ربح الصفقة', formula: fmt(netPartner) + ' ÷ ' + fmt(d.gross) + ' × 100', value: partnerKeepPct, text: fmt(partnerKeepPct) + '%' });
+    return { deal: d, ghoneim: ghoneim, company: company, cuts: cuts, netPartner: netPartner,
+      partnerTotal: partnerTotal, partnerReturnPct: partnerReturnPct, partnerKeepPct: partnerKeepPct, steps: steps };
+  }
+  /* إيراد للشركة: مستند عادي زي أي حركة مالية، بيتعكس ولا بيتمسح */
+  function addIncome(db, data) {
+    var amt = Number(data.amount) || 0;
+    var d = { id: uid('d'), kind: 'income', no: nextNo(db, 'IN'), date: data.date || today(), note: data.note || '',
+      source: data.source || '', ref: data.ref || '', status: 'posted',
+      lines: [{ qty: 1, price: amt }], pay: [{ accountId: data.accountId, amount: amt }] };
+    db.docs.push(d); log(db, 'إيراد', d.no + ' ' + money(amt));
+    return d;
+  }
+  function incomeDoc(db, ref, date) {
+    return db.docs.filter(function (d) { return d.kind === 'income' && !d.reversed && d.ref === ref && d.date === date; })[0] || null;
+  }
+  function incomeExists(db, ref, amount, date) {
+    var d = incomeDoc(db, ref, date);
+    if (!d) return false;
+    return amount == null ? true : docTotal(d) === r2(amount);
   }
 
   return { setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
@@ -730,7 +758,7 @@ var GM = (function () {
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
-    partnerDeal: partnerDeal, ghoneimShare: ghoneimShare, pcBasisName: pcBasisName,
+    partnerDeal: partnerDeal, partnerSplits: partnerSplits, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
     settingsOf: settingsOf, autoSettle: autoSettle, autoDocFor: autoDocFor, collectedFor: collectedFor
   };
 })();
