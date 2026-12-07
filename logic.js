@@ -661,6 +661,92 @@ var GM = (function () {
     return { accounts: accRows, partners: partRows, stock: stockRows, checks: checks, ok: checks.every(function (c) { return c.ok; }) };
   }
 
+  /* ---------- حاسبة ربح الشريك ---------- */
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function pcBasisName(b) { return b === 'revenue' ? 'الإيراد' : (b === 'capital' ? 'رأس المال' : 'الربح الإجمالي'); }
+  function partnerCalc(db, input) {
+    var i = input || {};
+    var capital = Math.max(0, Number(i.capital) || 0);
+    var buyPer = Math.max(0, Number(i.buyPer) || 0);
+    var labourPer = Math.max(0, Number(i.labourPer) || 0);
+    var sellPer = Math.max(0, Number(i.sellPer) || 0);
+    var capLabour = i.capitalCoversLabour !== false;
+    var perUnit = r2(buyPer + (capLabour ? labourPer : 0));
+    var units = perUnit > 0 ? Math.floor(capital / perUnit + 1e-9) : 0;
+    var purchase = r2(units * buyPer);
+    var labour = r2(units * labourPer);
+    var used = r2(purchase + (capLabour ? labour : 0));
+    var leftover = r2(capital - used);
+    var revenue = r2(units * sellPer);
+    var gross = r2(revenue - purchase - labour);
+    var unitProfit = r2(sellPer - buyPer - labourPer);
+    var basisAmt = function (b) { return b === 'revenue' ? revenue : (b === 'capital' ? capital : gross); };
+    var hasManagerPct = !(i.managerPct == null || i.managerPct === '');
+    var managerPct = Number(i.managerPct) || 0;
+    var managerBasis = i.managerBasis || '';
+    var basisChosen = !!managerBasis;
+    var managerAmt = (hasManagerPct && basisChosen) ? r2(basisAmt(managerBasis) * managerPct / 100) : 0;
+    var extras = (i.extras || []).map(function (x) {
+      var pct = Number(x && x.pct) || 0;
+      if (!pct) return null;
+      var b = (x && x.basis) || 'gross';
+      return { name: (x && x.name) || 'نسبة', pct: pct, basis: b, amount: r2(basisAmt(b) * pct / 100) };
+    }).filter(function (x) { return !!x; });
+    var extrasTotal = r2(extras.reduce(function (t, x) { return t + x.amount; }, 0));
+    var remaining = r2(gross - managerAmt - extrasTotal);
+    var hasPartnerPct = !(i.partnerPct == null || i.partnerPct === '');
+    var partnerPct = hasPartnerPct ? (Number(i.partnerPct) || 0) : 100;
+    var partnerShare = hasPartnerPct ? r2(remaining * partnerPct / 100) : remaining;
+    var ownerShare = r2(remaining - partnerShare);
+    var ownerTotal = r2(managerAmt + ownerShare);
+    var partnerTotal = r2(capital + partnerShare);
+
+    var steps = [];
+    steps.push({ label: 'المبلغ اللي داخل معاك', formula: 'اللي هيتشغل', value: capital });
+    steps.push({ label: 'سعر شراء الوحدة', formula: 'من التطبيق أو بإيدك', value: buyPer });
+    steps.push({ label: 'التكليف للوحدة', formula: 'نفس تكليف شغلك', value: labourPer });
+    steps.push({ label: 'سعر البيع للوحدة', formula: 'نفس سعر بيعك', value: sellPer });
+    steps.push({ label: 'ربح الوحدة قبل النسب', formula: fmt(sellPer) + ' − ' + fmt(buyPer) + ' − ' + fmt(labourPer), value: unitProfit });
+    steps.push({ label: 'عدد الوحدات اللي المبلغ يشتريها', formula: fmt(capital) + ' ÷ ' + fmt(perUnit) + ' للوحدة (بناخد الصحيح)', value: units });
+    steps.push({ label: 'تكلفة الشراء', formula: fmt(units) + ' × ' + fmt(buyPer), value: purchase });
+    steps.push({ label: 'التكليف الكلي', formula: fmt(units) + ' × ' + fmt(labourPer), value: labour });
+    steps.push({ label: capLabour ? 'فلوس فاضلة من المبلغ (مش هتشتغل)' : 'فلوس فاضلة من المبلغ (التكليف مدفوع من بره)', formula: fmt(capital) + ' − ' + fmt(used), value: leftover });
+    steps.push({ label: 'الإيراد', formula: fmt(units) + ' × ' + fmt(sellPer), value: revenue, kind: 'total' });
+    steps.push({ label: 'الربح الإجمالي', formula: fmt(revenue) + ' − ' + fmt(purchase) + ' − ' + fmt(labour), value: gross, kind: 'total' });
+    steps.push(hasManagerPct
+      ? (basisChosen
+        ? { label: 'نسبة المدير ' + fmt(managerPct) + '% من ' + pcBasisName(managerBasis), formula: fmt(basisAmt(managerBasis)) + ' × ' + fmt(managerPct) + '%', value: managerAmt }
+        : { label: 'نسبة المدير ' + fmt(managerPct) + '% — الأساس لسه ما اتحددش', formula: 'اختار الأساس فوق: الربح الإجمالي ولا الإيراد ولا رأس المال', value: 0, pending: true })
+      : { label: 'نسبة المدير — لسه ما اتحددتش', formula: 'الربح الإجمالي كله لسه موجود: ' + fmt(gross), value: 0 });
+    extras.forEach(function (x) { steps.push({ label: x.name + ' ' + fmt(x.pct) + '% من ' + pcBasisName(x.basis), formula: fmt(basisAmt(x.basis)) + ' × ' + fmt(x.pct) + '%', value: x.amount }); });
+    steps.push({ label: 'الربح المتبقي', formula: fmt(gross) + ' − ' + fmt(managerAmt) + (extrasTotal ? ' − ' + fmt(extrasTotal) : ''), value: remaining, kind: 'total' });
+    steps.push(hasPartnerPct
+      ? { label: 'نصيب الشريك ' + fmt(partnerPct) + '% من المتبقي', formula: fmt(remaining) + ' × ' + fmt(partnerPct) + '%', value: partnerShare, kind: 'total' }
+      : { label: 'نصيب الشريك (المتبقي كله)', formula: 'المتبقي ' + fmt(remaining), value: partnerShare, kind: 'total' });
+    steps.push({ label: 'نصيبك انت من المتبقي', formula: fmt(remaining) + ' − ' + fmt(partnerShare), value: ownerShare });
+    steps.push({ label: 'إجمالي مكسبك انت', formula: 'نسبة المدير ' + fmt(managerAmt) + ' + نصيبك ' + fmt(ownerShare), value: ownerTotal, kind: 'total' });
+    steps.push({ label: 'اللي يرجعله هو', formula: 'رأس المال ' + fmt(capital) + ' + نصيبه ' + fmt(partnerShare), value: partnerTotal, kind: 'total' });
+    var partnerReturnPct = capital > 0 ? r2(partnerShare / capital * 100) : 0;
+    steps.push({ label: 'نصيب الشريك كنسبة من رأس المال', formula: fmt(partnerShare) + ' ÷ ' + fmt(capital) + ' × 100', value: partnerReturnPct, text: fmt(partnerReturnPct) + '%' });
+
+    var managerOptions = [];
+    if (hasManagerPct && !basisChosen) {
+      ['gross', 'revenue', 'capital'].forEach(function (b) {
+        var cut = r2(basisAmt(b) * managerPct / 100);
+        var rem = r2(gross - cut - extrasTotal);
+        var ps = hasPartnerPct ? r2(rem * partnerPct / 100) : rem;
+        var os = r2(rem - ps);
+        managerOptions.push({ basis: b, basisName: pcBasisName(b), amount: cut, remaining: rem, partnerShare: ps, ownerShare: os, ownerTotal: r2(cut + os), partnerTotal: r2(capital + ps) });
+      });
+    }
+    return { capital: capital, buyPer: buyPer, labourPer: labourPer, sellPer: sellPer, perUnit: perUnit, units: units,
+      purchase: purchase, labour: labour, used: used, leftover: leftover, revenue: revenue, gross: gross, unitProfit: unitProfit,
+      hasManagerPct: hasManagerPct, hasPartnerPct: hasPartnerPct, managerPct: managerPct, managerBasis: managerBasis, managerBasisName: pcBasisName(managerBasis), managerAmt: managerAmt,
+      extras: extras, extrasTotal: extrasTotal, remaining: remaining, partnerPct: partnerPct, partnerShare: partnerShare,
+      ownerShare: ownerShare, ownerTotal: ownerTotal, partnerTotal: partnerTotal, capitalCoversLabour: capLabour,
+      partnerReturnPct: partnerReturnPct, basisChosen: basisChosen, pendingBasis: (hasManagerPct && !basisChosen), managerOptions: managerOptions, steps: steps };
+  }
+
   return { setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
@@ -673,6 +759,7 @@ var GM = (function () {
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
+    partnerCalc: partnerCalc, pcBasisName: pcBasisName,
     settingsOf: settingsOf, autoSettle: autoSettle, autoDocFor: autoDocFor, collectedFor: collectedFor
   };
 })();
