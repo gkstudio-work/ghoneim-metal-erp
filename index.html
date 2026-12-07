@@ -194,6 +194,14 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
 }
 .login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:90;padding:16px}
 .login-card{background:#fff;border:1px solid var(--border);border-radius:16px;padding:22px;width:100%;max-width:360px;box-shadow:0 20px 60px rgba(10,20,35,.15)}
+.lvl-box{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:#fff}
+.lvl-grp{margin:4px 0 8px}
+.lvl-grp>b{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px;font-weight:600}
+.lvl-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 2px;border-bottom:1px dashed hsl(214 18% 93%);font-size:13.5px}
+.lvl-row:last-child{border-bottom:0}
+.lvl-row select{max-width:150px;width:auto;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:12.5px;background:#fff;color:var(--fg)}
+.lvl-name{display:inline-block;margin:0 6px 4px 0;font-size:12px;color:#555}
+@media (max-width:520px){.lvl-row{font-size:13px}.lvl-row select{max-width:118px}}
 </style>
 </head>
 <body>
@@ -1301,6 +1309,64 @@ var GM_XLSX = (function () {
       ['gm_cloud_rev', 'gm_cloud_dirty'].forEach(function (k) { var v = localStorage.getItem(k); if (v != null && localStorage.getItem(k + ':' + id) == null) localStorage.setItem(k + ':' + id, v); });
     } catch (e) { }
   }
+  /* ---------- المستخدمون: حساب واحد لكل شخص، وله دور مختلف في كل شركة ---------- */
+  var USERS_KEY = 'gm_users';
+  function usersList() {
+    try { var a = JSON.parse(localStorage.getItem(USERS_KEY) || 'null'); if (a && a.length) return a; } catch (e) { }
+    return null;
+  }
+  function saveUsers(a) {
+    try { localStorage.setItem(USERS_KEY, JSON.stringify(a)); } catch (e) { return false; }
+    /* نسخة جوه دفتر الشركة كمان: كده المستخدمين بيسافروا مع المزامنة للاب والموبايل */
+    try {
+      if (typeof db !== 'undefined' && db && db.v === 1) {
+        var cid = coActive();
+        db.users = a.filter(function (u) { return u.owner || u.co[cid]; }).map(function (u) {
+          return { id: u.id, name: u.name, phone: u.phone || '', pin: u.pin || '0000', role: u.owner ? 'admin' : u.co[cid] };
+        });
+        save();
+      }
+    } catch (e2) { }
+    return true;
+  }
+  function usersEnsure() {
+    var a = usersList();
+    if (a) { if (!a.some(function (x) { return x.owner; })) { a[0].owner = true; saveUsers(a); } return a; }
+    a = [];
+    (coList() || []).forEach(function (c) {
+      var b = readBook(c.id); if (!b) return;
+      (b.users || []).forEach(function (u) {
+        var found = null;
+        for (var i = 0; i < a.length; i++) if (a[i].id === u.id || (a[i].phone && u.phone && a[i].phone === u.phone) || (!a[i].phone && a[i].name === u.name)) found = a[i];
+        if (!found) { found = { id: u.id || GM.uid('u'), name: u.name, phone: u.phone || '', pin: u.pin || '0000', owner: false, co: {} }; a.push(found); }
+        found.co[c.id] = u.role || 'viewer';
+      });
+    });
+    if (a.length && !a.some(function (x) { return x.owner; })) a[0].owner = true;
+    saveUsers(a);
+    return a;
+  }
+  function meUser() {
+    if (!SESSION) return null;
+    var a = usersEnsure();
+    for (var i = 0; i < a.length; i++) if (a[i].id === SESSION.id) return a[i];
+    return null;
+  }
+  function isOwner() { if (!SESSION) return true; var u = meUser(); return !!(u && u.owner); }
+  function myCompanies() {
+    var cos = coList() || [];
+    if (!SESSION) return cos;
+    var u = meUser();
+    if (!u) return [];
+    if (u.owner) return cos;
+    return cos.filter(function (c) { return !!u.co[c.id]; });
+  }
+  function myRoleKey(coId) {
+    var u = meUser();
+    if (!u) return 'admin';
+    if (u.owner) return 'admin';
+    return u.co[coId || coActive()] || '';
+  }
   coEnsure();
   var db = load();
 
@@ -1360,19 +1426,16 @@ var GM_XLSX = (function () {
      مفيش أي حاجة بتتنقل بين الشركتين. */
   function switchCompany(id) {
     if (!coFind(id)) return toast('الشركة دي مش موجودة', true);
+    if (!myCompanies().some(function (c) { return c.id === id; })) return toast('مش مسموح لك تفتح الشركة دي', true);
     if (id === coActive()) return;
     save();
     try { localStorage.setItem(CO_ACT, id); } catch (e) { return toast('تعذر فتح الشركة', true); }
     db = load();
     PC = null; GS = null; PA = null;
-    if (SESSION) {
-      var u = (db.users || []).filter(function (x) { return x.id === SESSION.id; })[0];
-      SESSION = u ? { id: u.id, name: u.name, role: u.role } : null;
-      if (u) GM.setActor(u.name);
-    }
+    if (SESSION) { var mu = meUser(); if (mu) GM.setActor(mu.name); }
     if (location.hash === '#/') render(); else location.hash = '#/';
     render();
-    if (!SESSION && db.users && db.users.length) loginScreen();
+    if (!SESSION && usersEnsure().length) loginScreen();
     toast('فتحت شركة ' + coName(id));
     if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.boot();
   }
@@ -1391,6 +1454,9 @@ var GM_XLSX = (function () {
     a.push({ id: id, name: name, createdAt: new Date().toISOString() });
     if (!coSaveList(a)) return toast('تعذر حفظ الشركة الجديدة', true);
     if (!writeBook(id, nb)) { coSaveList(a.filter(function (c) { return c.id !== id; })); return toast('مساحة الجهاز مش كفاية لشركة جديدة', true); }
+    var us = usersEnsure();
+    us.forEach(function (u) { if (u.owner) u.co[id] = 'admin'; });
+    saveUsers(us);
     GM.log(db, 'شركة جديدة', name);
     render();
     toast('اتعملت شركة ' + name + ' — دوس «افتح»');
@@ -1496,7 +1562,7 @@ var GM_XLSX = (function () {
     function adopt(row) {
       db = row.doc; setRev(row.rev); saveLocal(); setDirty(false); err = '';
       render();
-      if (db.users && db.users.length && !SESSION && !document.querySelector('.login')) loginScreen();
+      if (usersEnsure().length && !SESSION && !document.querySelector('.login')) loginScreen();
     }
     function hasData(x) {
       if (!x) return false;
@@ -2506,11 +2572,32 @@ var GM_XLSX = (function () {
     }
     return d.rolesCfg;
   }
-  function role() { return SESSION ? SESSION.role : 'admin'; }
-  function roleCfg() { var c = ensureRoles(db)[role()]; return c || { name: 'المالك', screens: '*', noPrices: false, readOnly: false }; }
+  function role() { if (!SESSION) return 'admin'; var k = myRoleKey(); return k || 'viewer'; }
+  function roleCfg() { var c = ensureRoles(db)[role()]; return c || { name: 'بدون صلاحية', levels: {}, noPrices: true, readOnly: true }; }
   function roleName(k) { var c = ensureRoles(db)[k]; return c ? c.name : k; }
-  function allowed(h) { var c = roleCfg(); if (c.screens === '*') return true; return (c.screens || []).indexOf(h) >= 0; }
-  function readOnly() { return !!roleCfg().readOnly; }
+  /* كل شاشة ليها مستوى: 0 مخفي | 1 عرض | 2 إضافة وتعديل | 3 كامل (حذف وترحيل) */
+  function roleLevels(c) {
+    if (!c) return {};
+    if (c.levels && typeof c.levels === 'object' && Object.keys(c.levels).length) return c.levels;
+    var m = {};
+    if (c.screens === '*') { ALL_ROUTES.forEach(function (h) { m[h] = 3; }); return m; }
+    (c.screens || []).forEach(function (h) { m[h] = c.readOnly ? 1 : 3; });
+    return m;
+  }
+  var OWNER_ONLY = { '#/users': 1, '#/roles': 1 };
+  function lvl(h) {
+    h = h || location.hash || '#/';
+    if (!SESSION) return 3;
+    if (isOwner()) return 3;
+    if (OWNER_ONLY[h]) return 0;
+    if (h === '#/companies') return myCompanies().length > 1 ? 1 : 0;
+    var c = ensureRoles(db)[role()];
+    return Number(roleLevels(c)[h] || 0);
+  }
+  function allowed(h) { return lvl(h) > 0; }
+  function canEdit(h) { return lvl(h || location.hash) >= 2; }
+  function canFull(h) { return lvl(h || location.hash) >= 3; }
+  function readOnly() { return !canEdit(); }
   function hidePrices() { return !!roleCfg().noPrices; }
   function money2(n) { return hidePrices() ? '•••' : GM.money(n); }
   function docAmount(d) {
@@ -2519,15 +2606,25 @@ var GM_XLSX = (function () {
   }
   function loginScreen() {
     var html = '<div class="login"><div class="login-card"><div class="brand" style="border:0;padding-bottom:8px"><div class="logo">GM</div><div><b>غنيم ميتل</b><span>نظام الإدارة</span></div></div>' +
-      '<label class="fld"><span>المستخدم</span><select id="lgUser">' + db.users.map(function (u) { return '<option value="' + u.id + '">' + esc(u.name) + ' — ' + esc(roleName(u.role)) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="fld"><span>المستخدم</span><select id="lgUser">' + usersEnsure().map(function (u) {
+        var cs = (coList() || []).filter(function (c) { return u.owner || u.co[c.id]; }).map(function (c) { return c.name; });
+        return '<option value="' + u.id + '">' + esc(u.name) + (cs.length ? ' — ' + esc(cs.join('، ')) : '') + '</option>';
+      }).join('') + '</select></label>' +
       '<label class="fld"><span>الرقم السري</span><input id="lgPin" type="password" inputmode="numeric"></label>' +
       '<button class="btn primary" id="lgOk" style="width:100%">دخول</button><p class="muted" id="lgErr" style="color:#c0392b;margin-top:10px"></p></div></div>';
     document.body.insertAdjacentHTML('beforeend', html);
     $('#lgOk').onclick = function () {
-      var u = db.users.find(function (x) { return x.id === $('#lgUser').value; });
+      var ul = usersEnsure();
+      var u = ul.filter(function (x) { return x.id === $('#lgUser').value; })[0];
       if (!u || String(u.pin) !== String($('#lgPin').value)) { $('#lgErr').textContent = 'الرقم السري غلط'; return; }
-      SESSION = { id: u.id, name: u.name, role: u.role };
+      SESSION = { id: u.id, name: u.name, phone: u.phone || '' };
       GM.setActor(u.name);
+      var mine = myCompanies();
+      if (!mine.length) { SESSION = null; $('#lgErr').textContent = 'الحساب ده مش متسجل في أي شركة'; return; }
+      if (!mine.some(function (c) { return c.id === coActive(); })) {
+        try { localStorage.setItem(CO_ACT, mine[0].id); } catch (e) { }
+        db = load();
+      }
       if (hidePrices()) {
         var ownKey = localKeyFor(u), own = null, okOwn = false;
         try { own = localStorage.getItem(ownKey); } catch (e) { own = null; }
@@ -2549,50 +2646,96 @@ var GM_XLSX = (function () {
   }
   R.roles = function () {
     var cfg = ensureRoles(db);
+    var LVL = [['0', 'مخفي'], ['1', 'عرض'], ['2', 'إضافة وتعديل'], ['3', 'كامل']];
+    var groups = NAV.map(function (grp) {
+      var items = grp.items.filter(function (i) { return i.h !== '#/roles' && i.h !== '#/users' && i.h !== '#/companies'; });
+      if (!items.length) return '';
+      return '<div class="lvl-grp"><b>' + esc(grp.g) + '</b>' + items.map(function (i) { return { h: i.h, t: i.t }; })
+        .concat([]).map(function (i) { return '<span class="lvl-name" data-lvlname="' + i.h + '">' + esc(i.t) + '</span>'; }).join('') + '</div>';
+    }).join('');
     var cards = Object.keys(cfg).map(function (k) {
-      var c = cfg[k], all = c.screens === '*';
-      var boxes = ALL_ROUTES.map(function (h) {
-        var on = all || (c.screens || []).indexOf(h) >= 0;
-        return '<label class="chk"><input type="checkbox" data-screen="' + k + '" value="' + h + '"' + (on ? ' checked' : '') + '> ' + esc(screenLabel(h)) + '</label>';
+      var c = cfg[k], lv = roleLevels(c);
+      var used = usersEnsure().filter(function (u) { return u.co[coActive()] === k; }).length;
+      var rows = NAV.map(function (grp) {
+        var items = grp.items.filter(function (i) { return i.h !== '#/roles' && i.h !== '#/users' && i.h !== '#/companies'; });
+        if (!items.length) return '';
+        return '<div class="lvl-grp"><b>' + esc(grp.g) + '</b>' + items.map(function (i) {
+          var v = String(lv[i.h] || 0);
+          return '<label class="lvl-row"><span>' + esc(i.t) + '</span><select data-lvl="' + k + '|' + i.h + '">' +
+            LVL.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+            '</select></label>';
+        }).join('') + '</div>';
       }).join('');
-      var used = db.users.filter(function (u) { return u.role === k; }).length;
-      return '<div class="card"><div class="card-h"><h3>' + esc(c.name) + '</h3><span class="muted">' + used + ' مستخدم</span></div>' +
+      return '<div class="card"><div class="card-h"><h3>' + esc(c.name) + '</h3><span class="muted">' + used + ' مستخدم في الشركة دي</span></div>' +
         '<div style="padding:12px 16px">' +
         '<label class="fld"><span>اسم الصلاحية</span><input id="rn_' + k + '" value="' + esc(c.name) + '"></label>' +
         '<label class="chk"><input type="checkbox" id="rnp_' + k + '"' + (c.noPrices ? ' checked' : '') + '> مايشوفش أي أسعار (شاشة، طباعة، تصدير)</label>' +
-        '<label class="chk"><input type="checkbox" id="rro_' + k + '"' + (c.readOnly ? ' checked' : '') + '> قراءة فقط (مايعدّلش حاجة)</label>' +
-        '<div class="screens">' + boxes + '</div>' +
+        '<div class="qa wrap" style="margin:8px 0"><button class="btn sm" data-lvlall="' + k + '|3">الكل كامل</button>' +
+        '<button class="btn sm" data-lvlall="' + k + '|2">الكل تعديل</button><button class="btn sm" data-lvlall="' + k + '|1">الكل عرض</button>' +
+        '<button class="btn sm ghost" data-lvlall="' + k + '|0">لا شيء</button></div>' +
+        '<div class="lvl-box">' + rows + '</div>' +
         '<div class="qa wrap" style="margin-top:10px"><button class="btn primary sm" data-save-role="' + k + '">حفظ</button>' +
         (k !== 'admin' ? '<button class="btn danger sm" data-del-role="' + k + '">حذف الصلاحية</button>' : '') + '</div>' +
         '</div></div>';
     }).join('');
-    return '<div class="page-head"><div><h1>الصلاحيات والشاشات</h1><p class="muted">كل صلاحية: اسمها، الشاشات اللي تشوفها، وهل تشوف الأسعار</p></div>' +
-      '<div class="qa"><button class="btn primary" data-act="newRole">+ صلاحية</button></div></div>' + cards;
+    return '<div class="page-head"><div><h1>الصلاحيات والأدوار</h1><p class="muted">كل دور: اسمه، واللي مسموح له بيه في كل شاشة. الأدوار دي بتاعة شركة ' + esc(coName(coActive()) || '') + ' لوحدها.</p></div>' +
+      '<div class="qa"><button class="btn primary" data-act="newRole">+ دور جديد</button></div></div>' +
+      '<div class="card"><div class="card-h"><h3>المستويات</h3></div><div style="padding:6px 16px 14px"><p class="muted">مخفي = الشاشة مش موجودة له خالص. عرض = يشوف بس. إضافة وتعديل = يسجل ويعدّل من غير حذف ولا ترحيل. كامل = كل حاجة.</p></div></div>' +
+      cards;
   };
   R.users = function () {
-    return '<div class="page-head"><div><h1>المستخدمون</h1><p class="muted">' + db.users.length + ' مستخدم</p></div><div class="qa"><button class="btn primary" data-act="newUser">+ مستخدم</button></div></div>' +
-      '<div class="card">' + (db.users.length ? '<table class="tbl"><thead><tr><th>الاسم</th><th>الصلاحية</th><th></th></tr></thead><tbody>' +
-        db.users.map(function (u) {
-          return '<tr><td><b>' + esc(u.name) + '</b></td><td>' + esc(roleName(u.role)) + '</td><td class="row-act"><button class="btn sm ghost" data-del-user="' + u.id + '">حذف</button></td></tr>';
-        }).join('') + '</tbody></table>' : '<p class="empty">مفيش مستخدمين — النظام مفتوح من غير دخول.</p>') + '</div>';
+    var ul = usersEnsure(), cos = coList() || [];
+    var rows = ul.map(function (u) {
+      var mine = cos.filter(function (c) { return u.owner || u.co[c.id]; });
+      return '<tr><td><b>' + esc(u.name) + '</b>' + (u.owner ? ' <span class="pill ok">المالك</span>' : '') + '<div class="muted" style="font-size:11px">' + esc(u.phone || 'من غير رقم') + '</div></td>' +
+        '<td>' + (mine.length ? mine.map(function (c) { return esc(c.name) + ': ' + esc(u.owner ? 'كل حاجة' : roleName2(u.co[c.id], c.id)); }).join('<br>') : '<span class="muted">مش في أي شركة</span>') + '</td>' +
+        '<td class="row-act"><button class="btn sm ghost" data-edit-user="' + u.id + '">تعديل</button>' +
+        (!u.owner ? '<button class="btn sm ghost" data-del-user="' + u.id + '">حذف</button>' : '') + '</td></tr>';
+    }).join('');
+    return '<div class="page-head"><div><h1>المستخدمون</h1><p class="muted">' + ul.length + ' مستخدم — الشخص الواحد ممكن يكون له دور مختلف في كل شركة</p></div><div class="qa"><button class="btn primary" data-act="newUser">+ مستخدم</button></div></div>' +
+      '<div class="card">' + (ul.length ? '<table class="tbl"><thead><tr><th>الاسم</th><th>الشركات والدور</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p class="empty">مفيش مستخدمين — النظام مفتوح من غير دخول.</p>') + '</div>';
   };
-  function userForm() {
-    var opts = Object.keys(ensureRoles(db)).map(function (k) { return { value: k, label: roleName(k) }; });
-    formModal('مستخدم جديد', [
-      { name: 'name', label: 'الاسم' },
-      { name: 'role', label: 'الصلاحية', type: 'select', options: opts },
-      { name: 'pin', label: 'الرقم السري', type: 'password' }
-    ], 'حفظ', function (d) {
-      if (!d.name.trim()) return toast('الاسم مطلوب', true);
-      var hasOwner = db.users.some(function (u) { return u.role === 'admin'; });
-      var role0 = d.role;
-      if (!hasOwner) { role0 = 'admin'; }
-      db.users.push({ id: GM.uid('u'), name: d.name.trim(), role: role0, pin: d.pin || '0000' });
-      GM.log(db, 'إضافة مستخدم', d.name); save(); render();
-      toast(hasOwner ? 'تمت الإضافة' : 'أول مستخدم لازم يكون المالك — اتعمل كده تلقائي');
-    });
+  function roleName2(k, coId) {
+    var b = readBook(coId);
+    var cfg = b ? ensureRoles(b) : ensureRoles(db);
+    return cfg[k] ? cfg[k].name : (k || 'بدون');
   }
-
+  function userForm(uid) {
+    var ul = usersEnsure(), cos = coList() || [];
+    var u = uid ? ul.filter(function (x) { return x.id === uid; })[0] : null;
+    var body = '<label class="fld"><span>الاسم</span><input id="uName" value="' + esc(u ? u.name : '') + '"></label>' +
+      '<label class="fld"><span>الموبايل (للدخول)</span><input id="uPhone" inputmode="tel" value="' + esc(u ? (u.phone || '') : '') + '"></label>' +
+      '<label class="fld"><span>الرقم السري</span><input id="uPin" type="password" inputmode="numeric" value="' + esc(u ? (u.pin || '') : '') + '"></label>' +
+      (u && u.owner ? '<p class="muted">ده حساب المالك — بيشوف كل الشركات وكل حاجة، ومحدش يقدر يقفله.</p>' : '') +
+      '<div class="lvl-box" style="margin-top:8px"><b>الدور في كل شركة</b>' + cos.map(function (c) {
+        var b = readBook(c.id);
+        var cfg = b ? ensureRoles(b) : {};
+        var cur = u && u.co[c.id] ? u.co[c.id] : '';
+        return '<label class="lvl-row"><span>' + esc(c.name) + '</span><select data-uco="' + c.id + '">' +
+          '<option value="">بدون — مش في الشركة دي</option>' +
+          Object.keys(cfg).map(function (k) { return '<option value="' + k + '"' + (cur === k ? ' selected' : '') + '>' + esc(cfg[k].name) + '</option>'; }).join('') +
+          '</select></label>';
+      }).join('') + '</div>';
+    openModal(u ? 'تعديل مستخدم' : 'مستخدم جديد', body,
+      '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="uOk">حفظ</button>');
+    $('#uOk').onclick = function () {
+      if (lockNow('uOk')) return;
+      var nm = ($('#uName').value || '').trim(), ph = ($('#uPhone').value || '').trim(), pin = ($('#uPin').value || '').trim();
+      if (!nm) return toast('الاسم مطلوب', true);
+      var all = usersEnsure();
+      if (all.some(function (x) { return x.id !== uid && ph && x.phone === ph; })) return toast('الرقم ده مستخدم بالفعل', true);
+      var rec = u || { id: GM.uid('u'), name: nm, phone: ph, pin: pin || '0000', owner: false, co: {} };
+      rec.name = nm; rec.phone = ph; if (pin) rec.pin = pin;
+      if (!u) { all.push(rec); }
+      document.querySelectorAll('[data-uco]').forEach(function (sel) {
+        var cid = sel.getAttribute('data-uco');
+        if (sel.value) rec.co[cid] = sel.value; else delete rec.co[cid];
+      });
+      saveUsers(all);
+      closeModal(); render();
+      toast(u ? 'اتحفظت بيانات ' + nm : 'اتضاف ' + nm);
+    };
+  }
   /* ---------- ملف إكسل: نسخة من شكل البرنامج ---------- */
   function wbSheets() {
     var H = function (a) { return a.map(function (t) { return { v: t, t: 'h' }; }); };
@@ -2770,7 +2913,7 @@ var GM_XLSX = (function () {
   }
   /* ---------- الشركات ---------- */
   R.companies = function () {
-    var a = coList() || [], act = coActive(), hp = hidePrices();
+    var a = myCompanies(), act = coActive(), hp = hidePrices();
     var cards = a.map(function (c) {
       var live = c.id === act;
       var b = live ? db : readBook(c.id);
@@ -2791,12 +2934,12 @@ var GM_XLSX = (function () {
           '<br>مبيعات الشركة دي لوحدها: ' + GM.fmt(k.sales) + ' — مستنداتها: ' + ((b.docs || []).length) + '</p>';
       }
       return '<div class="card"><div class="card-h"><h3>' + esc(c.name) + (live ? ' <span class="pill ok">مفتوحة</span>' : '') + '</h3>' +
-        '<div class="qa"><button class="btn sm ghost" data-co-rename="' + c.id + '">تغيير الاسم</button>' +
+        '<div class="qa">' + (isOwner() ? '<button class="btn sm ghost" data-co-rename="' + c.id + '">تغيير الاسم</button>' : '') +
         (live ? '' : '<button class="btn primary sm" data-co-open="' + c.id + '">افتح</button>') + '</div></div>' +
         '<div style="padding:12px 16px">' + body + '</div></div>';
     }).join('');
     return '<div class="page-head"><div><h1>الشركات</h1><p class="muted">كل شركة دفترها لوحده: خزنتها ومخزنها وأصنافها وعملاءها وتقاريرها. الأرقام تحت كل شركة بتاعتها لوحدها، ومفيش جمع بين شركتين.</p></div>' +
-      '<div class="qa"><button class="btn primary" data-act="coNew">+ شركة جديدة</button></div></div>' +
+      '<div class="qa">' + (isOwner() ? '<button class="btn primary" data-act="coNew">+ شركة جديدة</button>' : '') + '</div></div>' +
       cards +
       '<div class="card"><div class="card-h"><h3>ملاحظة</h3></div><div style="padding:4px 16px 14px"><p class="muted">الشركة المفتوحة بس هي اللي بتتسجل عليها أي حركة. لو عايز تشتغل في التانية، دوس «افتح» جنبها. الاسم اللي فوق في كل شاشة وفي كل طباعة هو اسم الشركة المفتوحة.</p></div></div>';
   };
@@ -2832,7 +2975,7 @@ var GM_XLSX = (function () {
     var cur = location.hash || '#/';
     var sb = $('#navSide');
     sb.innerHTML = NAV.map(function (grp) {
-      var items = grp.items.filter(function (i) { return allowed(i.h); });
+      var items = grp.items.filter(function (i) { if (i.h === '#/companies' && myCompanies().length < 2 && !isOwner()) return false; return allowed(i.h); });
       if (!items.length) return '';
       return '<div class="ng"><span>' + grp.g + '</span>' + items.map(function (i) {
         return '<a href="' + i.h + '" class="' + (cur === i.h ? 'on' : '') + '">' + i.t + '</a>';
@@ -2852,6 +2995,15 @@ var GM_XLSX = (function () {
     drawNav();
     if (handleNew()) return;
     var v = route();
+    var hh = location.hash || '#/';
+    if (!allowed(hh)) {
+      $('#view').innerHTML = '<div class="card" style="max-width:520px;margin:26px auto;padding:20px;text-align:center">' +
+        '<h3 style="margin:0 0 8px">الشاشة دي مش ضمن صلاحيتك</h3>' +
+        '<p class="muted">اطلب من المالك يفتحهالك من شاشة الصلاحيات، أو ارجع للرئيسية.</p>' +
+        '<div style="margin-top:14px"><button class="btn primary" data-go="#/">الرئيسية</button></div></div>';
+      $('#topTitle').textContent = 'مش مسموح';
+      return;
+    }
     $('#view').innerHTML = v();
     wrapTables($('#view'));
     var h = location.hash;
@@ -2870,9 +3022,10 @@ var GM_XLSX = (function () {
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename]');
+    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
+    if (!canFull() && (t.dataset.delDoc || t.dataset.rev || t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.finish || t.dataset.conv || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف أو الترحيل', true); return; }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
@@ -2907,10 +3060,13 @@ var GM_XLSX = (function () {
     if (t.dataset.saveRole) {
       var rk = t.dataset.saveRole, cfg2 = ensureRoles(db), c2 = cfg2[rk] || {};
       var nm = ($('#rn_' + rk) ? $('#rn_' + rk).value : c2.name || rk).trim() || c2.name || rk;
-      var screens = Array.prototype.slice.call(document.querySelectorAll('[data-screen="' + rk + '"]')).filter(function (b) { return b.checked; }).map(function (b) { return b.value; });
+      var lvls = {};
+      document.querySelectorAll('[data-lvl^="' + rk + '|"]').forEach(function (sel) { lvls[sel.getAttribute('data-lvl').split('|')[1]] = Number(sel.value) || 0; });
+      var screens = ALL_ROUTES.filter(function (h) { return Number(lvls[h] || 0) > 0; });
       c2.name = nm;
       c2.noPrices = !!($('#rnp_' + rk) && $('#rnp_' + rk).checked);
-      c2.readOnly = !!($('#rro_' + rk) && $('#rro_' + rk).checked);
+      c2.levels = lvls;
+      c2.readOnly = !screens.some(function (h) { return Number(lvls[h]) >= 2; });
       c2.screens = (screens.length === ALL_ROUTES.length) ? '*' : screens;
       cfg2[rk] = c2; db.roles = db.roles || {}; db.roles[rk] = nm;
       GM.log(db, 'تعديل صلاحية', nm + ' — ' + (c2.screens === '*' ? 'كل الشاشات' : screens.length + ' شاشة'));
@@ -2918,7 +3074,8 @@ var GM_XLSX = (function () {
     }
     if (t.dataset.delRole) {
       var dk = t.dataset.delRole;
-      if (db.users.some(function (u) { return u.role === dk; })) { toast('الصلاحية مستخدمة — غيّر مستخدمينها الأول', true); return; }
+      var inUse = usersEnsure().some(function (u) { return u.co[coActive()] === dk; });
+      if (inUse) { toast('الدور ده مستخدم في الشركة دي — غيّر مستخدمينه الأول', true); return; }
       confirmBox('حذف صلاحية', 'الصلاحية هتتشال من القائمة. المستخدمين مش هيتأثروا لأن مفيش حد عليها.', 'حذف', function () {
         delete ensureRoles(db)[dk]; GM.log(db, 'حذف صلاحية', dk); save(); render(); toast('اتشالت');
       }); return;
@@ -2952,7 +3109,7 @@ var GM_XLSX = (function () {
         var nm2 = (d.name || '').trim(); if (!nm2) { toast('اكتب اسم', true); return; }
         var key = 'r' + Date.now().toString(36);
         var base = ensureRoles(db)[d.base] || { screens: '*', noPrices: false, readOnly: false };
-        ensureRoles(db)[key] = { name: nm2, screens: base.screens === '*' ? '*' : (base.screens || []).slice(), noPrices: !!base.noPrices, readOnly: !!base.readOnly };
+        ensureRoles(db)[key] = { name: nm2, levels: JSON.parse(JSON.stringify(roleLevels(base))), screens: base.screens === '*' ? '*' : (base.screens || []).slice(), noPrices: !!base.noPrices, readOnly: !!base.readOnly };
         db.roles = db.roles || {}; db.roles[key] = nm2;
         GM.log(db, 'إضافة صلاحية', nm2); save(); render(); toast('اتضافت ' + nm2);
       });
@@ -3025,9 +3182,17 @@ var GM_XLSX = (function () {
       if (Number(d.opening) > 0) GM.addOpening(db, { accountId: newAccId, amount: d.opening });
       GM.log(db, 'إضافة حساب', d.name); save(); render(); toast('تمت الإضافة');
     });
+    if (t.dataset.editUser) { userForm(t.dataset.editUser); return; }
     if (t.dataset.delUser) {
-      var du = db.users.find(function (x) { return x.id === t.dataset.delUser; });
-      confirmBox('حذف مستخدم', 'حذف ' + (du ? du.name : '') + '؟', 'حذف', function () { db.users = db.users.filter(function (x) { return x.id !== t.dataset.delUser; }); save(); render(); }, true);
+      var du = usersEnsure().filter(function (x) { return x.id === t.dataset.delUser; })[0];
+      confirmBox('حذف مستخدم', 'حذف ' + (du ? du.name : '') + '؟ مش هيقدر يدخل تاني.', 'حذف', function () {
+        saveUsers(usersEnsure().filter(function (x) { return x.id !== t.dataset.delUser; })); render();
+      }, true);
+      return;
+    }
+    if (t.dataset.lvlAll) {
+      var pa0 = t.dataset.lvlAll.split('|'), ck0 = ensureRoles(db)[pa0[0]];
+      if (ck0) { ck0.levels = {}; ALL_ROUTES.forEach(function (h) { ck0.levels[h] = Number(pa0[1]); }); save(); render(); toast('اتظبطت — اضغط حفظ'); }
       return;
     }
     if (t.dataset.coOpen) { switchCompany(t.dataset.coOpen); return; }
@@ -3804,10 +3969,13 @@ var GM_XLSX = (function () {
   window.addEventListener('hashchange', function () { document.body.classList.remove('nav-open'); render(); });
   $('#menuBtn').onclick = function () { document.body.classList.toggle('nav-open'); };
   var chipBtn = $('#coChip');
-  if (chipBtn) chipBtn.onclick = function () { if (allowed('#/companies')) go('#/companies'); else toast('الشركات للمالك بس', true); };
+  if (chipBtn) chipBtn.onclick = function () {
+    if (myCompanies().length < 2) return toast('إنت في شركة واحدة', false);
+    if (allowed('#/companies')) go('#/companies'); else toast('الشركات مش متاحة لحسابك', true);
+  };
   $('#navBack').onclick = function () { document.body.classList.remove('nav-open'); };
   $('#navSide').addEventListener('click', function (e) { if (e.target.closest('a')) document.body.classList.remove('nav-open'); });
-  if (db.users.length && !SESSION) loginScreen();
+  if (usersEnsure().length && !SESSION) loginScreen();
   /* لو الصلاحية مش مسموح لها بالشاشة المفتوحة، نوديه أول شاشة مسموحة */
   function ensureAllowedRoute() {
     var h = location.hash || '#/';
@@ -3824,7 +3992,8 @@ var GM_XLSX = (function () {
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
-  window.GM_APP = { printDoc: printDoc, exportWorkbook: exportWorkbook, wbSheets: wbSheets, xlsx: function () { return GM_XLSX.build(wbSheets()); }, companies: coList, activeCompany: coActive, switchCompany: switchCompany, coAdd: coAdd, coRename: coRename, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = db.users.find(function (x) { return x.name === n; }); if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, role: u.role }; return true; } return false; } };
+  window.GM_APP = { printDoc: printDoc, exportWorkbook: exportWorkbook, wbSheets: wbSheets, xlsx: function () { return GM_XLSX.build(wbSheets()); }, companies: coList, activeCompany: coActive, switchCompany: switchCompany, coAdd: coAdd, coRename: coRename, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = usersEnsure().filter(function (x) { return x.name === n; })[0]; if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, phone: u.phone || '' }; return true; } return false; },
+    users: usersEnsure, saveUsers: saveUsers, myCompanies: myCompanies, lvl: lvl, meUser: meUser, isOwner: isOwner };
 })();
 </script>
 </body>
