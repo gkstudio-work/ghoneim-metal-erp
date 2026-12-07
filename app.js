@@ -1575,7 +1575,7 @@
       var r = GM.recordPartnerDeal(db, acc.id, { buyPer: p.buyPer, allInPer: p.allInPer, sellPer: p.sellPer,
         capitalCoversLabour: p.capitalCoversLabour === true, sharePct: p.sharePct, lossPct: p.lossPct });
       if (r.error) { toast(r.error, true); return; }
-      save(); render(); toast('اتسجلت ' + r.ok.no + ' — نصيبه ' + GM.money(r.ok.partnerShare));
+      save(); render(); toast('اتسجلت صفقة ' + r.ok.no + ' — الربح المستحق بقى ' + GM.money(r.ok.partnerShare));
     });
   }
   function printPartnerCalc() {
@@ -1688,7 +1688,7 @@
       if (!(bP.profit > 0)) { toast('مفيش ربح مستحق يتسحب', true); return; }
       confirmBox('سحب الأرباح', 'هيتسحب ' + GM.money(bP.profit) + ' أرباح، ورأس المال (' + GM.fmt(bP.capital) + ') بيفضل شغال. متأكد؟', 'اسحب', function () {
         var r = GM.partnerWithdraw(db, accP.id, 'profit', {}); if (r.error) { toast(r.error, true); return; }
-        save(); render(); toast('اتسحب ' + GM.money(bP.profit));
+        save(); render(); toast('اتسحبت أرباح ' + GM.money(bP.profit) + ' — رأس المال فاضل زي ما هو');
       });
       return;
     }
