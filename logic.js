@@ -683,6 +683,8 @@ var GM = (function () {
     }
     inv.netAmt = lines.reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0) + (Number(inv.extra) || 0);
     inv.taxAmt = lines.reduce(function (t, l) { return t + (Number(l.taxAmt) || 0); }, 0);
+    /* فاتورة بإجمالي صفر أو بالسالب ممنوعة قبل الترحيل. */
+    if (docTotal(inv) <= 0) return { error: 'إجمالي الفاتورة ' + fmt(docTotal(inv)) + ' — لازم يكون أكبر من صفر. راجع السعر والخصم.' };
     inv.taxRegNo = taxInfo(db).regNo;
     inv.taxRates = lines.map(function (l) { return Number(l.taxRate) || 0; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
     db.docs.push(inv);

@@ -208,7 +208,7 @@ var GM_XLSX = (function () {
       if (typeof db !== 'undefined' && db && db.v === 1) {
         var cid = coActive();
         db.users = a.filter(function (u) { return u.owner || u.co[cid]; }).map(function (u) {
-          return { id: u.id, name: u.name, phone: u.phone || '', pin: u.pin || '0000', role: u.owner ? 'admin' : u.co[cid] };
+          return { id: u.id, name: u.name, phone: u.phone || '', pinHash: u.pinHash || '', pinSalt: u.pinSalt || '', pin: u.pin || '', role: u.owner ? 'admin' : u.co[cid] };
         });
         save();
       }
@@ -224,7 +224,7 @@ var GM_XLSX = (function () {
       (b.users || []).forEach(function (u) {
         var found = null;
         for (var i = 0; i < a.length; i++) if (a[i].id === u.id || (a[i].phone && u.phone && a[i].phone === u.phone) || (!a[i].phone && a[i].name === u.name)) found = a[i];
-        if (!found) { found = { id: u.id || GM.uid('u'), name: u.name, phone: u.phone || '', pin: u.pin || '0000', owner: false, co: {} }; a.push(found); }
+        if (!found) { found = { id: u.id || GM.uid('u'), name: u.name, phone: u.phone || '', pinHash: u.pinHash || '', pinSalt: u.pinSalt || '', pin: u.pin || '', owner: false, co: {} }; a.push(found); }
         found.co[c.id] = u.role || 'viewer';
       });
     });
@@ -945,9 +945,12 @@ var GM_XLSX = (function () {
             return '<option value="' + o[0] + '"' + (cur === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
           }).join('') + '</select></label>'
         : '') +
+      ((kind === 'sale' || kind === 'purchase' || kind === 'quotation')
+        ? '<label class="fld"><span>خصم على المستند</span><input id="dDisc" type="number" min="0" step="0.01" value="' + ((existing && Number(existing.extra)) ? Math.abs(Number(existing.extra)) : 0) + '"></label>'
+        : '') +
       '<div class="lines" id="dLines"></div>' +
       '<button class="btn ghost sm" id="dAdd">+ سطر</button>' +
-      '<div class="tot">الإجمالي: <b id="dTotal">0</b></div>';
+      '<div class="tot">الإجمالي بعد الخصم: <b id="dTotal">0</b></div>';
     var ttl = existing ? ('تعديل ' + (KIND[existing.kind] ? KIND[existing.kind].label : 'مستند') + ' ' + existing.no)
       : (kind === 'purchase' ? 'أمر شراء جديد' : (kind === 'quotation' ? 'عرض سعر جديد' : (kind === 'ret' ? 'مرتجع جديد' : 'أمر بيع جديد')));
     openModal(ttl, html,
@@ -1000,8 +1003,17 @@ var GM_XLSX = (function () {
       }
       total();
     }
+    function discNow() {
+      var e = $('#dDisc');
+      var v = e ? Number(e.value) || 0 : 0;
+      return v > 0 ? v : 0;
+    }
     function total() {
-      $('#dTotal').textContent = hidePrices() ? '•••' : GM.money(lines.reduce(function (s, l) { return s + l.qty * l.price; }, 0));
+      var gross = lines.reduce(function (s, l) { return s + l.qty * l.price; }, 0);
+      var net = gross - discNow();
+      var elT = $('#dTotal');
+      if (elT) elT.textContent = hidePrices() ? '•••' : GM.money(net);
+      if (elT) elT.style.color = (net <= 0 && gross !== 0) ? '#b3261e' : '';
       document.querySelectorAll('#dLines .lsum').forEach(function (e) {
         var l = lines[+e.dataset.i]; if (!l) return;
         e.textContent = hidePrices() ? '•••' : GM.fmt(l.price) + ' × ' + GM.fmt(l.qty) + ' = ' + GM.fmt(l.price * l.qty);
@@ -1015,6 +1027,7 @@ var GM_XLSX = (function () {
       });
     }
     $('#dAdd').onclick = function () { var last = lines[lines.length - 1]; var it = db.items.find(function (i) { return i.id === (last && last.itemId); }) || db.items[0]; lines.push(blank(it)); draw(); };
+    if ($('#dDisc')) $('#dDisc').addEventListener('input', function () { total(); });
     $('#dSave').onclick = function () {
       if (lockNow('dSave')) return;
       var keep = lines.filter(function (l) { return l.qty > 0; }).map(function (l) {
@@ -1023,6 +1036,7 @@ var GM_XLSX = (function () {
       if (!keep.length) { toast('أضف كمية', true); return; }
       var data = { partnerId: $('#dPartner').value, date: $('#dDate').value || GM.today(), lines: keep };
       if ($('#dPay')) data.payMode = $('#dPay').value;
+      var discVal = discNow();
       if (existing) {
         /* نفس فحص السطور على مسار التعديل — التعديل كان بيعدّي من غير أي فحص،
            فسعر سالب أو كمية سالبة كانوا بيتحفظوا على أمر قايم. */
@@ -1030,6 +1044,13 @@ var GM_XLSX = (function () {
         if (badEdit) { toast('مش هينفع نحفظ: ' + badEdit, true); return; }
         existing.partnerId = data.partnerId; existing.date = data.date; existing.lines = data.lines;
         if (data.payMode) existing.payMode = data.payMode;
+        existing.extra = discVal > 0 ? -discVal : 0;
+        existing.netAmt = GM.netTotal(existing);
+        if (GM.docTotal(existing) <= 0 && !hidePrices()) {
+          existing.extra = 0; existing.netAmt = GM.netTotal(existing);
+          toast('الإجمالي بعد الخصم صفر أو بالسالب — راجع الخصم والأسعار', true);
+          return;
+        }
         GM.log(db, 'تعديل مستند', existing.no);
         save(); closeModal(); render(); toast('تم تعديل ' + existing.no);
         return;
@@ -1038,6 +1059,15 @@ var GM_XLSX = (function () {
       if (kind === 'purchase') d = GM.createPO(db, data);
       else if (kind === 'ret') { var rr = GM.createReturn(db, Object.assign({ dir: dir || 'in' }, data)); if (rr.error) { toast(rr.error, true); return; } d = rr.ok; }
       else d = GM.createSO(db, data);
+      if (d && d.error) { toast(d.error, true); return; }
+      /* الخصم بيتحفظ كـ extra سالب على المستند نفسه، مش موزّع على أسعار السطور —
+         عشان سعر البيع المسجل في التقارير يفضل زي ما هو. */
+      if (discVal > 0 && d) { d.extra = -discVal; d.netAmt = GM.netTotal(d); }
+      if (d && GM.docTotal(d) <= 0 && !hidePrices()) {
+        db.docs = db.docs.filter(function (x) { return x.id !== d.id; });
+        toast('الإجمالي بعد الخصم صفر أو بالسالب — راجع الخصم والأسعار', true);
+        return;
+      }
       save(); closeModal(); toast('تم حفظ ' + d.no);
       go(kind === 'purchase' ? '#/purchases' : (kind === 'quotation' ? '#/quotations' : (kind === 'ret' ? '#/returns' : '#/sales')));
     };
@@ -1075,10 +1105,32 @@ var GM_XLSX = (function () {
         }
       }
     });
+    /* قيمة الفاتورة قبل الإصدار: الكميات في الفورم × سعر السطر */
+    if (kind === 'invoice') {
+      var note = document.createElement('div');
+      note.className = 'muted';
+      note.style.cssText = 'font-size:12.5px;margin:0 0 8px';
+      var frmEl = $('#frm');
+      if (frmEl && frmEl.parentNode) frmEl.parentNode.insertBefore(note, frmEl);
+      var drawInv = function () {
+        var t = 0;
+        rows.forEach(function (r) {
+          var inp = document.querySelector('[name="q_' + r.l.id + '"]');
+          var v = inp ? Number(inp.value) || 0 : 0;
+          t += v * (Number(r.l.price) || 0);
+        });
+        note.textContent = hidePrices() ? 'قيمة الفاتورة: •••' : ('قيمة الفاتورة قبل الإصدار: ' + GM.money(t));
+      };
+      rows.forEach(function (r) {
+        var inp = document.querySelector('[name="q_' + r.l.id + '"]');
+        if (inp) inp.addEventListener('input', drawInv);
+      });
+      drawInv();
+    }
   }
-  function receiveDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); if (!permCan('approve', 'grn')) return toast(permWhy('approve', 'grn'), true); qtyForm('receive', id); }
-  function deliverDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); if (!permCan('approve', 'delivery')) return toast(permWhy('approve', 'delivery'), true); qtyForm('deliver', id); }
-  function invoiceDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); if (!permCan('add', 'invoice')) return toast(permWhy('add', 'invoice'), true); qtyForm('invoice', id); }
+  function receiveDoc(id) { if (!permCan('approve', 'grn')) return toast(permWhy('approve', 'grn'), true); qtyForm('receive', id); }
+  function deliverDoc(id) { if (!permCan('approve', 'delivery')) return toast(permWhy('approve', 'delivery'), true); qtyForm('deliver', id); }
+  function invoiceDoc(id) { if (!permCan('add', 'invoice')) return toast(permWhy('add', 'invoice'), true); qtyForm('invoice', id); }
   function docEditable(d) {
     if (!d || d.reversed) return false;
     if (['purchase', 'sale'].indexOf(d.kind) < 0) return false;   /* العروض بتتعدل من شاشتها */
@@ -1279,10 +1331,10 @@ var GM_XLSX = (function () {
       var leftTxt = isSet && !rawSets ? GM.setLeftover(db, i.id).map(function (x) { return GM.fmt(x.qty) + ' ' + esc(x.name); }).join(' + ') : '';
       var subStyle = 'display:block;font-size:10.5px;color:var(--muted);line-height:1.45';
       var recipeTxt = isSet ? '<span style="' + subStyle + '">' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + '</span>' + (leftTxt ? '<span style="' + subStyle + '">فاضل: ' + leftTxt + '</span>' : '') : '';
-      var avail0 = GM.physical(db, i.id) - GM.reserved(db, i.id), mn0 = Number(i.min || 0);
+      var avail0 = GM.available(db, i.id), mn0 = Number(i.min || 0);
       var attnNow = (mn0 > 0 && avail0 <= mn0) || avail0 < 0 || ((i.buy || 0) > 0 && (i.price || 0) > 0 && (i.price || 0) < (i.buy || 0)) ? '1' : '0';
       return '<tr data-nm="' + esc(((i.name || '') + ' ' + (i.code || '')).toLowerCase()) + '" data-cat="' + esc(i.catName || '') + '" data-unit="' + esc(i.unit || '') + '" data-attn="' + attnNow + '"><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
-        '<td class="m-hide">' + esc(i.catName || '—') + '</td><td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
+        '<td class="m-hide">' + esc(i.catName || '—') + '</td><td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(Math.max(0, ph - r)) + '</td>' +
         (hp ? '' : '<td>' + (isSet ? GM.fmt(GM.setRecipeBuy(db, i.id)) + '<span class="muted" style="font-size:10.5px">*</span>' : GM.fmt(i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? '<span class="muted" style="font-size:10.5px">*</span>' : '') + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td class="m-hide">' + ((i.costRows || []).length ? GM.fmt((i.costRows || []).reduce(function (t2, r2) { return t2 + (Number(r2.amount) || 0); }, 0)) : '—') + '</td><td>' + GM.fmt(ph * c) + '</td>') +
         '<td class="row-act"><button class="btn sm primary only-mobile" style="padding:6px 7px" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
@@ -1900,6 +1952,7 @@ var GM_XLSX = (function () {
       '<div class="tot">' +
         (d.kind === 'invoice' && !hidePrices() ? '<div class="tot-sub">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></div>' : '') +
         taxBox +
+        ((Number(d.extra) || 0) !== 0 && !hidePrices() ? '<div class="tot-sub">قبل الخصم: <b>' + GM.money(GM.netTotal(d) - (Number(d.extra) || 0)) + '</b> — الخصم: <b>' + GM.money(Math.abs(Number(d.extra) || 0)) + '</b></div>' : '') +
         'الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
@@ -1932,7 +1985,8 @@ var GM_XLSX = (function () {
     if (d.kind === 'purchase' && d.status !== 'received' && !d.reversed) ops += '<button class="btn primary" id="dRcv">استلام البضاعة</button>';
     if (d.kind === 'invoice' && !d.reversed) ops += '<button class="btn primary" id="dCol">تحصيل</button>';
     var foot = ops + '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +
-      (docEditable(d) ? '<button class="btn" id="dEdit">تعديل</button><button class="btn danger" id="dDel">حذف</button>' : '') +
+      ((docEditable(d) && permCan('edit', d.kind)) ? '<button class="btn" id="dEdit">تعديل</button>' : '') +
+      ((docEditable(d) && permCan('delete', d.kind)) ? '<button class="btn danger" id="dDel">حذف</button>' : '') +
       (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>');
     openModal(d.no, body, foot, true);
     if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
@@ -2345,7 +2399,7 @@ var GM_XLSX = (function () {
       return '<tr><td class="mono">' + esc(q.no) + '</td>' +
         '<td class="desk-only">' + q.date + '</td>' +
         '<td>' + esc(q.partnerName || partner(q.partnerId).name) +
-          '<div class="muted" style="font-size:11px">' + q.date + ' — صالح لحد ' + (q.expiryDate || '—') + '</div></td>' +
+          '<div class="muted only-mobile" style="font-size:11px">صالح لحد ' + (q.expiryDate ? dmy(q.expiryDate) : '—') + '</div></td>' +
         '<td class="desk-only">' + (q.expiryDate || '—') + '</td>' +
         '<td>' + money2(t.error ? 0 : t.total) + '</td><td>' + quotePill(q.effectiveStatus) + '</td>' +
         '<td class="row-act">' + acts(q) + '</td></tr>';
@@ -2634,7 +2688,7 @@ var GM_XLSX = (function () {
     }
     $('#lgUser').onchange = drawCos;
     drawCos();
-    $('#lgOk').onclick = function () {
+    $('#lgOk').onclick = async function () {
       var ul = usersEnsure();
       var u = ul.filter(function (x) { return x.id === $('#lgUser').value; })[0];
       var lock = lockInfo(u);
@@ -2642,7 +2696,8 @@ var GM_XLSX = (function () {
         $('#lgErr').textContent = 'الحساب مقفول مؤقتًا بعد محاولات غلط. جرّب تاني بعد ' + Math.ceil((lock.until - Date.now()) / 60000) + ' دقيقة.';
         return;
       }
-      if (!u || String(u.pin) !== String($('#lgPin').value)) {
+      var pinOk = u ? await USERS.checkPin(u, $('#lgPin').value) : false;
+      if (!pinOk) {
         var st = lockFail(u);
         $('#lgErr').textContent = st.until > Date.now()
           ? ('الحساب مقفول ٥ دقايق بعد ٥ محاولات غلط.')
@@ -2650,6 +2705,8 @@ var GM_XLSX = (function () {
         return;
       }
       lockClear(u);
+      /* ترحيل: أول دخول ناجح بيحوّل الرقم الصريح القديم لـ hash */
+      if (USERS.needsHash(u)) { try { await USERS.setPin(u, $('#lgPin').value); saveUsers(usersEnsure()); } catch (eH) { } }
       SESSION = { id: u.id, name: u.name, phone: u.phone || '' };
       sessWrite();
       setTimeout(function () { auditSchedule('login'); }, 600);
@@ -2763,7 +2820,7 @@ var GM_XLSX = (function () {
     var u = uid ? ul.filter(function (x) { return x.id === uid; })[0] : null;
     var body = '<label class="fld"><span>الاسم</span><input id="uName" value="' + esc(u ? u.name : '') + '"></label>' +
       '<label class="fld"><span>الموبايل (للدخول)</span><input id="uPhone" inputmode="tel" value="' + esc(u ? (u.phone || '') : '') + '"></label>' +
-      '<label class="fld"><span>الرقم السري</span><input id="uPin" type="password" inputmode="numeric" value="' + esc(u ? (u.pin || '') : '') + '"></label>' +
+      '<label class="fld"><span>الرقم السري</span><input id="uPin" type="password" inputmode="numeric" value="" placeholder="' + (u ? 'سيبه فاضي = من غير تغيير' : '٤ أرقام') + '"></label>' +
       (u && u.owner ? '<p class="muted">ده حساب المالك — بيشوف كل الشركات وكل حاجة، ومحدش يقدر يقفله.</p>' : '') +
       '<div class="lvl-box" style="margin-top:8px"><b>الدور في كل شركة</b>' + cos.map(function (c) {
         var b = readBook(c.id);
@@ -2784,11 +2841,17 @@ var GM_XLSX = (function () {
          بيتكتب على القديمة — فالتوست بيقول «اتحفظ» والبيانات زي ما هي. */
       var coSel = {};
       document.querySelectorAll('[data-uco]').forEach(function (sel) { coSel[sel.getAttribute('data-uco')] = sel.value; });
-      var res = USERS.applyEdit(ul, uid, { name: nm, phone: ph, pin: pin, co: coSel }, GM.uid('u'));
+      var res = USERS.applyEdit(ul, uid, { name: nm, phone: ph, pin: '', co: coSel }, GM.uid('u'));
       if (res.error) return toast(res.error, true);
-      saveUsers(ul);
-      closeModal(); render();
-      toast(u ? 'اتحفظت بيانات ' + nm : 'اتضاف ' + nm);
+      var finish = function () {
+        saveUsers(ul);
+        closeModal(); render();
+        toast(u ? 'اتحفظت بيانات ' + nm : 'اتضاف ' + nm);
+      };
+      /* الرقم السري بيتخزن hash. لو اتساب فاضي على مستخدم جديد، الافتراضي 0000 ويتحول hash برضه. */
+      if (pin) USERS.setPin(res.rec, pin).then(finish);
+      else if (res.created) USERS.setPin(res.rec, '0000').then(finish);
+      else { if (res.rec.pin && !res.rec.pinHash) USERS.setPin(res.rec, res.rec.pin).then(finish); else finish(); }
     };
   }
   /* ---------- ملف إكسل: نسخة من شكل البرنامج ---------- */
@@ -3480,7 +3543,9 @@ var GM_XLSX = (function () {
         if (!permCan(want, pd.kind)) { toast(permWhy(want, pd.kind), true); return; }
       }
     }
-    if (!canFull() && (t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.finish || t.dataset.conv || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف أو الترحيل', true); return; }
+    /* الترحيل (استلام/تسليم/فاتورة) بيتحكم فيه PERM جوه الدالة، مش مستوى الشاشة —
+       المحاسب مستواه ٢ وبيترحّل زي المالك. اللي هنا للحذف والإدارة بس. */
+    if (!canFull() && (t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف', true); return; }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
     if (t.dataset.act === 'auditnow') { auditRunNow('يدوي'); toast('الفحص خلص'); render(); return; }

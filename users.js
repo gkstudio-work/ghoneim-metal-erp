@@ -26,12 +26,12 @@ var USERS = (function () {
     if (phoneTaken(list, uid, ph)) return { error: 'الرقم ده مستخدم بالفعل' };
     var rec = findById(list, uid), created = false;
     if (!rec) {
-      rec = { id: newId || ('u' + Date.now()), name: nm, phone: ph, pin: String(f.pin || '') || '0000', owner: false, co: {} };
+      rec = { id: newId || ('u' + Date.now()), name: nm, phone: ph, owner: false, co: {} };
       list.push(rec); created = true;
     }
     rec.name = nm;
     rec.phone = ph;
-    if (f.pin) rec.pin = String(f.pin);
+    if (f.pin) rec.pin = String(f.pin);   /* بيتشال بعد ما يتحول hash */
     if (!rec.co || typeof rec.co !== 'object') rec.co = {};
     var co = f.co || {};
     Object.keys(co).forEach(function (cid) {
@@ -39,6 +39,35 @@ var USERS = (function () {
     });
     return { list: list, rec: rec, created: created };
   }
-  return { findById: findById, phoneTaken: phoneTaken, applyEdit: applyEdit };
+  /* ---------- الرقم السري ----------
+     بيتخزن hash (SHA-256 + salt) مش نص صريح. لو المتصفح ماعندهوش crypto.subtle
+     (زي ملف مفتوح من file://) بنرجع للنص الصريح بدل ما نقفل الدخول على الناس. */
+  function newSalt() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
+  function pinHash(pin, salt) {
+    var str = String(salt) + '|' + String(pin);
+    try {
+      if (typeof crypto === 'undefined' || !crypto.subtle || !crypto.subtle.digest) return Promise.resolve('');
+      var enc = new TextEncoder().encode(str);
+      return crypto.subtle.digest('SHA-256', enc).then(function (h) {
+        return Array.prototype.map.call(new Uint8Array(h), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      }).catch(function () { return ''; });
+    } catch (e) { return Promise.resolve(''); }
+  }
+  function setPin(rec, pin) {
+    if (!rec) return Promise.resolve(false);
+    var salt = newSalt();
+    return pinHash(pin, salt).then(function (h) {
+      if (!h) { rec.pin = String(pin); delete rec.pinHash; delete rec.pinSalt; return false; }
+      rec.pinHash = h; rec.pinSalt = salt; delete rec.pin; return true;
+    });
+  }
+  function checkPin(rec, pin) {
+    if (!rec) return Promise.resolve(false);
+    if (rec.pinHash && rec.pinSalt) return pinHash(pin, rec.pinSalt).then(function (h) { return !!h && h === rec.pinHash; });
+    return Promise.resolve(String(rec.pin) === String(pin));
+  }
+  function needsHash(rec) { return !!(rec && rec.pin && !rec.pinHash); }
+  return { findById: findById, phoneTaken: phoneTaken, applyEdit: applyEdit,
+    setPin: setPin, checkPin: checkPin, needsHash: needsHash, pinHash: pinHash };
 })();
 if (typeof module !== 'undefined') module.exports = USERS;

@@ -43,7 +43,8 @@ ok(reread.name === 'سعيد محمد', 'القراءة الجديدة من ال
 /* مستخدم جديد */
 var add = USERS.applyEdit(all, null, { name: 'كريم', phone: '0103', pin: '', co: {} }, 'u3');
 ok(!add.error && add.created === true, 'مستخدم جديد بيتضاف');
-ok(add.rec.pin === '0000', 'من غير رقم سري = 0000');
+ok(add.rec.pin == null && add.rec.pinHash == null, 'المستخدم الجديد مابيتكتبش برقم سري صريح', add.rec.pin);
+ok(USERS.needsHash({ pin: '0000' }) === true, 'السجل القديم بالنص الصريح محتاج ترحيل لـ hash');
 ok(all.length === 3, 'القايمة نفسها فيها المستخدم الجديد');
 
 /* منع تكرار الموبايل */
