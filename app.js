@@ -1,4 +1,152 @@
 /* GHONEIM METAL — UI layer */
+var GM_XLSX = (function () {
+  var CRC = (function () {
+    var t = new Array(256), c, n, k;
+    for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; }
+    return t;
+  })();
+  function crc32(u8) { var c = 0xFFFFFFFF; for (var i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  function enc(str) { return new TextEncoder().encode(str); }
+  function xesc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]; }); }
+  function zip(files) {
+    var parts = [], central = [], offset = 0;
+    files.forEach(function (f) {
+      var name = enc(f.name), data = f.data, crc = crc32(data);
+      var lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+      lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+      lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+      lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      parts.push(new Uint8Array(lh.buffer), name, data);
+      var ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+      ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true);
+      ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+      ch.setUint16(28, name.length, true); ch.setUint16(30, 0, true); ch.setUint16(32, 0, true);
+      ch.setUint16(34, 0, true); ch.setUint16(36, 0, true); ch.setUint32(38, 0, true); ch.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch.buffer), name);
+      offset += 30 + name.length + data.length;
+    });
+    var cdStart = offset, cdSize = 0;
+    central.forEach(function (p) { cdSize += p.length; });
+    var eo = new DataView(new ArrayBuffer(22));
+    eo.setUint32(0, 0x06054b50, true); eo.setUint16(8, files.length, true); eo.setUint16(10, files.length, true);
+    eo.setUint32(12, cdSize, true); eo.setUint32(16, cdStart, true); eo.setUint16(20, 0, true);
+    var buf = new Uint8Array(cdStart + cdSize + 22), pos = 0;
+    parts.concat(central, [new Uint8Array(eo.buffer)]).forEach(function (p) { buf.set(p, pos); pos += p.length; });
+    return buf;
+  }
+  function colName(n) { var s = ''; n = n + 1; while (n > 0) { var r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; }
+  function serial(dateStr) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr || '')); if (!m) return null;
+    return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000);
+  }
+  /* cell: string | number | {v,t:'s'|'n'|'d'|'h'|'hn'|'hl'|'ttl'|'tb'|'nb',b} */
+  function cellXML(c, ref) {
+    var s = 0, body = '', tattr = '';
+    if (typeof c === 'number' && isFinite(c)) { s = 2; body = '<v>' + c + '</v>'; }
+    else if (typeof c === 'object' && c !== null) {
+      if (c.t === 'd') { var sn = serial(c.v); if (sn != null) { s = 3; body = '<v>' + sn + '</v>'; } else { s = 7; body = '<is><t>' + xesc(c.v) + '</t></is>'; tattr = ' t="inlineStr"'; } }
+      else if (c.t === 'n') { s = 2; body = '<v>' + (Number(c.v) || 0) + '</v>'; }
+      else if (c.t === 'nb') { s = 4; body = '<v>' + (Number(c.v) || 0) + '</v>'; }
+      else if (c.t === 'h') { s = 1; body = '<is><t>' + xesc(c.v) + '</t></is>'; tattr = ' t="inlineStr"'; }
+      else if (c.t === 'hn') { s = 6; body = '<is><t>' + xesc(c.v) + '</t></is>'; tattr = ' t="inlineStr"'; }
+      else if (c.t === 'hl') { s = 8; body = '<is><t>' + xesc(c.v) + '</t></is>'; tattr = ' t="inlineStr"'; }
+      else if (c.t === 'ttl') { s = 5; body = '<is><t>' + xesc(c.v) + '</t></is>'; tattr = ' t="inlineStr"'; }
+      else if (c.t === 'tb') { s = 9; body = '<is><t>' + xesc(c.v) + '</t></is>'; tattr = ' t="inlineStr"'; }
+      else { s = 7; body = '<is><t>' + xesc(c.v) + '</t></is>'; tattr = ' t="inlineStr"'; }
+    } else { s = 7; body = '<is><t>' + xesc(c) + '</t></is>'; tattr = ' t="inlineStr"'; }
+    return '<c r="' + ref + '" s="' + s + '"' + tattr + '>' + body + '</c>';
+  }
+  function sheetXML(sh) {
+    var rows = sh.rows || [], out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+      '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'];
+    var fr = Number(sh.freeze) || 0;
+    out.push('<sheetViews><sheetView rightToLeft="1" workbookViewId="0" tabSelected="0">');
+    if (fr > 0) out.push('<pane ySplit="' + fr + '" topLeftCell="A' + (fr + 1) + '" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A' + (fr + 1) + '" sqref="A' + (fr + 1) + '"/>');
+    out.push('</sheetView></sheetViews><sheetFormatPr defaultRowHeight="16"/>');
+    if (sh.widths && sh.widths.length) {
+      out.push('<cols>');
+      sh.widths.forEach(function (w, i) { out.push('<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'); });
+      out.push('</cols>');
+    }
+    out.push('<sheetData>');
+    rows.forEach(function (row, ri) {
+      if (!row) row = [];
+      var cells = [], ht = null;
+      for (var ci = 0; ci < row.length; ci++) {
+        var c = row[ci];
+        if (c === null || c === undefined || c === '') continue;
+        cells.push(cellXML(c, colName(ci) + (ri + 1)));
+        if (typeof c === 'object' && c && c.t === 'ttl') ht = 26;
+      }
+      out.push('<row r="' + (ri + 1) + '"' + (ht ? ' ht="' + ht + '" customHeight="1"' : '') + '>' + cells.join('') + '</row>');
+    });
+    out.push('</sheetData>');
+    if (sh.filter) out.push('<autoFilter ref="' + sh.filter + '"/>');
+    out.push('<printOptions horizontalCentered="0"/><pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>',
+      '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>');
+    return out.join('');
+  }
+  function build(sheets) {
+    var files = [];
+    var ct = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+      '<Default Extension="xml" ContentType="application/xml"/>',
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'];
+    sheets.forEach(function (s, i) {
+      ct.push('<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>');
+    });
+    ct.push('</Types>');
+    files.push({ name: '[Content_Types].xml', data: enc(ct.join('')) });
+    files.push({ name: '_rels/.rels', data: enc('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>') });
+    var wb = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><workbookPr/><bookViews><workbookView/></bookViews><sheets>'];
+    var rels = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'];
+    sheets.forEach(function (s, i) {
+      wb.push('<sheet name="' + xesc(s.name.slice(0, 31)) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>');
+      rels.push('<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>');
+      files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', data: enc(sheetXML(s)) });
+    });
+    wb.push('</sheets></workbook>');
+    rels.push('<Relationship Id="rId' + (sheets.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+    files.push({ name: 'xl/workbook.xml', data: enc(wb.join('')) });
+    files.push({ name: 'xl/_rels/workbook.xml.rels', data: enc(rels.join('')) });
+    var B = '<border><left style="thin"><color rgb="FFDDE3EA"/></left><right style="thin"><color rgb="FFDDE3EA"/></right><top style="thin"><color rgb="FFDDE3EA"/></top><bottom style="thin"><color rgb="FFDDE3EA"/></bottom><diagonal/></border>';
+    var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/></numFmts>' +
+      '<fonts count="4">' +
+      '<font><sz val="11"/><color rgb="FF1F2933"/><name val="Tajawal"/></font>' +
+      '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Tajawal"/></font>' +
+      '<font><b/><sz val="14"/><color rgb="FF142943"/><name val="Tajawal"/></font>' +
+      '<font><b/><sz val="11"/><color rgb="FF142943"/><name val="Tajawal"/></font>' +
+      '</fonts>' +
+      '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+      '<fill><patternFill patternType="solid"><fgColor rgb="FF142943"/><bgColor indexed="64"/></patternFill></fill>' +
+      '<fill><patternFill patternType="solid"><fgColor rgb="FFEDF2F7"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+      '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' + B + '</borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="10">' +
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +                                     /* 0 plain */
+      '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>' + /* 1 header */
+      '<xf numFmtId="4" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>' +  /* 2 number */
+      '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>' + /* 3 date */
+      '<xf numFmtId="4" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>' + /* 4 total number */
+      '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +                      /* 5 title */
+      '<xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>' + /* 6 total label */
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>' +                     /* 7 text in table */
+      '<xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>' +       /* 8 bold text */
+      '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +                       /* 9 subtitle */
+      '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    files.push({ name: 'xl/styles.xml', data: enc(styles) });
+    return zip(files);
+  }
+  return { build: build };
+})();
+
 (function () {
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var el = function (tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -900,6 +1048,7 @@
       '<div class="kv"><span>الشركة المفتوحة</span><b>' + esc(coName(coActive()) || '—') + '</b></div>' +
       '<div class="qa wrap" style="margin-bottom:6px"><button class="btn" data-go="#/companies">الشركات</button></div>' +
       '<div class="qa wrap"><button class="btn primary" data-act="backup">تنزيل نسخة احتياطية</button>' +
+      '<button class="btn" data-act="wbExport">تنزيل ملف إكسل (نسخة من البرنامج)</button>' +
       '<label class="btn">استرجاع نسخة<input type="file" id="restoreFile" accept="application/json" hidden></label>' +
       (hidePrices() ? '<button class="btn primary" data-act="empExport">تنزيل شغلي للمحاسب (بدون أسعار)</button>' : '<label class="btn">استيراد شغل موظف<input type="file" id="empFile" accept="application/json" hidden></label>') +
       '<button class="btn ghost" data-act="demo">تحميل بيانات تجريبية</button>' +
@@ -1338,6 +1487,181 @@
     });
   }
 
+  /* ---------- ملف إكسل: نسخة من شكل البرنامج ---------- */
+  function wbSheets() {
+    var H = function (a) { return a.map(function (t) { return { v: t, t: 'h' }; }); };
+    var D = function (d) { return { v: d, t: 'd' }; };
+    var N = function (n) { return { v: Number(n) || 0, t: 'n' }; };
+    var B = function (n) { return { v: Number(n) || 0, t: 'nb' }; };
+    var X = function (v) { return { v: v == null ? '' : v, t: 's' }; };
+    var pn = function (id) { return partner(id).name; };
+    var k = GM.kpis(db, db.meta.startDate, '9999-12-31');
+    var S = [];
+    var filt = function (rows, cols) { return 'A1:' + String.fromCharCode(64 + cols) + rows; };
+
+    /* 1) لوحة التحكم — نفس ترتيب الرئيسية */
+    var d1 = [[{ v: 'لوحة تحكم ' + (coName(coActive()) || db.meta.company), t: 'ttl' }],
+              [{ v: 'من ' + db.meta.startDate + ' لحد النهارده', t: 'tb' }], []];
+    var cards1 = [['مستحقات العملاء', k.custDue], ['مستحقات الموردين', k.suppDue], ['أرصدة الخزائن', k.cash], ['أرصدة البنوك', k.bank]];
+    var cards2 = [['تقييم المخزون', k.stock], ['مبيعات الفترة', k.sales], ['تحصيلات الفترة', k.collections], ['مصروفات الفترة', k.expenses]];
+    var small = [['أوامر بيع مفتوحة', k.openSO], ['أوامر شراء مفتوحة', k.openPO], ['أصناف تحت الحد', k.lowStock], ['أصناف', db.items.length]];
+    [cards1, cards2, small].forEach(function (grp) {
+      d1.push(H(grp.map(function (c) { return c[0]; })));
+      d1.push(grp.map(function (c) { return B(c[1]); }));
+      d1.push([]);
+    });
+    var low = db.items.filter(function (i) { return GM.physical(db, i.id) <= (i.min || 0); });
+    d1.push([{ v: 'تنبيهات المخزون', t: 'tb' }]);
+    d1.push(H(['الصنف', 'الرصيد', 'الحد']));
+    low.forEach(function (i) { d1.push([X(i.name), N(GM.physical(db, i.id)), N(i.min || 0)]); });
+    S.push({ name: 'لوحة التحكم', widths: [26, 18, 18, 18], rows: d1, freeze: 0, filter: null });
+
+    /* مستندات: نفس الأعمدة اللي على الشاشة بالحرف */
+    function docSheet(name, kinds, head, rowFn, amountCol) {
+      var list = db.docs.filter(function (d) { return kinds.indexOf(d.kind) >= 0; }).slice().reverse();
+      var rows = [H(head)];
+      list.forEach(function (d) { rows.push(rowFn(d)); });
+      var tot = [];
+      for (var i = 0; i < head.length; i++) tot.push(i === 0 ? { v: 'الإجمالي', t: 'hn' } : (i === amountCol ? B(list.reduce(function (s, d) { return s + GM.docTotal(d); }, 0)) : ''));
+      rows.push(tot);
+      var cols = head.length;
+      return { name: name, widths: head.map(function (h, i) { return i === 0 ? 14 : (i === 1 ? 13 : 20); }), rows: rows, freeze: 1, filter: 'A1:' + String.fromCharCode(64 + cols) + (rows.length - 1) };
+    }
+    S.push(docSheet('أوامر البيع', ['sale'], ['الرقم', 'التاريخ', 'العميل', 'الإجمالي', 'الحالة'], function (d) {
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(statusLabel(d))];
+    }, 3));
+    S.push(docSheet('عروض الأسعار', ['quotation'], ['الرقم', 'التاريخ', 'العميل', 'الإجمالي', 'الحالة'], function (d) {
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(statusLabel(d))];
+    }, 3));
+    S.push(docSheet('التسليمات', ['delivery'], ['الرقم', 'التاريخ', 'العميل', 'أمر البيع', 'الإجمالي'], function (d) {
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), X(d.ref || ''), N(GM.docTotal(d))];
+    }, 4));
+    S.push(docSheet('الفواتير', ['invoice'], ['الرقم', 'التاريخ', 'العميل', 'الإجمالي', 'الحالة'], function (d) {
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(statusLabel(d))];
+    }, 3));
+    S.push(docSheet('المرتجعات', ['ret'], ['الرقم', 'التاريخ', 'النوع', 'الطرف', 'الإجمالي'], function (d) {
+      return [X(d.no), D(d.date), X(d.dir === 'in' ? 'وارد' : 'صادر'), X(pn(d.partnerId)), N(GM.docTotal(d))];
+    }, 4));
+    S.push(docSheet('أوامر الشراء', ['purchase'], ['الرقم', 'التاريخ', 'المورد', 'الإجمالي', 'الحالة'], function (d) {
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d)), X(statusLabel(d))];
+    }, 3));
+    S.push(docSheet('إذن الاستلام', ['grn'], ['الرقم', 'التاريخ', 'المورد', 'أمر الشراء', 'الإجمالي'], function (d) {
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), X(d.ref || ''), N(GM.docTotal(d))];
+    }, 4));
+    S.push(docSheet('تحويل بين المخازن', ['transfer'], ['الرقم', 'التاريخ', 'من', 'إلى'], function (d) {
+      return [X(d.no), D(d.date), X(whName(d.fromWh)), X(whName(d.toWh))];
+    }, 0));
+    S.push(docSheet('الجرد المستقل', ['stocktake'], ['الرقم', 'التاريخ', 'المخزن', 'فروق'], function (d) {
+      return [X(d.no), D(d.date), X(whName(d.whId)), N((d.lines || []).reduce(function (s, l) { return s + (Number(l.qty) || 0); }, 0))];
+    }, 0));
+    S.push(docSheet('التالف والمرفوض', ['damage'], ['الرقم', 'التاريخ', 'المخزن', 'السبب'], function (d) {
+      return [X(d.no), D(d.date), X(whName(d.whId)), X(d.note || '')];
+    }, 0));
+
+    /* المنتجات / المستهلكات — نفس أعمدة شاشة الأصناف */
+    function itemsSheet(name, cat) {
+      var rows = [H(['الكود', 'الصنف', 'الرصيد', 'محجوز', 'متاح', 'سعر الشراء', 'سعر البيع', 'متوسط التكلفة', 'القيمة'])];
+      var rawSets = !!GM.settingsOf(db).decSets;
+      db.items.filter(function (i) { return (i.cat || 'product') === cat; }).forEach(function (i) {
+        var isS = GM.isSet(i);
+        var ph = isS ? (rawSets ? GM.setPhysical(db, i.id) : GM.setWhole(db, i.id)) : GM.physical(db, i.id);
+        var rs = isS ? GM.setReserved(db, i.id) : GM.reserved(db, i.id);
+        var c = isS ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
+        rows.push([X(i.code || ''), X(i.name), N(ph), N(rs), N(ph - rs), N(i.buy || 0), N(i.price || 0), N(c), N(ph * c)]);
+      });
+      rows.push([{ v: 'الإجمالي', t: 'hn' }, '', '', '', '', '', '', '', B(db.items.filter(function (i) { return (i.cat || 'product') === cat; }).reduce(function (s, i) { return s + GM.physical(db, i.id) * GM.avgCost(db, i.id); }, 0))]);
+      return { name: name, widths: [12, 30, 10, 10, 10, 12, 12, 14, 14], rows: rows, freeze: 1, filter: 'A1:I' + (rows.length - 1) };
+    }
+    S.push(itemsSheet('المنتجات', 'product'));
+    S.push(itemsSheet('المستهلكات', 'consumable'));
+
+    /* المخازن */
+    var wh = [H(['المخزن', 'قيمة المخزون'])];
+    db.whs.forEach(function (w) {
+      wh.push([X(w.name), N(db.items.reduce(function (s, i) { return s + GM.physical(db, i.id, w.id) * GM.avgCost(db, i.id); }, 0))]);
+    });
+    S.push({ name: 'المخازن', widths: [26, 16], rows: wh, freeze: 1, filter: 'A1:B' + wh.length });
+
+    /* الأرصدة والحركات */
+    var mv = [H(['الصنف', 'الرصيد', 'مجموع الحركات', 'القيمة'])];
+    db.items.forEach(function (i) {
+      var ms = db.moves.filter(function (m) { return m.itemId === i.id; });
+      mv.push([X(i.name), N(GM.physical(db, i.id)), N(ms.reduce(function (s, m) { return s + (Number(m.qty) || 0); }, 0)), N(GM.physical(db, i.id) * GM.avgCost(db, i.id))]);
+    });
+    S.push({ name: 'الأرصدة والحركات', widths: [30, 12, 16, 14], rows: mv, freeze: 1, filter: 'A1:D' + mv.length });
+
+    /* العملاء / الموردون */
+    function ptSheet(name, kind) {
+      var rows = [H(['الاسم', 'الهاتف', 'الرصيد'])];
+      var list = db.partners.filter(function (p) { return p.kind === kind; });
+      list.forEach(function (p) { rows.push([X(p.name), X(p.phone || ''), N(GM.partnerBalance(db, p.id))]); });
+      rows.push([{ v: 'الإجمالي', t: 'hn' }, '', B(list.reduce(function (s, p) { return s + GM.partnerBalance(db, p.id); }, 0))]);
+      return { name: name, widths: [28, 16, 14], rows: rows, freeze: 1, filter: 'A1:C' + (rows.length - 1) };
+    }
+    S.push(ptSheet('العملاء', 'customer'));
+    S.push(ptSheet('الموردون والمسبكات', 'supplier'));
+
+    /* الحسابات والأرصدة */
+    var ac = [H(['الحساب', 'النوع', 'الرصيد'])];
+    db.accounts.forEach(function (a) { ac.push([X(a.name), X(a.kind === 'cash' ? 'خزنة' : 'بنك'), N(GM.accountBalance(db, a.id))]); });
+    ac.push([{ v: 'الإجمالي', t: 'hn' }, '', B(db.accounts.reduce(function (s, a) { return s + GM.accountBalance(db, a.id); }, 0))]);
+    S.push({ name: 'الحسابات والأرصدة', widths: [26, 12, 16], rows: ac, freeze: 1, filter: 'A1:C' + (ac.length - 1) });
+
+    /* التحصيلات / الدفعات / تحويل بين الحسابات / المصروفات */
+    S.push(docSheet('التحصيلات', ['receipt'], ['الرقم', 'التاريخ', 'العميل', 'المبلغ'], function (d) {
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d))];
+    }, 3));
+    S.push(docSheet('الدفعات', ['payment'], ['الرقم', 'التاريخ', 'المورد', 'المبلغ'], function (d) {
+      return [X(d.no), D(d.date), X(pn(d.partnerId)), N(GM.docTotal(d))];
+    }, 3));
+    S.push(docSheet('تحويل بين الحسابات', ['acctransfer'], ['الرقم', 'التاريخ', 'من', 'إلى', 'المبلغ'], function (d) {
+      return [X(d.no), D(d.date), X(accName(d.fromAcc)), X(accName(d.toAcc)), N(GM.docTotal(d))];
+    }, 4));
+    S.push(docSheet('المصروفات', ['expense'], ['الرقم', 'التاريخ', 'البيان', 'المبلغ'], function (d) {
+      return [X(d.no), D(d.date), X(d.note || ''), N(GM.docTotal(d))];
+    }, 3));
+
+    /* الحركات المالية — نفس شاشة الخزنة والبنوك */
+    var fm = [H(['الرقم', 'النوع', 'التاريخ', 'الطرف', 'المبلغ'])];
+    var mlist = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'income', 'opening'].indexOf(d.kind) >= 0; }).slice().reverse();
+    mlist.forEach(function (d) {
+      fm.push([X(d.no), X(KIND[d.kind] ? KIND[d.kind].label : d.kind), D(d.date),
+        X(d.partnerId ? pn(d.partnerId) : (d.note || (d.kind === 'opening' ? 'رصيد افتتاحي' : '—'))), N(docAmount(d))]);
+    });
+    S.push({ name: 'الحركات المالية', widths: [14, 16, 13, 26, 16], rows: fm, freeze: 1, filter: 'A1:E' + fm.length });
+
+    /* حساب الشريك — نفس شاشة حساب الشريك، لكل شريك بلوكه */
+    var pa = [];
+    (db.partnerAccs || []).forEach(function (a, idx) {
+      var b = GM.accBalances(a);
+      if (idx) pa.push([]);
+      pa.push([{ v: a.name, t: 'ttl' }]);
+      pa.push(H(['رأس المال', 'الربح المستحق', 'المسحوب', 'المتبقي']));
+      pa.push([N(b.capital), N(b.profit), N(b.withdrawn), B(b.remaining)]);
+      pa.push([]);
+      pa.push(H(['التاريخ', 'الحركة', 'المبلغ', 'رأس المال', 'الربح', 'المسحوب']));
+      (a.entries || []).slice().reverse().forEach(function (e) {
+        pa.push([D(e.date), X(paTypeLabel(e.type) + (e.dealNo ? ' ' + e.dealNo : '')), N(e.amount), N(e.capitalAfter), N(e.profitAfter), N(e.withdrawnAfter)]);
+      });
+    });
+    if (!pa.length) pa.push([{ v: 'مفيش حسابات شركاء', t: 'tb' }]);
+    S.push({ name: 'حساب الشريك', widths: [14, 28, 14, 14, 14, 14], rows: pa, freeze: 0, filter: null });
+    return S;
+  }
+  function accName(id) { var a = (db.accounts || []).filter(function (x) { return x.id === id; })[0]; return a ? a.name : '—'; }
+  function exportWorkbook() {
+    if (hidePrices()) return toast('حساب الإدخال ممنوع يصدّر أسعار', true);
+    try {
+      var sheets = wbSheets();
+      var u8 = GM_XLSX.build(sheets);
+      var blob = new Blob([u8], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      var url = URL.createObjectURL(blob);
+      var coFile = (coName(coActive()) || 'ghoneim').replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '-');
+      var a = el('a'); a.href = url; a.download = 'ghoneim-metal-' + coFile + '-' + GM.today() + '.xlsx'; a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+      toast('تم تنزيل ملف إكسل — ' + sheets.length + ' ورقة');
+    } catch (e) { toast('تعذر تجهيز ملف إكسل: ' + (e && e.message ? e.message : ''), true); }
+  }
   /* ---------- الشركات ---------- */
   R.companies = function () {
     var a = coList() || [], act = coActive(), hp = hidePrices();
@@ -1610,6 +1934,7 @@
       formModal('شركة جديدة', [{ name: 'name', label: 'اسم الشركة' }], 'إنشاء', function (d) { coAdd(d.name); });
       return;
     }
+    if (a === 'wbExport') { exportWorkbook(); return; }
     if (a === 'backup') {
       var blob = new Blob([JSON.stringify(hidePrices() ? sanitize(db) : db, null, 2)], { type: 'application/json' });
       var url = URL.createObjectURL(blob);
@@ -2393,5 +2718,5 @@
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
-  window.GM_APP = { printDoc: printDoc, companies: coList, activeCompany: coActive, switchCompany: switchCompany, coAdd: coAdd, coRename: coRename, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = db.users.find(function (x) { return x.name === n; }); if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, role: u.role }; return true; } return false; } };
+  window.GM_APP = { printDoc: printDoc, exportWorkbook: exportWorkbook, wbSheets: wbSheets, xlsx: function () { return GM_XLSX.build(wbSheets()); }, companies: coList, activeCompany: coActive, switchCompany: switchCompany, coAdd: coAdd, coRename: coRename, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = db.users.find(function (x) { return x.name === n; }); if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, role: u.role }; return true; } return false; } };
 })();
