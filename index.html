@@ -5,6 +5,37 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
 <title>GHONEIM METAL — نظام الإدارة</title>
+<script>
+/* إزالة نسخة قديمة من البرنامج كانت مسجّلة service worker وبتخدم نفسها من الكاش
+   للأبد. بيتمسح الـservice worker والكاش بس — بيانات الشغل في localStorage
+   مابتتلمسش خالص. Removal of an older build's service worker and caches only;
+   the app's saved data is never touched. */
+(function () {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+    var href = location.href;
+    var cleaned = href.indexOf('gmclean=1') >= 0;
+    navigator.serviceWorker.getRegistrations().then(function (regs) {
+      var had = !!(regs && regs.length);
+      var controlled = !!navigator.serviceWorker.controller;
+      var jobs = (regs || []).map(function (r) { return r.unregister(); });
+      var cacheJob = (window.caches && caches.keys) ? caches.keys().then(function (keys) {
+        return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+      }) : Promise.resolve();
+      return Promise.all(jobs.concat([cacheJob])).then(function () {
+        if (!had && !controlled) {
+          if (cleaned) { try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { } }
+          return;
+        }
+        if (cleaned) return;
+        var base = href.split('#')[0];
+        base += (base.indexOf('?') >= 0 ? '&' : '?') + 'gmclean=1';
+        location.replace(base + location.hash);
+      });
+    }).catch(function () { });
+  } catch (e) { }
+})();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
