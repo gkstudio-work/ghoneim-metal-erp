@@ -53,11 +53,19 @@ var USERS = (function () {
       }).catch(function () { return ''; });
     } catch (e) { return Promise.resolve(''); }
   }
+  /* مفيش رجوع للنص الصريح: لو التشفير مش متاح، الرقم مابيتسجلش خالص.
+     البرنامج لازم يتفتح من اللينك (https) أو localhost. */
+  function cryptoOk() {
+    try { return !!(typeof crypto !== 'undefined' && crypto.subtle && crypto.subtle.digest && typeof TextEncoder !== 'undefined'); }
+    catch (e) { return false; }
+  }
+  var NO_CRYPTO_MSG = 'مش هينفع نحفظ رقم سري هنا: البرنامج مفتوح بطريقة مابتسمحش بالتشفير. افتح البرنامج من اللينك (https) عشان الأرقام تتسجل بأمان.';
   function setPin(rec, pin) {
     if (!rec) return Promise.resolve(false);
+    if (!cryptoOk()) return Promise.resolve(false);
     var salt = newSalt();
     return pinHash(pin, salt).then(function (h) {
-      if (!h) { rec.pin = String(pin); delete rec.pinHash; delete rec.pinSalt; return false; }
+      if (!h) return false;
       rec.pinHash = h; rec.pinSalt = salt; delete rec.pin; return true;
     });
   }
@@ -68,6 +76,7 @@ var USERS = (function () {
   }
   function needsHash(rec) { return !!(rec && rec.pin && !rec.pinHash); }
   return { findById: findById, phoneTaken: phoneTaken, applyEdit: applyEdit,
-    setPin: setPin, checkPin: checkPin, needsHash: needsHash, pinHash: pinHash };
+    setPin: setPin, checkPin: checkPin, needsHash: needsHash, pinHash: pinHash,
+    cryptoOk: cryptoOk, NO_CRYPTO_MSG: NO_CRYPTO_MSG };
 })();
 if (typeof module !== 'undefined') module.exports = USERS;

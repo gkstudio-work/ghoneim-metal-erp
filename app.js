@@ -2848,10 +2848,15 @@ var GM_XLSX = (function () {
         closeModal(); render();
         toast(u ? 'اتحفظت بيانات ' + nm : 'اتضاف ' + nm);
       };
-      /* الرقم السري بيتخزن hash. لو اتساب فاضي على مستخدم جديد، الافتراضي 0000 ويتحول hash برضه. */
-      if (pin) USERS.setPin(res.rec, pin).then(finish);
-      else if (res.created) USERS.setPin(res.rec, '0000').then(finish);
-      else { if (res.rec.pin && !res.rec.pinHash) USERS.setPin(res.rec, res.rec.pin).then(finish); else finish(); }
+      /* الرقم السري بيتخزن hash بس. لو التشفير مش متاح، بنرفض بدل ما نكتبه صريح. */
+      if (!USERS.cryptoOk()) {
+        if (res.created && res.rec) { var ix = ul.indexOf(res.rec); if (ix >= 0) ul.splice(ix, 1); }
+        toast(USERS.NO_CRYPTO_MSG, true);
+        return;
+      }
+      if (pin) USERS.setPin(res.rec, pin).then(function (ok) { if (!ok) { toast(USERS.NO_CRYPTO_MSG, true); return; } finish(); });
+      else if (res.created) USERS.setPin(res.rec, '0000').then(function (ok) { if (!ok) { toast(USERS.NO_CRYPTO_MSG, true); return; } finish(); });
+      else { if (res.rec.pin && !res.rec.pinHash) USERS.setPin(res.rec, res.rec.pin).then(function () { finish(); }); else finish(); }
     };
   }
   /* ---------- ملف إكسل: نسخة من شكل البرنامج ---------- */

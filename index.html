@@ -6884,11 +6884,19 @@ var USERS = (function () {
       }).catch(function () { return ''; });
     } catch (e) { return Promise.resolve(''); }
   }
+  /* مفيش رجوع للنص الصريح: لو التشفير مش متاح، الرقم مابيتسجلش خالص.
+     البرنامج لازم يتفتح من اللينك (https) أو localhost. */
+  function cryptoOk() {
+    try { return !!(typeof crypto !== 'undefined' && crypto.subtle && crypto.subtle.digest && typeof TextEncoder !== 'undefined'); }
+    catch (e) { return false; }
+  }
+  var NO_CRYPTO_MSG = 'مش هينفع نحفظ رقم سري هنا: البرنامج مفتوح بطريقة مابتسمحش بالتشفير. افتح البرنامج من اللينك (https) عشان الأرقام تتسجل بأمان.';
   function setPin(rec, pin) {
     if (!rec) return Promise.resolve(false);
+    if (!cryptoOk()) return Promise.resolve(false);
     var salt = newSalt();
     return pinHash(pin, salt).then(function (h) {
-      if (!h) { rec.pin = String(pin); delete rec.pinHash; delete rec.pinSalt; return false; }
+      if (!h) return false;
       rec.pinHash = h; rec.pinSalt = salt; delete rec.pin; return true;
     });
   }
@@ -6899,7 +6907,8 @@ var USERS = (function () {
   }
   function needsHash(rec) { return !!(rec && rec.pin && !rec.pinHash); }
   return { findById: findById, phoneTaken: phoneTaken, applyEdit: applyEdit,
-    setPin: setPin, checkPin: checkPin, needsHash: needsHash, pinHash: pinHash };
+    setPin: setPin, checkPin: checkPin, needsHash: needsHash, pinHash: pinHash,
+    cryptoOk: cryptoOk, NO_CRYPTO_MSG: NO_CRYPTO_MSG };
 })();
 if (typeof module !== 'undefined') module.exports = USERS;
 /* إصلاح خرائط الشاشات المحفوظة (db.rolesCfg / gm_roles).
@@ -9807,10 +9816,15 @@ var GM_XLSX = (function () {
         closeModal(); render();
         toast(u ? 'اتحفظت بيانات ' + nm : 'اتضاف ' + nm);
       };
-      /* الرقم السري بيتخزن hash. لو اتساب فاضي على مستخدم جديد، الافتراضي 0000 ويتحول hash برضه. */
-      if (pin) USERS.setPin(res.rec, pin).then(finish);
-      else if (res.created) USERS.setPin(res.rec, '0000').then(finish);
-      else { if (res.rec.pin && !res.rec.pinHash) USERS.setPin(res.rec, res.rec.pin).then(finish); else finish(); }
+      /* الرقم السري بيتخزن hash بس. لو التشفير مش متاح، بنرفض بدل ما نكتبه صريح. */
+      if (!USERS.cryptoOk()) {
+        if (res.created && res.rec) { var ix = ul.indexOf(res.rec); if (ix >= 0) ul.splice(ix, 1); }
+        toast(USERS.NO_CRYPTO_MSG, true);
+        return;
+      }
+      if (pin) USERS.setPin(res.rec, pin).then(function (ok) { if (!ok) { toast(USERS.NO_CRYPTO_MSG, true); return; } finish(); });
+      else if (res.created) USERS.setPin(res.rec, '0000').then(function (ok) { if (!ok) { toast(USERS.NO_CRYPTO_MSG, true); return; } finish(); });
+      else { if (res.rec.pin && !res.rec.pinHash) USERS.setPin(res.rec, res.rec.pin).then(function () { finish(); }); else finish(); }
     };
   }
   /* ---------- ملف إكسل: نسخة من شكل البرنامج ---------- */
