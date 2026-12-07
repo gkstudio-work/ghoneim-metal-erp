@@ -8174,7 +8174,7 @@ var GM_XLSX = (function () {
       '<p class="empty" id="itEmpty" style="display:none">مفيش صنف مطابق للفلتر.</p>';
   }
   R.partners = function () {
-    return '<div class="page-head"><div><h1>العملاء والموردين</h1></div><div class="qa"><button class="btn primary" data-act="newPartner">+ جديد</button></div></div>' +
+    return '<div class="page-head"><div><h1>العملاء والموردين</h1></div><div class="qa">' + (permCan('add', 'partner') ? '<button class="btn primary" data-act="newPartner">+ جديد</button>' : '') + '</div></div>' +
       '<div class="card">' + (db.partners.length ? '<table class="tbl"><thead><tr><th>الاسم</th><th>النوع</th><th>الهاتف</th><th>الرصيد</th></tr></thead><tbody>' +
         db.partners.map(function (p) {
           var b = GM.partnerBalance(db, p.id);
@@ -9314,6 +9314,7 @@ var GM_XLSX = (function () {
   };
   var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock','#/crossco'];
   var ROLES_KEY = 'gm_roles';
+  var PARTNER_VIEW_ONLY = ['#/partners', '#/customers', '#/suppliers'];
   /* شاشات إدارة النظام: للمالك بس. المحاسب بيدخل كل شاشات الشغل ما عداها. */
   var ACCOUNTANT_HIDDEN = ['#/users', '#/roles', '#/settings', '#/companies', '#/group'];
   function makeDefaultRoles() {
@@ -9349,6 +9350,12 @@ var GM_XLSX = (function () {
     ['partner', 'viewer'].forEach(function (k) { base[k].levels = lvOf(base[k].screens, 1); });
     base.employee.screens = EMP_SCREENS.slice();
     base.employee.levels = lvOf(base.employee.screens, 2);
+    /* العملاء والموردين: عرض بس لكل دور غير المالك والمحاسب (قرار الكابتن). */
+    PARTNER_VIEW_ONLY.forEach(function (h) {
+      ['store', 'sales', 'dataentry', 'employee', 'partner', 'viewer'].forEach(function (k) {
+        if (base[k].levels && base[k].levels[h]) base[k].levels[h] = 1;
+      });
+    });
     return base;
   }
   /* الأدوار واحدة لكل الشركات: الشخص له دور مختلف في كل شركة، بس الدور نفسه معرّف مرة واحدة */
@@ -10423,7 +10430,10 @@ var GM_XLSX = (function () {
       return [i.name, isS ? 'طقم' : 'صنف', q, c.toFixed(2), (q * c).toFixed(2), sell.toFixed(2), rec];
     })));
     if (a === 'csvInv') csv('invoices', [['الفاتورة','التاريخ','العميل','الإجمالي']].concat(db.docs.filter(function (d) { return d.kind === 'invoice' && !d.reversed; }).map(function (d) { return [d.no, d.date, partner(d.partnerId).name, GM.docTotal(d).toFixed(2)]; })));
-    if (a === 'newPartner') formModal('طرف جديد', [
+    if (a === 'newPartner') {
+      /* إضافة/تعديل العملاء والموردين للمالك والمحاسب بس. الموظف والمخزن بيشوفوا بس. */
+      if (!permCan('add', 'partner')) return toast(permWhy('add', 'partner'), true);
+      return formModal('طرف جديد', [
       { name: 'name', label: 'الاسم' },
       { name: 'kind', label: 'النوع', type: 'select', options: [{ value: 'customer', label: 'عميل' }, { value: 'supplier', label: 'مورد' }] },
       { name: 'phone', label: 'الهاتف' }
@@ -10431,7 +10441,8 @@ var GM_XLSX = (function () {
       if (!d.name.trim()) return toast('الاسم مطلوب', true);
       db.partners.push({ id: GM.uid('p'), kind: d.kind, name: d.name.trim(), phone: d.phone.trim() });
       GM.log(db, 'إضافة طرف', d.name); save(); render(); toast('تمت الإضافة');
-    });
+      });
+    }
     if (a === 'receipt') collectForm(null);
     if (a === 'payment') payForm(null);
     if (a === 'expense') expenseForm();
@@ -11574,7 +11585,7 @@ var GM_XLSX = (function () {
       return '<tr><td><b>' + esc(p.name) + '</b></td><td class="mono">' + esc(p.phone || '') + '</td>' +
         '<td class="' + (b < 0 ? 'neg' : '') + '">' + GM.fmt(Math.abs(b)) + ' ' + (b < 0 ? 'علينا' : 'لينا') + '</td></tr>';
     });
-    return pageHead(title, list.length + ' طرف', '<button class="btn primary" data-act="newPartner">+ ' + (kind === 'customer' ? 'عميل' : 'مورد')) +
+    return pageHead(title, list.length + ' طرف', permCan('add', 'partner') ? '<button class="btn primary" data-act="newPartner">+ ' + (kind === 'customer' ? 'عميل' : 'مورد') + '</button>' : '') +
       cardTable(['الاسم', 'الهاتف', 'الرصيد'], rows, 'مفيش سجلات.');
   }
   R.customers = function () { return partnerScreen('customer', 'العملاء'); };
