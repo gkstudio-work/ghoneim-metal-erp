@@ -3621,6 +3621,19 @@ var GM_XLSX = (function () {
     var cats = listOf('cats', db.items.map(function (i) { return i.catName; }));
     var units = listOf('units', db.items.map(function (i) { return i.unit; }));
     var types = (it.types || []).map(function (t) { return { name: t.name || '', price: Number(t.price) || 0 }; });
+    var costRows = (it.costRows || []).map(function (r) { return { name: r.name || '', amount: Number(r.amount) || 0 }; });
+    var settingsBox = '<div class="lvl-box" style="margin-top:8px"><b>إعدادات الصنف (كلها اختيارية)</b>' +
+      '<div class="lvl-row"><span>مدة التوريد (أيام)</span><input id="itLead" type="number" min="0" step="1" value="' + (Number(it.lead) || '') + '" style="width:100px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px"></div>' +
+      '<div class="lvl-row"><span>الدفع</span><span style="display:flex;gap:6px"><select id="itTerms" style="padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px;background:#fff">' +
+      '<option value="">زي إعدادات الشركة</option><option value="cash"' + (it.terms === 'cash' ? ' selected' : '') + '>نقدي</option><option value="credit"' + (it.terms === 'credit' ? ' selected' : '') + '>آجل</option></select>' +
+      '<input id="itDays" type="number" min="0" step="1" placeholder="أيام" value="' + (Number(it.termDays) || '') + '" style="width:70px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px"></span></div>' +
+      '<div class="lvl-row"><span>أقل كمية للطلب</span><input id="itMoq" type="number" min="0" step="0.01" value="' + (Number(it.moq) || '') + '" style="width:100px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px"></div>' +
+      '<div class="lvl-row"><span>نسبة الهالك %</span><input id="itWaste" type="number" min="0" step="0.01" value="' + (it.waste == null ? '' : it.waste) + '" style="width:100px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px"></div>' +
+      '<div class="lvl-row"><span>يظهر في فاتورة الضريبة</span><input id="itTax" type="checkbox"' + (it.tax ? ' checked' : '') + ' style="width:20px;height:20px"></div></div>' +
+      (hp ? '' : '<div class="lvl-box" style="margin-top:8px"><b>مكونات التكلفة (لكل وحدة) — الاسم والمبلغ</b>' +
+        '<div id="itCosts"></div><button class="btn ghost sm" id="itCostAdd" style="margin-top:8px">+ مكوّن</button>' +
+        '<div class="lvl-row" style="border:0;padding-top:10px"><span>إجمالي مكونات التكلفة</span><b id="itCostSum">0</b></div>' +
+        '<p class="muted" style="font-size:11px;margin:6px 0 0">دي تكلفتك إنت للصنف (مسبك، تشطيب، أجرة، دهان، تغليف، هالك...). رقم المخزون والربح بيفضل على FIFO زي ما هو، ولو الرقمين اختلفوا بنعرض الاتنين كل واحد باسمه.</p></div>');
     var html = '<label class="fld"><span>الاسم</span><input id="itName" value="' + esc(it.name || '') + '"></label>' +
       '<label class="fld"><span>الكود</span><input id="itCode" value="' + esc(it.code || '') + '"></label>' +
       '<label class="fld"><span>الوحدة</span><input id="itUnit" list="itUnitsL" value="' + esc(it.unit || '') + '"></label>' +
@@ -3632,7 +3645,7 @@ var GM_XLSX = (function () {
       '<label class="fld"><span>حد التنبيه</span><input id="itMin" type="number" step="0.01" value="' + (Number(it.min) || 0) + '"></label>' +
       (hp ? '' : '<div class="lvl-box" style="margin-top:8px"><b>أنواع أو مقاسات بسعر مختلف (لو الصنف ليه)</b>' +
         '<div id="itTypes"></div><button class="btn ghost sm" id="itTypeAdd" style="margin-top:8px">+ نوع</button>' +
-        '<p class="muted" style="font-size:11px;margin:8px 0 0">أسماء وأسعار بس — المخزون بيفضل رقم واحد للصنف.</p></div>');
+        '<p class="muted" style="font-size:11px;margin:8px 0 0">أسماء وأسعار بس — المخزون بيفضل رقم واحد للصنف.</p></div>') + settingsBox;
     openModal(id ? 'تعديل صنف' : 'صنف جديد', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="itSave">حفظ</button>', true);
     function drawTypes() {
       var box = $('#itTypes'); if (!box) return;
@@ -3650,6 +3663,26 @@ var GM_XLSX = (function () {
     }
     drawTypes();
     if ($('#itTypeAdd')) $('#itTypeAdd').onclick = function () { types.push({ name: '', price: 0 }); drawTypes(); };
+    function drawCosts() {
+      var box = $('#itCosts'); if (!box) return;
+      box.innerHTML = '';
+      costRows.forEach(function (r, i) {
+        var row = el('div', 'lvl-row');
+        row.innerHTML = '<input data-i="' + i + '" class="cn" placeholder="اسم المكوّن" value="' + esc(r.name) + '" style="flex:1;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px">' +
+          '<input data-i="' + i + '" class="ca" type="number" step="0.01" placeholder="المبلغ" value="' + (r.amount || '') + '" style="width:105px;padding:6px 8px;border:1px solid var(--border);border-radius:9px;font-family:inherit;font-size:13px">' +
+          '<button class="icon-btn" data-delc="' + i + '">&#10005;</button>';
+        box.appendChild(row);
+      });
+      box.querySelectorAll('.cn').forEach(function (x) { x.oninput = function () { costRows[+x.dataset.i].name = x.value; }; });
+      box.querySelectorAll('.ca').forEach(function (x) { x.oninput = function () { costRows[+x.dataset.i].amount = Number(x.value) || 0; sumCosts(); }; });
+      box.querySelectorAll('[data-delc]').forEach(function (b) { b.onclick = function () { costRows.splice(+b.dataset.delc, 1); drawCosts(); }; });
+      sumCosts();
+    }
+    function sumCosts() {
+      var el2 = $('#itCostSum'); if (el2) el2.textContent = GM.fmt(costRows.reduce(function (t, r) { return t + (Number(r.amount) || 0); }, 0));
+    }
+    drawCosts();
+    if ($('#itCostAdd')) $('#itCostAdd').onclick = function () { costRows.push({ name: '', amount: 0 }); drawCosts(); };
     $('#itSave').onclick = function () {
       var nm = ($('#itName').value || '').trim();
       if (!nm) return toast('الاسم مطلوب', true);
@@ -3658,7 +3691,14 @@ var GM_XLSX = (function () {
       if (!hp) {
         patch.buy = Number($('#itBuy').value) || 0; patch.price = Number($('#itPrice').value) || 0;
         patch.types = types.filter(function (t) { return String(t.name || '').trim(); }).map(function (t) { return { name: String(t.name).trim(), price: Number(t.price) || 0 }; });
+        patch.costRows = costRows.filter(function (r) { return String(r.name || '').trim(); }).map(function (r) { return { name: String(r.name).trim(), amount: Number(r.amount) || 0 }; });
       }
+      patch.lead = Number($('#itLead').value) || 0;
+      patch.terms = $('#itTerms').value || '';
+      patch.termDays = Number($('#itDays').value) || 0;
+      patch.moq = Number($('#itMoq').value) || 0;
+      patch.waste = $('#itWaste').value === '' ? null : Number($('#itWaste').value) || 0;
+      patch.tax = !!($('#itTax') && $('#itTax').checked);
       listOf('units', [patch.unit]); listOf('cats', [patch.catName]);
       if (id) { Object.assign(it, patch); GM.log(db, 'تعديل صنف', nm); }
       else { patch.id = GM.uid('i'); patch.cost = 0; db.items.push(patch); GM.log(db, 'إضافة صنف', nm); }
