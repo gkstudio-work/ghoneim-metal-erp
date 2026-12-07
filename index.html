@@ -9523,7 +9523,7 @@ var GM_XLSX = (function () {
   var GS = null;
   function gsState() {
     if (!GS) {
-      GS = { pct: 50, basis: 'profit', base: '', accountId: '' };
+      GS = { pct: 25, basis: 'profit', base: '', accountId: '' };
       var st = GM.settingsOf(db);
       if (st.gs && typeof st.gs === 'object') Object.keys(GS).forEach(function (k) { if (st.gs[k] != null) GS[k] = st.gs[k]; });
     }
@@ -9573,7 +9573,8 @@ var GM_XLSX = (function () {
     var accOpts = db.accounts.map(function (a) { return '<option value="' + a.id + '"' + (gsAccount() === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('');
     return '<div class="page-head"><div><h1>حصة غنيم ميتل من الشريك</h1><p class="muted">نصيب الشركة من صفقة الشريك — على شاشة لوحدها.</p></div></div>' +
       '<div class="card"><div class="card-h"><h3>الحصة</h3></div><div style="padding:0 16px 14px">' +
-        '<label class="fld"><span>نسبة غنيم ميتل %</span><input data-gs="pct" type="number" inputmode="decimal" value="' + (g.pct === 0 ? '' : (g.pct == null ? '' : g.pct)) + '" placeholder="50"></label>' +
+        '<label class="fld"><span>نسبة غنيم ميتل %</span><input data-gs="pct" type="number" inputmode="decimal" value="' + (g.pct === 0 ? '' : (g.pct == null ? '' : g.pct)) + '" placeholder="25"></label>' +
+        '<p class="muted" style="font-size:11.5px;margin:-2px 0 8px;line-height:1.7">حصة الشركة = ٢٥٪ من ربح الصفقة = ٥٠٪ من نصيب الشريك — نفس رقم «حاسبة الشريك السريع».</p>' +
         '<label class="fld"><span>بتتحسب على</span><select data-gs="basis">' +
           [['profit', 'ربح الصفقة'], ['revenue', 'قيمة البيع'], ['capital', 'رأس المال']].map(function (o) {
             return '<option value="' + o[0] + '"' + (g.basis === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
