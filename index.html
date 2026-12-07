@@ -718,6 +718,18 @@ var GM = (function () {
     if (!need.length) return { error: 'تم تسليم الأمر بالكامل' };
     var perItem = {};
     need.forEach(function (n) { expandQty(db, n.line.itemId, n.qty * lineFactor(db, n.line)).forEach(function (e) { perItem[e.itemId] = (perItem[e.itemId] || 0) + e.qty; }); });
+    /* ممنوع تسليم أكتر من اللي في المخزن نفسه — حتى لو الإجمالي على الشركة يكفي */
+    var dnWh = so.whId && (db.whs || []).some(function (w) { return w.id === so.whId; }) ? so.whId : 'w1';
+    var dnWhName = ((db.whs || []).filter(function (w) { return w.id === dnWh; })[0] || {}).name || 'المخزن';
+    for (var wk in perItem) {
+      var there = physical(db, wk, dnWh);
+      if (there < perItem[wk] - 1e-9) {
+        var wit = db.items.find(function (x) { return x.id === wk; });
+        var elseWhere = physical(db, wk) - there;
+        return { error: 'مش هيينفع تسلم من ' + dnWhName + ': ' + (wit ? wit.name : wk) + ' فيه ' + fmt(there) + ' بس، والمطلوب ' + fmt(perItem[wk]) +
+          (elseWhere > 1e-9 ? ' — والباقي (' + fmt(elseWhere) + ') في مخزن تاني، لازم تحوّله للمخزن الأول' : '') };
+      }
+    }
     for (var k in perItem) {
       var freeK = availableFor(db, k, so.id);
       if (freeK < perItem[k]) {
@@ -727,14 +739,14 @@ var GM = (function () {
         return { error: 'الكمية غير متاحة: ' + (it ? it.name : k) + ' — على المخزن ' + fmt(onHand) + '، محجوز لأوامر بيع تانية ' + fmt(held) + '، المتاح فعلاً ' + fmt(Math.max(0, freeK)) + '، المطلوب ' + fmt(perItem[k]) };
       }
     }
-    var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, lines: need.map(function (n) { return { id: uid('l'), soLineId: n.line.id, itemId: n.line.itemId, qty: n.qty, price: n.line.price, type: n.line.type || '', pieces: n.line.pieces || 0, unitName: n.line.unitName || '', factor: lineFactor(db, n.line) }; }), status: 'posted' };
+    var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, whId: dnWh, lines: need.map(function (n) { return { id: uid('l'), soLineId: n.line.id, itemId: n.line.itemId, qty: n.qty, price: n.line.price, type: n.line.type || '', pieces: n.line.pieces || 0, unitName: n.line.unitName || '', factor: lineFactor(db, n.line) }; }), status: 'posted' };
     db.docs.push(dn);
     dn.lines.forEach(function (l) {
       var fOut = lineFactor(db, l);
       /* التكلفة بتتخزن لكل وحدة من وحدة السطر، عشان qty × cost يفضل صح في الربح */
       var c = isSet(db.items.find(function (x) { return x.id === l.itemId; })) ? setCost(db, l.itemId) : setCost(db, l.itemId) * fOut;
       expandQty(db, l.itemId, l.qty * fOut).forEach(function (e) {
-        addMove(db, { itemId: e.itemId, whId: 'w1', qty: -e.qty, cost: avgCost(db, e.itemId), kind: 'out', docId: dn.id, docNo: dn.no });
+        addMove(db, { itemId: e.itemId, whId: dnWh, qty: -e.qty, cost: avgCost(db, e.itemId), kind: 'out', docId: dn.id, docNo: dn.no });
       });
       var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) < x.qty; });
       if (sl) { sl.delivered = (sl.delivered || 0) + l.qty; sl.cost = c; }
@@ -927,11 +939,16 @@ var GM = (function () {
     if (shortT) return { error: 'الرصيد غير كافي: ' + shortT.name + ' — على المخزن ' + fmt(shortT.have) + '، المطلوب ' + fmt(shortT.need) };
     var d = { id: uid('d'), kind: 'transfer', no: nextNo(db, 'TR'), date: data.date || today(), fromWh: data.fromWh, toWh: data.toWh, lines: normLines(data.lines), status: 'posted' };
     db.docs.push(d);
+    /* التحويل مابيغيّرش قيمة المخزون: البضاعة بتطلع بتكلفة لوطاتها اللي طالعة فعلاً،
+       وبتنزل بنفس اللوطات دي بالظبط. لو رجعت تاني، بترجع بنفس قيمتها. */
     d.lines.forEach(function (l) {
       expandQty(db, l.itemId, baseQty(db, l)).forEach(function (e) {
-        var c = avgCost(db, e.itemId);
-        addMove(db, { itemId: e.itemId, whId: d.fromWh, qty: -e.qty, cost: c, kind: 'transfer-out', docId: d.id, docNo: d.no });
-        addMove(db, { itemId: e.itemId, whId: d.toWh, qty: e.qty, cost: c, kind: 'transfer-in', docId: d.id, docNo: d.no });
+        var fp = fifoPortions(db, e.itemId, e.qty);
+        var unit = e.qty > 0 ? r2(fp.total / e.qty) : 0;
+        addMove(db, { itemId: e.itemId, whId: d.fromWh, qty: -e.qty, cost: unit, kind: 'transfer-out', docId: d.id, docNo: d.no });
+        fp.portions.forEach(function (pt) {
+          addMove(db, { itemId: e.itemId, whId: d.toWh, qty: pt.qty, cost: pt.cost, kind: 'transfer-in', docId: d.id, docNo: d.no });
+        });
       });
     });
     log(db, 'تحويل مخزون', d.no); return { ok: d };
