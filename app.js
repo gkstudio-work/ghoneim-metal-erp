@@ -1091,7 +1091,8 @@ var GM_XLSX = (function () {
     docBuilder(d.kind, d.kind === 'purchase' ? 'supplier' : 'customer', null, d);
   }
   function deleteDoc(id) {
-    if (!canFull()) return toast('دورك مابيسمحش بالحذف', true);
+    /* الحكم من مصفوفة الصلاحيات (PERM) مش من مستوى الشاشة: المحاسب مستوى ٢ بس
+       عنده delete لو المصفوفة سمحت. */
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d) return;
     /* الفحص جوه الدالة نفسها، مش في الـhandler بس — أي استدعاء تاني بيعدّي من هنا */
@@ -1104,7 +1105,7 @@ var GM_XLSX = (function () {
     }, true);
   }
   function reverseAsk(id) {
-    if (!canFull()) return toast('دورك مابيسمحش بالعكس', true);
+    /* العكس على صلاحية الاعتماد (approve) من المصفوفة — مش على مستوى الشاشة */
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d) return;
     /* العكس مش مسح: العكس على صلاحية الاعتماد، والمسح لوحده على delete */
@@ -2178,6 +2179,8 @@ var GM_XLSX = (function () {
   };
   var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock','#/crossco'];
   var ROLES_KEY = 'gm_roles';
+  /* شاشات إدارة النظام: للمالك بس. المحاسب بيدخل كل شاشات الشغل ما عداها. */
+  var ACCOUNTANT_HIDDEN = ['#/users', '#/roles', '#/settings', '#/auditcheck', '#/companies', '#/group'];
   function makeDefaultRoles() {
     var base = {
       admin: { name: 'المالك', screens: '*', noPrices: false, readOnly: false },
@@ -2194,15 +2197,16 @@ var GM_XLSX = (function () {
     });
     var lvOf = function (sc, n) { var m = {}; if (sc === '*') ALL_ROUTES.forEach(function (h) { m[h] = n; }); else (sc || []).forEach(function (h) { m[h] = n; }); return m; };
     base.admin.levels = lvOf('*', 3);
-    /* المحاسب = المالك: يبدأ ٣ عشان يقدر يعتمد ويعكس من أول يوم.
+    /* المحاسب = المالك ناقص المسح: كل شاشات الشغل، ما عدا إدارة النظام.
        ده الافتراضي وقت إنشاء الشركة بس — أي شركة ليها مستويات محفوظة بتفضل زي ما هي. */
+    base.accountant.screens = ALL_ROUTES.filter(function (h) { return ACCOUNTANT_HIDDEN.indexOf(h) < 0; });
     base.accountant.levels = lvOf(base.accountant.screens, 3);
     ['store', 'sales', 'dataentry'].forEach(function (k) { base[k].levels = lvOf(base[k].screens, 2); });
     ['partner', 'viewer'].forEach(function (k) { base[k].levels = lvOf(base[k].screens, 1); });
     return base;
   }
   /* الأدوار واحدة لكل الشركات: الشخص له دور مختلف في كل شركة، بس الدور نفسه معرّف مرة واحدة */
-  var _rolesCache = null;
+  var _rolesCache = null, _rolesFixed = false;
   function ensureRoles(d) {
     if (!_rolesCache) {
       try { _rolesCache = JSON.parse(localStorage.getItem(ROLES_KEY) || 'null'); } catch (e) { _rolesCache = null; }
@@ -2210,6 +2214,17 @@ var GM_XLSX = (function () {
         _rolesCache = (d && d.rolesCfg && typeof d.rolesCfg === 'object' && Object.keys(d.rolesCfg).length)
           ? JSON.parse(JSON.stringify(d.rolesCfg)) : makeDefaultRoles();
         try { localStorage.setItem(ROLES_KEY, JSON.stringify(_rolesCache)); } catch (e2) { }
+      }
+    }
+    /* خرائط محفوظة من نسخ قديمة ناقصة مفاتيح: الشاشة اللي مش في الخريطة بتتقرا صفر،
+       فالمحاسب كان مقفول من شاشات المستندات. بنضيف اللي الدور مستحقه بمستواه هو،
+       واللي اتحدد صراحةً مبيتلمسش. */
+    if (!_rolesFixed && typeof ROLEFIX !== 'undefined') {
+      _rolesFixed = true;
+      var ch = ROLEFIX.reconcile(_rolesCache, ALL_ROUTES, makeDefaultRoles());
+      if (ch && ch.length) {
+        try { localStorage.setItem(ROLES_KEY, JSON.stringify(_rolesCache)); } catch (e3) { }
+        if (d) d.rolesCfg = _rolesCache;
       }
     }
     if (d) d.rolesCfg = _rolesCache;
@@ -2424,16 +2439,13 @@ var GM_XLSX = (function () {
       if (lockNow('uOk')) return;
       var nm = ($('#uName').value || '').trim(), ph = ($('#uPhone').value || '').trim(), pin = ($('#uPin').value || '').trim();
       if (!nm) return toast('الاسم مطلوب', true);
-      var all = usersEnsure();
-      if (all.some(function (x) { return x.id !== uid && ph && x.phone === ph; })) return toast('الرقم ده مستخدم بالفعل', true);
-      var rec = u || { id: GM.uid('u'), name: nm, phone: ph, pin: pin || '0000', owner: false, co: {} };
-      rec.name = nm; rec.phone = ph; if (pin) rec.pin = pin;
-      if (!u) { all.push(rec); }
-      document.querySelectorAll('[data-uco]').forEach(function (sel) {
-        var cid = sel.getAttribute('data-uco');
-        if (sel.value) rec.co[cid] = sel.value; else delete rec.co[cid];
-      });
-      saveUsers(all);
+      /* ممنوع نقرا القايمة تاني هنا: القراءة التانية بترجّع مصفوفة جديدة، والتعديل
+         بيتكتب على القديمة — فالتوست بيقول «اتحفظ» والبيانات زي ما هي. */
+      var coSel = {};
+      document.querySelectorAll('[data-uco]').forEach(function (sel) { coSel[sel.getAttribute('data-uco')] = sel.value; });
+      var res = USERS.applyEdit(ul, uid, { name: nm, phone: ph, pin: pin, co: coSel }, GM.uid('u'));
+      if (res.error) return toast(res.error, true);
+      saveUsers(ul);
       closeModal(); render();
       toast(u ? 'اتحفظت بيانات ' + nm : 'اتضاف ' + nm);
     };
@@ -3099,7 +3111,7 @@ var GM_XLSX = (function () {
         if (!permCan(want, pd.kind)) { toast(permWhy(want, pd.kind), true); return; }
       }
     }
-    if (!canFull() && (t.dataset.delDoc || t.dataset.rev || t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.finish || t.dataset.conv || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف أو الترحيل', true); return; }
+    if (!canFull() && (t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.finish || t.dataset.conv || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف أو الترحيل', true); return; }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
     if (t.dataset.act === 'auditnow') { auditRunNow('يدوي'); toast('الفحص خلص'); render(); return; }
@@ -4611,7 +4623,20 @@ var GM_XLSX = (function () {
     '[data-act="paNew"]', '[data-act="paDeal"]', '[data-act="pcAddExtra"]', '[data-save-role]'];
   function trimActions(lvNow) {
     var v = $('#view'); if (!v) return;
-    if (lvNow < 3) FULL_ONLY.forEach(function (q) { v.querySelectorAll(q).forEach(function (b) { b.remove(); }); });
+    /* العكس والمسح: القرار لكل مستند على حدة من المصفوفة، مش من مستوى الشاشة.
+       لو الصلاحيات مش محمّلة، بنرجع للقاعدة القديمة (مستوى ٣). */
+    var docBtns = function (q, act) {
+      v.querySelectorAll(q).forEach(function (b) {
+        var id = b.getAttribute(q === '[data-rev]' ? 'data-rev' : 'data-del-doc');
+        var d = db.docs.find(function (x) { return x.id === id; });
+        var okGo = permLoaded() && d ? permCan(act, d.kind) : false;
+        if (!okGo && !(permLoaded() === false && lvNow >= 3)) b.remove();
+      });
+    };
+    docBtns('[data-rev]', 'approve');
+    docBtns('[data-del-doc]', 'delete');
+    var FULL_REST = FULL_ONLY.filter(function (q) { return q !== '[data-rev]' && q !== '[data-del-doc]'; });
+    if (lvNow < 3) FULL_REST.forEach(function (q) { v.querySelectorAll(q).forEach(function (b) { b.remove(); }); });
     if (lvNow < 2) EDIT_ONLY.forEach(function (q) {
       v.querySelectorAll(q).forEach(function (b) {
         if (b.tagName === 'BUTTON' || b.tagName === 'A') { b.remove(); return; }
