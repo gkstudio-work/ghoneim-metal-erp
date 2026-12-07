@@ -1,7 +1,8 @@
 /* اختبارات وحدة الصلاحيات (roles.js) — من غير أي مكتبة خارجية.
    التشغيل: node tests/roles.test.js
-   الاختبارات دي بتحدد السلوك المتوقع بالحرف لكل دور وكل مستند وكل حركة،
-   مش بتقرأ القواعد من الملف نفسه، عشان لو حد غيّر صلاحية بالغلط الاختبار يمسكها. */
+   الاختبارات دي بتحدد السلوك المتوقع بالحرف لكل دور وكل مستند وكل حركة، وكمان الإلغاءات
+   اللي الكابتن بيعملها لمستخدم بعينه، مش بتقرأ القواعد من الملف نفسه عشان لو حد غيّر
+   صلاحية بالغلط الاختبار يمسكها. */
 var R = require('../roles.js');
 
 var passed = 0, failed = 0, lines = [];
@@ -22,55 +23,35 @@ function throws(fn, label) {
   throw new Error((label || 'المفروض يرمي خطأ') + ': مامشيش خطأ');
 }
 
-/* ---------- المتوقع لكل دور، مكتوب بإيدينا ---------- */
+/* ---------- المتوقع، مكتوب بإيدينا ---------- */
 var ALL = ['view', 'add', 'edit', 'delete', 'approve'];
 var ENTITY_KEYS = ['invoice', 'salesOrder', 'purchaseOrder', 'grn', 'delivery', 'return', 'expense',
   'cheque', 'partnerShare', 'collection', 'supplierPayment', 'item', 'partner', 'user'];
 
-var EXPECTED = {
-  accountant: {
-    invoice: ['view', 'add', 'edit'],
-    salesOrder: ['view'],
-    purchaseOrder: ['view'],
-    grn: ['view'],
-    delivery: ['view'],
-    return: ['view', 'add', 'edit'],
-    expense: ['view', 'add', 'edit'],
-    cheque: ['view', 'add', 'edit'],
-    partnerShare: [],
-    collection: ['view', 'add', 'edit'],
-    supplierPayment: ['view', 'add', 'edit'],
-    item: ['view'],
-    partner: ['view', 'add', 'edit'],
-    user: []
-  },
-  employee: {
-    invoice: [],
-    salesOrder: ['view', 'add'],
-    purchaseOrder: [],
-    grn: ['view', 'add'],
-    delivery: ['view', 'add'],
-    return: [],
-    expense: [],
-    cheque: [],
-    partnerShare: [],
-    collection: [],
-    supplierPayment: [],
-    item: [],
-    partner: [],
-    user: []
-  }
+/* الموظف: مستندات يومية بس */
+var EMPLOYEE_ALLOWED = {
+  salesOrder: ['view', 'add'],
+  grn: ['view', 'add'],
+  delivery: ['view', 'add']
 };
 
-/* ---------- 1) الأدوار ---------- */
-test('الأدوار تلاتة بس: مدير ومحاسب وموظف', function () {
-  same(Object.keys(R.roleNames).sort(), ['accountant', 'admin', 'employee'], 'أسماء الأدوار');
+function expectedFor(role, entity) {
+  if (role === 'admin' || role === 'accountant') return ALL;
+  if (role === 'viewer') return entity === 'user' ? [] : ['view'];
+  return EMPLOYEE_ALLOWED[entity] || [];
+}
+
+/* ---------- 1) الأدوار والحركات والمستندات ---------- */
+test('الأدوار أربعة: مدير ومحاسب وموظف وقراءة فقط', function () {
+  same(Object.keys(R.roleNames).sort(), ['accountant', 'admin', 'employee', 'viewer'], 'أسماء الأدوار');
   eq(R.roleNames.admin, 'مدير', 'اسم المدير');
   eq(R.roleNames.accountant, 'محاسب', 'اسم المحاسب');
   eq(R.roleNames.employee, 'موظف', 'اسم الموظف');
+  eq(R.roleNames.viewer, 'قراءة فقط', 'اسم قراءة فقط');
   eq(R.ROLE.ADMIN, 'admin', 'مفتاح المدير');
   eq(R.ROLE.ACCOUNTANT, 'accountant', 'مفتاح المحاسب');
   eq(R.ROLE.EMPLOYEE, 'employee', 'مفتاح الموظف');
+  eq(R.ROLE.VIEWER, 'viewer', 'مفتاح قراءة فقط');
 });
 
 test('الحركات خمسة: يشوف ويضيف ويعدّل ويمسح ويعتمد', function () {
@@ -86,70 +67,49 @@ test('قائمة المستندات فيها كل الأنواع المطلوب�
   eq(R.entityOf('partnerShare').ar, 'حصة شريك', 'اسم حصة الشريك');
 });
 
-/* ---------- 2) المدير: كل حاجة ---------- */
+/* ---------- 2) المدير ---------- */
 test('المدير مسموح له كل حركة على كل مستند', function () {
   ENTITY_KEYS.forEach(function (e) {
-    ALL.forEach(function (a) {
-      eq(R.can('admin', a, e), true, 'المدير ' + a + ' ' + e);
-    });
+    ALL.forEach(function (a) { eq(R.can('admin', a, e), true, 'المدير ' + a + ' ' + e); });
   });
 });
 
 test('المدير بيشوف كل حقل في كل مستند', function () {
   ENTITY_KEYS.forEach(function (e) {
     same(R.visibleFields('admin', e), R.entityOf(e).fields, 'حقول المدير في ' + e);
-    eq(R.visibleFields('admin', e).indexOf('cost') >= 0, R.entityOf(e).fields.indexOf('cost') >= 0, 'التكلفة للمدير في ' + e);
-    eq(R.visibleFields('admin', e).indexOf('profit') >= 0, R.entityOf(e).fields.indexOf('profit') >= 0, 'الربح للمدير في ' + e);
   });
 });
 
-/* ---------- 3) المحاسب ---------- */
-test('المحاسب: نفس المتوقع بالحرف في كل مستند وكل حركة', function () {
+/* ---------- 3) المحاسب زي المالك ---------- */
+test('المحاسب مسموح له كل حركة على كل مستند، زي المدير بالحرف', function () {
   ENTITY_KEYS.forEach(function (e) {
-    ALL.forEach(function (a) {
-      var want = (EXPECTED.accountant[e] || []).indexOf(a) >= 0;
-      eq(R.can('accountant', a, e), want, 'المحاسب ' + a + ' ' + e);
+    ALL.forEach(function (a) { eq(R.can('accountant', a, e), true, 'المحاسب ' + a + ' ' + e); });
+  });
+  same(R.matrix.accountant, R.matrix.admin, 'صف المحاسب = صف المدير');
+});
+
+test('المحاسب بيعمل فواتير وأوامر شراء وأوامر بيع ويعتمد ويمسح', function () {
+  ['invoice', 'purchaseOrder', 'salesOrder', 'grn', 'delivery', 'collection', 'supplierPayment'].forEach(function (e) {
+    ['add', 'edit', 'delete', 'approve'].forEach(function (a) {
+      eq(R.can('accountant', a, e), true, 'المحاسب ' + a + ' ' + e);
     });
   });
 });
 
-test('المحاسب بيضيف ويعدّل المستندات المالية', function () {
-  ['invoice', 'collection', 'supplierPayment', 'expense', 'cheque', 'return'].forEach(function (e) {
-    eq(R.can('accountant', 'add', e), true, 'إضافة ' + e);
-    eq(R.can('accountant', 'edit', e), true, 'تعديل ' + e);
-    eq(R.can('accountant', 'view', e), true, 'عرض ' + e);
-  });
-});
-
-test('المحاسب ممنوع يمسح أو يعتمد أي مستند', function () {
-  ENTITY_KEYS.forEach(function (e) {
-    eq(R.can('accountant', 'delete', e), false, 'مسح ' + e);
-    eq(R.can('accountant', 'approve', e), false, 'اعتماد ' + e);
-  });
-});
-
-test('المحاسب ممنوع من المستخدمين ومن حصة الشريك', function () {
-  ALL.forEach(function (a) {
-    eq(R.can('accountant', a, 'user'), false, 'المحاسب ' + a + ' المستخدمين');
-    eq(R.can('accountant', a, 'partnerShare'), false, 'المحاسب ' + a + ' حصة الشريك');
-  });
-});
-
-test('المحاسب مابيشوفش التكلفة ولا الربح ولا الهامش', function () {
-  eq(R.isFieldVisible('accountant', 'invoice', 'cost'), false, 'التكلفة في الفاتورة');
-  eq(R.isFieldVisible('accountant', 'invoice', 'profit'), false, 'الربح في الفاتورة');
-  eq(R.isFieldVisible('accountant', 'invoice', 'margin'), false, 'الهامش في الفاتورة');
-  eq(R.isFieldVisible('accountant', 'invoice', 'price'), true, 'السعر في الفاتورة');
-  eq(R.isFieldVisible('accountant', 'invoice', 'total'), true, 'الإجمالي في الفاتورة');
-  same(R.hiddenFields('accountant', 'invoice'), ['cost', 'profit', 'margin'], 'المخفي للمحاسب');
+test('المحاسب بيشوف الأرباح والتكاليف وحصة الشريك', function () {
+  eq(R.isFieldVisible('accountant', 'invoice', 'cost'), true, 'التكلفة في الفاتورة');
+  eq(R.isFieldVisible('accountant', 'invoice', 'profit'), true, 'الربح في الفاتورة');
+  eq(R.isFieldVisible('accountant', 'invoice', 'margin'), true, 'الهامش في الفاتورة');
+  same(R.hiddenFields('accountant', 'invoice'), [], 'المخفي عن المحاسب');
+  same(R.visibleFields('accountant', 'partnerShare'), R.entityOf('partnerShare').fields, 'حقول حصة الشريك');
+  eq(R.can('accountant', 'view', 'partnerShare'), true, 'المحاسب يشوف حصة الشريك');
 });
 
 /* ---------- 4) الموظف ---------- */
 test('الموظف: نفس المتوقع بالحرف في كل مستند وكل حركة', function () {
   ENTITY_KEYS.forEach(function (e) {
     ALL.forEach(function (a) {
-      var want = (EXPECTED.employee[e] || []).indexOf(a) >= 0;
-      eq(R.can('employee', a, e), want, 'الموظف ' + a + ' ' + e);
+      eq(R.can('employee', a, e), expectedFor('employee', e).indexOf(a) >= 0, 'الموظف ' + a + ' ' + e);
     });
   });
 });
@@ -175,8 +135,7 @@ test('الموظف مابيشوفش تكلفة ولا ربح ولا أي حقل 
   eq(R.isFieldVisible('employee', 'delivery', 'cost'), false, 'التكلفة في التسليم');
   eq(R.isFieldVisible('employee', 'delivery', 'profit'), false, 'الربح في التسليم');
   eq(R.isFieldVisible('employee', 'delivery', 'total'), true, 'الإجمالي في التسليم');
-  same(R.hiddenFields("employee", "delivery"), ["cost", "profit"], "المخفي للموظف في التسليم");
-  /* مفيش مستند الموظف مسموح له يشوفه فيه حقل خزنة أو رصيد */
+  same(R.hiddenFields('employee', 'delivery'), ['cost', 'profit'], 'المخفي للموظف في التسليم');
   R.entitiesFor('employee', 'view').forEach(function (e) {
     var vis = R.visibleFields('employee', e);
     ['cash', 'bank', 'cashbox', 'accountBalance', 'opening', 'balance', 'accountId'].forEach(function (f) {
@@ -185,13 +144,137 @@ test('الموظف مابيشوفش تكلفة ولا ربح ولا أي حقل 
   });
 });
 
-/* ---------- 5) الرفض الآمن ---------- */
+/* ---------- 4-ب) قراءة فقط ---------- */
+test('قراءة فقط: بيشوف كل المستندات وكل الحركات ممنوعة', function () {
+  ENTITY_KEYS.forEach(function (e) {
+    ALL.forEach(function (a) {
+      eq(R.can('viewer', a, e), expectedFor('viewer', e).indexOf(a) >= 0, 'قراءة فقط ' + a + ' ' + e);
+    });
+  });
+  eq(R.entitiesFor('viewer', 'view').length, ENTITY_KEYS.length - 1, 'بيشوف كل المستندات ما عدا المستخدمين');
+  same(R.entitiesFor('viewer', 'add'), [], 'مافيش إضافة');
+  same(R.entitiesFor('viewer', 'edit'), [], 'مافيش تعديل');
+  same(R.entitiesFor('viewer', 'delete'), [], 'مافيش مسح');
+  same(R.entitiesFor('viewer', 'approve'), [], 'مافيش اعتماد');
+});
+
+test('قراءة فقط: مابيشوفش المستخدمين ولا بيعدّل صلاحيات حد', function () {
+  eq(R.can('viewer', 'view', 'user'), false, 'المستخدمين');
+  ALL.forEach(function (a) { eq(R.can('viewer', a, 'user'), false, 'المستخدمين ' + a); });
+  same(R.visibleFields('viewer', 'user'), [], 'شاشة المستخدمين');
+});
+
+test('قراءة فقط: بيشوف الأرباح والتكاليف وكل الأرقام', function () {
+  eq(R.isFieldVisible('viewer', 'invoice', 'cost'), true, 'التكلفة');
+  eq(R.isFieldVisible('viewer', 'invoice', 'profit'), true, 'الربح');
+  eq(R.isFieldVisible('viewer', 'invoice', 'margin'), true, 'الهامش');
+  same(R.hiddenFields('viewer', 'invoice'), [], 'المخفي عن قراءة فقط');
+  same(R.visibleFields('viewer', 'partnerShare'), R.entityOf('partnerShare').fields, 'حقول حصة الشريك');
+  eq(R.can('viewer', 'view', 'partnerShare'), true, 'حصة الشريك');
+});
+
+test('قراءة فقط مايقدرش يفتح لنفسه صلاحية بالإلغاءات', function () {
+  eq(R.can('viewer', 'delete', 'invoice', { invoice: { delete: true } }), false, 'مسح بـtrue');
+  eq(R.can('viewer', 'view', 'user', { user: { view: true } }), false, 'المستخدمين بـtrue');
+});
+
+/* ---------- 5) الإلغاءات (overrides) ---------- */
+test('إلغاء حركة لمستخدم بيلغيها له بس، ومابيأثرش على باقي الحركات والمستندات', function () {
+  var ov = { invoice: { delete: false } };
+  eq(R.can('accountant', 'delete', 'invoice', ov), false, 'المسح ملغي');
+  eq(R.can('accountant', 'edit', 'invoice', ov), true, 'التعديل شغال');
+  eq(R.can('accountant', 'view', 'invoice', ov), true, 'العرض شغال');
+  eq(R.can('accountant', 'delete', 'expense', ov), true, 'المسح في المصروف شغال');
+});
+
+test('الإلغاء بيتقدم على الدور، للمدير كمان', function () {
+  var ov = { invoice: { approve: false } };
+  eq(R.can('admin', 'approve', 'invoice', ov), false, 'اعتماد المدير ملغي');
+  eq(R.can('admin', 'approve', 'expense', ov), true, 'اعتماد المدير في المصروف شغال');
+});
+
+test('إلغاء كل الحركات على مستند: {entity: {"*": false}}', function () {
+  var ov = { expense: { '*': false } };
+  ALL.forEach(function (a) { eq(R.can('accountant', a, 'expense', ov), false, 'المصروف ' + a); });
+  eq(R.can('accountant', 'add', 'invoice', ov), true, 'الفاتورة زي ما هي');
+});
+
+test('إلغاء حركة على كل المستندات: {"*": {action: false}}', function () {
+  var ov = { '*': { delete: false } };
+  ENTITY_KEYS.forEach(function (e) { eq(R.can('accountant', 'delete', e, ov), false, 'المسح ملغي في ' + e); });
+  eq(R.can('accountant', 'add', 'invoice', ov), true, 'الإضافة شغالة');
+  eq(R.can('accountant', 'edit', 'expense', ov), true, 'التعديل شغال');
+});
+
+test('إلغاء صلاحية واحدة مايقفلش الشاشة كلها', function () {
+  var ov = { invoice: { delete: false } };
+  eq(R.can('accountant', 'view', 'invoice', ov), true, 'لسه بيشوف الفاتورة');
+  same(R.visibleFields('accountant', 'invoice', ov), R.entityOf('invoice').fields, 'الحقول زي ما هي');
+  same(R.actionsFor('accountant', 'invoice', ov), ['view', 'add', 'edit', 'approve'], 'الحركات الباقية');
+});
+
+test('إلغاء العرض بيخلي الشاشة فاضية للمستخدم ده', function () {
+  var ov = { invoice: { view: false } };
+  same(R.visibleFields('accountant', 'invoice', ov), [], 'حقول الفاتورة');
+  eq(R.can('accountant', 'view', 'invoice', ov), false, 'العرض');
+  eq(R.can('accountant', 'add', 'invoice', ov), true, 'الإضافة لسه شغالة');
+  same(R.entitiesFor('accountant', 'view', ov).indexOf('invoice'), -1, 'الفاتورة مش في القايمة');
+  eq(R.entitiesFor('accountant', 'view', ov).length, ENTITY_KEYS.length - 1, 'باقي المستندات');
+});
+
+test('الإلغاء مايزودش صلاحية: true مش بيدّي حاجة', function () {
+  eq(R.can('employee', 'add', 'invoice', { invoice: { add: true } }), false, 'الموظف يضيف فاتورة بـtrue');
+  eq(R.can('employee', 'delete', 'delivery', { '*': { '*': true } }), false, 'الموظف يمسح تسليم بـtrue');
+});
+
+test('أي شكل غلط للإلغاء بيتجاهل من غير ما يقع', function () {
+  [null, undefined, 'x', 5, [], {}, { invoice: null }, { invoice: 'no' }, { invoice: { delete: 'no' } },
+    { invoice: { delete: 0 } }, { invoice: { delete: null } }].forEach(function (ov) {
+    eq(R.can('accountant', 'delete', 'invoice', ov), true, 'شكل ' + JSON.stringify(ov));
+  });
+});
+
+test('canFor بتفصل بين المستخدمين: إلغاء واحد مايأثرش على التاني', function () {
+  var map = { u1: { invoice: { delete: false } }, u2: {} };
+  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'delete', 'invoice', map), false, 'u1 ملغي');
+  eq(R.canFor({ id: 'u2', role: 'accountant' }, 'delete', 'invoice', map), true, 'u2 عادي');
+  eq(R.canFor({ id: 'u1', role: 'viewer' }, 'delete', 'invoice', map), false, 'قراءة فقط برضه ممنوع');
+  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'delete', 'expense', map), true, 'u1 في المصروف');
+  eq(R.canFor({ id: 'u3', role: 'accountant' }, 'delete', 'invoice', map), true, 'مستخدم مالوش إلغاء');
+  eq(R.canFor({ userId: 'u1', role: 'accountant' }, 'delete', 'invoice', map), false, 'userId بدل id');
+  eq(R.canFor({ id: 'u1', role: 'employee' }, 'add', 'invoice', map), false, 'الموظف زي ما هو');
+  eq(R.canFor(null, 'delete', 'invoice', map), false, 'من غير مستخدم');
+  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'delete', 'invoice', null), true, 'من غير خريطة إلغاءات');
+});
+
+test('assertCan بتحترم الإلغاء ورسالتها بتقول إن الصلاحية ملغية', function () {
+  var e = throws(function () { R.assertCan('accountant', 'delete', 'invoice', { invoice: { delete: false } }); }, 'مسح ملغي');
+  ok(/ملغية/.test(e.message), 'الرسالة فيها كلمة ملغية: ' + e.message);
+  ok(/محاسب/.test(e.message) && /فاتورة بيع/.test(e.message), 'الرسالة فيها الدور والمستند: ' + e.message);
+  eq(R.assertCan('accountant', 'edit', 'invoice', { invoice: { delete: false } }), true, 'التعديل مسموح');
+});
+
+test('الإلغاء مابيعدلش الكائن اللي جاي من بره', function () {
+  var ov = { invoice: { delete: false } };
+  var before = JSON.stringify(ov);
+  R.can('accountant', 'delete', 'invoice', ov);
+  R.visibleFields('accountant', 'invoice', ov);
+  R.actionsFor('accountant', 'invoice', ov);
+  eq(JSON.stringify(ov), before, 'الكائن زي ما هو');
+});
+
+/* ---------- 6) الرفض الآمن ---------- */
 test('أي دور قديم أو مش معروف بيترفض في كل حاجة', function () {
-  ['viewer', 'store', 'sales', 'dataentry', 'partner', 'owner', 'root', '', null, undefined, 0, 'Admin', 'ADMIN'].forEach(function (r) {
+  ['store', 'sales', 'dataentry', 'partner', 'owner', 'root', '', null, undefined, 0, 'Admin', 'ADMIN'].forEach(function (r) {
     ENTITY_KEYS.forEach(function (e) {
       ALL.forEach(function (a) { eq(R.can(r, a, e), false, 'دور ' + r + ' ' + a + ' ' + e); });
     });
   });
+});
+
+test('دور مش معروف مايتفتحش بالإلغاءات', function () {
+  eq(R.can('store', 'view', 'invoice', { invoice: { view: true } }), false, 'store بـtrue');
+  eq(R.can('store', 'view', 'invoice', {}), false, 'store بخريطة فاضية');
 });
 
 test('مستند مش معروف أو حركة مش معروفة بترجع false', function () {
@@ -202,7 +285,7 @@ test('مستند مش معروف أو حركة مش معروفة بترجع fals
   eq(R.can('admin', null, 'invoice'), false, 'حركة null');
 });
 
-/* ---------- 6) assertCan ---------- */
+/* ---------- 7) assertCan ---------- */
 test('assertCan بيرجع true للمسموح', function () {
   eq(R.assertCan('admin', 'delete', 'invoice'), true, 'المدير يمسح');
   eq(R.assertCan('accountant', 'add', 'invoice'), true, 'المحاسب يضيف');
@@ -215,15 +298,12 @@ test('assertCan بيرمي خطأ عربي مفهوم للممنوع', function 
   ok(/موظف/.test(e1.message), 'الرسالة فيها اسم الدور: ' + e1.message);
   ok(/فاتورة بيع/.test(e1.message), 'الرسالة فيها اسم المستند: ' + e1.message);
 
-  var e2 = throws(function () { R.assertCan('accountant', 'delete', 'expense'); }, 'المحاسب يمسح مصروف');
-  ok(/محاسب/.test(e2.message) && /مصروف/.test(e2.message) && /يمسح/.test(e2.message), 'رسالة المسح: ' + e2.message);
-
-  var e3 = throws(function () { R.assertCan('accountant', 'view', 'partnerShare'); }, 'المحاسب يشوف حصة الشريك');
-  ok(/حصة شريك/.test(e3.message), 'رسالة حصة الشريك: ' + e3.message);
+  var e2 = throws(function () { R.assertCan('employee', 'delete', 'delivery'); }, 'الموظف يمسح تسليم');
+  ok(/موظف/.test(e2.message) && /تسليم/.test(e2.message) && /يمسح/.test(e2.message), 'رسالة المسح: ' + e2.message);
 });
 
 test('assertCan بيرمي رسالة واضحة لو الدور أو الحركة أو المستند مش معروف', function () {
-  var a = throws(function () { R.assertCan('viewer', 'view', 'invoice'); }, 'دور مش معروف');
+  var a = throws(function () { R.assertCan('store', 'view', 'invoice'); }, 'دور مش معروف');
   ok(/مش معروف/.test(a.message), 'رسالة الدور: ' + a.message);
   var b = throws(function () { R.assertCan('admin', 'print', 'invoice'); }, 'حركة مش معروفة');
   ok(/مش معروفة/.test(b.message), 'رسالة الحركة: ' + b.message);
@@ -231,18 +311,12 @@ test('assertCan بيرمي رسالة واضحة لو الدور أو الحرك
   ok(/مش معروف/.test(c.message), 'رسالة المستند: ' + c.message);
 });
 
-/* ---------- 7) visibleFields ---------- */
+/* ---------- 8) visibleFields ---------- */
 test('visibleFields بترجع [] للمستند الممنوع أو المجهول', function () {
   same(R.visibleFields('employee', 'invoice'), [], 'الموظف والفاتورة');
-  same(R.visibleFields('accountant', 'partnerShare'), [], 'المحاسب وحصة الشريك');
+  same(R.visibleFields('viewer', 'user'), [], 'قراءة فقط والمستخدمين');
   same(R.visibleFields('admin', 'payroll'), [], 'مستند مش معروف');
-  same(R.visibleFields('viewer', 'invoice'), [], 'دور مش معروف');
-});
-
-test('visibleFields للمحاسب: كل حقول الفاتورة ما عدا التكلفة والربح والهامش', function () {
-  var all = R.entityOf('invoice').fields;
-  var vis = R.visibleFields('accountant', 'invoice');
-  same(vis, all.filter(function (f) { return ['cost', 'profit', 'margin'].indexOf(f) < 0; }), 'حقول المحاسب');
+  same(R.visibleFields('store', 'invoice'), [], 'دور مش معروف');
 });
 
 test('visibleFields بترجع نسخة جديدة كل مرة، التعديل عليها مايأثرش', function () {
@@ -252,10 +326,10 @@ test('visibleFields بترجع نسخة جديدة كل مرة، التعديل 
   same(R.visibleFields('admin', 'invoice'), R.entityOf('invoice').fields, 'بعد التعديل');
   var b = R.policyFor('docs_invoice', 'view');
   b.push('employee');
-  same(R.policyFor('docs_invoice', 'view'), ['admin', 'accountant'], 'سياسة الفاتورة بعد التعديل');
+  same(R.policyFor('docs_invoice', 'view'), ['admin', 'accountant', 'viewer'], 'سياسة الفاتورة بعد التعديل');
 });
 
-/* ---------- 8) جدول سياسات قاعدة البيانات ---------- */
+/* ---------- 9) جدول سياسات قاعدة البيانات ---------- */
 test('جدول السياسات فيه صف لكل جدول وكل حركة', function () {
   eq(R.RLS_POLICIES.length, ENTITY_KEYS.length * ALL.length, 'عدد الصفوف');
   var tables = {};
@@ -285,15 +359,34 @@ test('جدول السياسات مطابق للمصفوفة بالحرف', funct
   });
 });
 
+test('المحاسب في السياسات زي المدير في كل صف', function () {
+  R.RLS_POLICIES.forEach(function (p) {
+    eq(p.roles.indexOf('accountant') >= 0, p.roles.indexOf('admin') >= 0, 'صف ' + p.table + ' ' + p.action);
+  });
+});
+
 test('الجدول بيغطي الصلاحيات اللي فعلاً محتاجة تنفيذ', function () {
-  same(R.policyFor('docs_invoice', 'view'), ['admin', 'accountant'], 'عرض الفواتير');
-  same(R.policyFor('docs_invoice', 'delete'), ['admin'], 'مسح الفواتير');
-  same(R.policyFor('docs_invoice', 'approve'), ['admin'], 'اعتماد الفواتير');
-  same(R.policyFor('docs_sale', 'add'), ['admin', 'employee'], 'إضافة أمر بيع');
-  same(R.policyFor('users', 'view'), ['admin'], 'عرض المستخدمين');
-  same(R.policyFor('partner_deals', 'view'), ['admin'], 'عرض حصة الشريك');
+  same(R.policyFor('docs_invoice', 'view'), ['admin', 'accountant', 'viewer'], 'عرض الفواتير');
+  same(R.policyFor('docs_invoice', 'delete'), ['admin', 'accountant'], 'مسح الفواتير');
+  same(R.policyFor('docs_invoice', 'approve'), ['admin', 'accountant'], 'اعتماد الفواتير');
+  same(R.policyFor('docs_sale', 'add'), ['admin', 'accountant', 'employee'], 'إضافة أمر بيع');
+  same(R.policyFor('users', 'view'), ['admin', 'accountant'], 'عرض المستخدمين');
+  same(R.policyFor('partner_deals', 'view'), ['admin', 'accountant', 'viewer'], 'عرض حصة الشريك');
   same(R.policyFor('docs_invoice', 'print'), [], 'حركة مش موجودة');
   same(R.policyFor('payroll', 'view'), [], 'جدول مش موجود');
+});
+
+test('قراءة فقط في السياسات: عرض في كل الجداول ما عدا المستخدمين', function () {
+  ENTITY_KEYS.forEach(function (e) {
+    var roles = R.policyFor(R.tableOf(e), 'view');
+    eq(roles.indexOf('viewer') >= 0, e !== 'user', 'عرض ' + e);
+  });
+  ALL.forEach(function (a) {
+    if (a === 'view') return;
+    R.RLS_POLICIES.filter(function (p) { return p.action === a; }).forEach(function (p) {
+      eq(p.roles.indexOf('viewer'), -1, 'قراءة فقط في ' + p.table + ' ' + p.action);
+    });
+  });
 });
 
 test('كل مستند عنده اسم جدول، والأسماء مش مكررة', function () {
@@ -307,22 +400,43 @@ test('كل مستند عنده اسم جدول، والأسماء مش مكرر�
   eq(R.tableOf('payroll'), null, 'مستند مش معروف');
 });
 
-/* ---------- 9) استعلامات مساعدة ---------- */
+test('في اقتراح لجدول إلغاءات المستخدمين للفريق اللي بينفذ', function () {
+  ok(R.SUGGESTED_OVERRIDE_TABLE && R.SUGGESTED_OVERRIDE_TABLE.name, 'اسم الجدول');
+  same(R.SUGGESTED_OVERRIDE_TABLE.columns, ['user_id', 'entity', 'action', 'allowed'], 'أعمدة الاقتراح');
+});
+
+test('جدول تحويل الأدوار القديمة كل قيمه أدوار معروفة ومش بتفتح صلاحيات', function () {
+  var m = R.SUGGESTED_LEGACY_MAP;
+  same(Object.keys(m).sort(), ['accountant', 'admin', 'dataentry', 'partner', 'sales', 'store', 'viewer'], 'الأدوار القديمة');
+  Object.keys(m).forEach(function (old) {
+    ok(R.roleNames[m[old]], 'الدور الجديد للدور ' + old);
+    if (old !== 'admin' && old !== 'accountant') {
+      ok(m[old] !== 'admin' && m[old] !== 'accountant', 'الدور القديم ' + old + ' بيتحول لدور كامل الصلاحيات');
+    }
+  });
+  eq(m.viewer, 'viewer', 'قراءة فقط يفضل قراءة فقط');
+  eq(m.partner, 'viewer', 'الشريك بيتحول لقراءة فقط');
+  eq(m.store, 'employee', 'المخزن بيتحول لموظف');
+});
+
+/* ---------- 10) استعلامات مساعدة ---------- */
 test('actionsFor بترجع الحركات المسموحة للدور على المستند', function () {
   same(R.actionsFor('employee', 'delivery'), ['view', 'add'], 'الموظف والتسليم');
-  same(R.actionsFor('accountant', 'invoice'), ['view', 'add', 'edit'], 'المحاسب والفاتورة');
-  same(R.actionsFor('accountant', 'user'), [], 'المحاسب والمستخدمين');
+  same(R.actionsFor('accountant', 'invoice'), ALL, 'المحاسب والفاتورة');
+  same(R.actionsFor('employee', 'user'), [], 'الموظف والمستخدمين');
   same(R.actionsFor('admin', 'cheque'), ALL, 'المدير والشيك');
 });
 
 test('entitiesFor بترجع المستندات المسموحة للحركة', function () {
   same(R.entitiesFor('employee', 'add'), ['salesOrder', 'grn', 'delivery'], 'الموظف بيضيف');
-  same(R.entitiesFor('accountant', 'delete'), [], 'المحاسب بيمسح');
+  same(R.entitiesFor('employee', 'delete'), [], 'الموظف بيمسح');
+  same(R.entitiesFor('viewer', 'approve'), [], 'قراءة فقط بيعتمد');
   eq(R.entitiesFor('admin', 'delete').length, ENTITY_KEYS.length, 'المدير بيمسح كل حاجة');
+  eq(R.entitiesFor('accountant', 'approve').length, ENTITY_KEYS.length, 'المحاسب بيعتمد كل حاجة');
   eq(R.entitiesFor('employee', 'view').length, 3, 'الموظف بيشوف تلات مستندات');
 });
 
-/* ---------- 10) نقاء الوحدة ---------- */
+/* ---------- 11) نقاء الوحدة ---------- */
 test('الوحدة مستقلة: مفيش require ولا اتصال بقاعدة بيانات ولا localStorage', function () {
   var src = require('fs').readFileSync(require('path').join(__dirname, '..', 'roles.js'), 'utf8');
   var body = src.replace(/^\/\*[\s\S]*?\*\//, '');
