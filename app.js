@@ -799,7 +799,8 @@ var GM_XLSX = (function () {
     else line = SYNC_STATE.ready ? 'كل التعديلات اترفعت.' : 'جاري التشغيل…';
     return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3></div>' +
       /* تحذير لحد ما المزامنة بين جهازين تتأكد فعليًا — جهاز تاني ممكن ياخد داتا ناقصة ويحسب عليها */
-      '<p style="background:#fff3cd;color:#7a4a00;border-radius:8px;padding:8px;font-weight:600;margin:0 0 8px">' +
+      '<p style="background:#fff3cd;color:#7a4a00;border-radius:8px;padding:10px 12px 14px;line-height:1.8;' +
+      'font-weight:600;margin:0 0 8px;white-space:normal;overflow:visible;box-sizing:border-box">' +
       '⚠ المزامنة بين جهازين تحت التجهيز — ماتستخدمهاش على جهاز تاني دلوقتي</p>' +
       '<p class="muted"><span class="pill ' + (on ? (SYNC_STATE.last ? 'rev' : 'ok') : 'warn') + '">' + (on ? 'شغالة' : 'مطفية') + '</span> ' + line + '</p>' +
       '<p class="muted">السحابة مرآة للاحتياطي بس. الدفتر الأساسي هو اللي على الجهاز، ومفيش رقم بيتحسب من السحابة.</p>' +
@@ -2167,7 +2168,10 @@ var GM_XLSX = (function () {
     });
     var lvOf = function (sc, n) { var m = {}; if (sc === '*') ALL_ROUTES.forEach(function (h) { m[h] = n; }); else (sc || []).forEach(function (h) { m[h] = n; }); return m; };
     base.admin.levels = lvOf('*', 3);
-    ['accountant', 'store', 'sales', 'dataentry'].forEach(function (k) { base[k].levels = lvOf(base[k].screens, 2); });
+    /* المحاسب = المالك: يبدأ ٣ عشان يقدر يعتمد ويعكس من أول يوم.
+       ده الافتراضي وقت إنشاء الشركة بس — أي شركة ليها مستويات محفوظة بتفضل زي ما هي. */
+    base.accountant.levels = lvOf(base.accountant.screens, 3);
+    ['store', 'sales', 'dataentry'].forEach(function (k) { base[k].levels = lvOf(base[k].screens, 2); });
     ['partner', 'viewer'].forEach(function (k) { base[k].levels = lvOf(base[k].screens, 1); });
     return base;
   }
