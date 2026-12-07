@@ -1046,14 +1046,24 @@ var GM = (function () {
   }
 
   function createStocktake(db, data) {
+    var linesIn = (data && data.lines) || [];
+    if (!linesIn.length) return { error: 'مفيش أصناف اتعدّت' };
+    /* تحقق قبل أي كتابة: العد الفعلي رقم ومش سالب — أي سطر غلط بيلغي المستند كله */
+    for (var i = 0; i < linesIn.length; i++) {
+      var l0 = linesIn[i];
+      if (l0.counted === '' || l0.counted == null || !isFinite(Number(l0.counted))) return { error: 'العد الفعلي لازم يكون رقم' };
+      if (Number(l0.counted) < 0) return { error: 'العد الفعلي مينفعش يكون سالب' };
+    }
     var d = { id: uid('d'), kind: 'stocktake', no: nextNo(db, 'ST'), date: data.date || today(), whId: data.whId, lines: [], status: 'posted' };
-    (data.lines || []).forEach(function (l) {
+    linesIn.forEach(function (l) {
       if (isSet(db.items.find(function (x) { return x.id === l.itemId; }))) return; // الطقم بيتجرد بقطعه
       var cur = physical(db, l.itemId, d.whId);
       var diff = (Number(l.counted) || 0) - cur;
       d.lines.push({ itemId: l.itemId, counted: Number(l.counted) || 0, before: cur, diff: diff });
       if (diff !== 0) addMove(db, { itemId: l.itemId, whId: d.whId, qty: diff, cost: avgCostIn(db, l.itemId, d.whId), kind: 'stocktake', docId: d.id, docNo: d.no });
     });
+    /* مفيش فرق = مفيش مستند: ترحيل نفس الأرقام تاني مايعملش مستند فاضي */
+    if (!d.lines.some(function (x) { return x.diff !== 0; })) return { error: 'مفيش أي فرق في الأصناف دي — مفيش حاجة تترحّل' };
     db.docs.push(d); log(db, 'جرد', d.no); return { ok: d };
   }
   function createDamage(db, data) {

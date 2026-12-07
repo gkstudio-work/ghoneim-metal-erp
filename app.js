@@ -201,9 +201,13 @@ var GM_XLSX = (function () {
     try { var a = JSON.parse(localStorage.getItem(USERS_KEY) || 'null'); if (a && a.length) return a; } catch (e) { }
     return null;
   }
+  var _inSaveUsers = false;
   function saveUsers(a) {
     try { localStorage.setItem(USERS_KEY, JSON.stringify(a)); } catch (e) { return false; }
-    /* نسخة جوه دفتر الشركة كمان: كده المستخدمين بيسافروا مع المزامنة للاب والموبايل */
+    /* نسخة جوه دفتر الشركة كمان: كده المستخدمين بيسافروا مع المزامنة للاب والموبايل.
+       الحارس ده بيمنع الحلقة: saveUsers → save → saveLocal → refreshNoPriceCopies → usersEnsure → saveUsers. */
+    if (_inSaveUsers) return true;
+    _inSaveUsers = true;
     try {
       if (typeof db !== 'undefined' && db && db.v === 1) {
         var cid = coActive();
@@ -212,7 +216,7 @@ var GM_XLSX = (function () {
         });
         save();
       }
-    } catch (e2) { }
+    } catch (e2) { } finally { _inSaveUsers = false; }
     return true;
   }
   function usersEnsure() {
@@ -357,8 +361,9 @@ var GM_XLSX = (function () {
         return;
       }
       localStorage.setItem(baseKey(), JSON.stringify(db));
-      refreshNoPriceCopies(db);
-    } catch (e) { toast('تعذر الحفظ على الجهاز'); }
+    } catch (e) { toast('تعذر الحفظ على الجهاز'); return; }
+    /* نسخ الموظفين من غير أسعار: فشلها ممعناهوش إن الحفظ فشل */
+    try { refreshNoPriceCopies(db); } catch (e2) { }
   }
   /* المزامنة: مطفية لحد ما المفاتيح توصل. لما تتشغّل، كل حفظ بيتحط في طابور محلي،
      والسحابة مرآة. التخزين المحلي هو المصدر الأساسي زي ما هو. */
@@ -2447,6 +2452,25 @@ var GM_XLSX = (function () {
       if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
       return;
     }
+    if (d.kind === 'stocktake') {
+      /* بنود الجرد فيها counted/before/diff — مش qty/price */
+      var stRows = (d.lines || []).map(function (l) {
+        var it = item(l.itemId) || {};
+        var df = Number(l.diff) || 0;
+        var col = df > 0 ? '#1a7f37' : (df < 0 ? '#b3261e' : '#666');
+        return '<tr><td>' + esc(it.name || l.itemName || '—') + '</td><td>' + GM.fmt(l.counted) + '</td><td>' + GM.fmt(l.before) + '</td>' +
+          '<td style="color:' + col + ';font-weight:700">' + (df > 0 ? '+' : '') + GM.fmt(df) + '</td>' +
+          '<td>' + (hpV ? '•••' : GM.money(l.value || 0)) + '</td></tr>';
+      }).join('');
+      var stBody = '<div class="doc-meta"><div><span>النوع</span><b>جرد مستقل</b></div><div><span>التاريخ</span><b>' + dmy(d.date) + '</b></div>' +
+        '<div><span>المخزن</span><b>' + esc(whName(d.whId)) + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div></div>' +
+        '<table class="tbl"><thead><tr><th>الصنف</th><th>عدّ فعلي</th><th>رصيد قبل</th><th>الفرق</th><th>قيمة الفرق</th></tr></thead><tbody>' + stRows + '</tbody></table>' +
+        '<div class="tot">قيمة الفروق: <b>' + (hpV ? '•••' : GM.money(Number(d.totalValue) || 0)) + '</b></div>' +
+        '<p class="muted">الجرد بيتعكس زي أي مستند — مفيش مسح ومفيش تعديل على أرقام قديمة.</p>';
+      openModal(d.no, stBody, '<button class="btn ghost" data-close>إغلاق</button>' + (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>'), true);
+      if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
+      return;
+    }
     if (d.kind === 'transfer') {
       var tc = Number(d.totalCost) || 0;
       var trows = (d.lines || []).map(function (l) {
@@ -2828,7 +2852,13 @@ var GM_XLSX = (function () {
       '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="stOk">ترحيل الفروق</button>', true);
     $('#stOk').onclick = function () {
       var lines = [];
-      document.querySelectorAll('.stk').forEach(function (i) { if (String(i.value).trim() === '') return; lines.push({ itemId: i.dataset.id, counted: Number(i.value) || 0 }); });
+      var negBad = false;
+      document.querySelectorAll('.stk').forEach(function (i) {
+        if (String(i.value).trim() === '') return;
+        if (!isFinite(Number(i.value)) || Number(i.value) < 0) { negBad = true; return; }
+        lines.push({ itemId: i.dataset.id, counted: Number(i.value) });
+      });
+      if (negBad) return toast('العد الفعلي مينفعش يكون سالب — صحّح الخانات الحمرا', true);
       if (!lines.length) return toast('مفيش أصناف اتعدّت', true);
       var r = act(function () { return GM.createStocktake(db, { whId: $('#stWh').value, lines: lines }); });
       if (r) { closeModal(); toast('تم الجرد وترحيل الفروق'); }
@@ -2880,11 +2910,11 @@ var GM_XLSX = (function () {
     };
     var rowHtml = function (l) {
       return '<tr><td><select class="qi">' + itemOpts(l.itemId) + '</select></td>' +
-        '<td><input class="qq" type="number" step="0.01" min="0" value="' + GM.fmt(l.qty) + '"></td>' +
-        '<td><input class="qp" type="number" step="0.01" min="0" value="' + GM.fmt(l.price) + '"></td>' +
+        '<td><input class="qq" type="number" step="0.01" min="0" value="' + (Number(l.qty) || 0) + '"></td>' +
+        '<td><input class="qp" type="number" step="0.01" min="0" value="' + (Number(l.price) || 0) + '"></td>' +
         '<td><select class="qd"><option value="percent"' + (l.discountType !== 'amount' ? ' selected' : '') + '>%</option>' +
         '<option value="amount"' + (l.discountType === 'amount' ? ' selected' : '') + '>ج.م</option></select></td>' +
-        '<td><input class="qv" type="number" step="0.01" min="0" value="' + GM.fmt(l.discount || 0) + '"></td>' +
+        '<td><input class="qv" type="number" step="0.01" min="0" value="' + (Number(l.discount) || 0) + '"></td>' +
         '<td class="qsum"></td>' +
         '<td><button class="btn sm ghost" data-qdel="1">×</button></td></tr>';
     };
@@ -2897,7 +2927,7 @@ var GM_XLSX = (function () {
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>خصم</th><th>قيمة الخصم</th><th>الإجمالي</th><th></th></tr></thead>' +
       '<tbody id="qLines">' + defLines.map(rowHtml).join('') + '</tbody></table></div>' +
       '<div class="qa" style="margin:8px 0;align-items:center"><button class="btn sm" id="qAdd">+ بند</button><span id="qTotal" style="margin-inline-start:auto;font-weight:700"></span></div>' +
-      '<label class="fld"><span>خصم على المستند (ج.م)</span><input id="qDisc" type="number" min="0" step="0.01" value="' + GM.fmt((q && Number(q.docDiscount)) || 0) + '"></label>' +
+      '<label class="fld"><span>خصم على المستند (ج.م)</span><input id="qDisc" type="number" min="0" step="0.01" value="' + (Number(q && q.docDiscount) || 0) + '"></label>' +
       '<label class="fld"><span>ملاحظات (بتطلع في الطباعة)</span><input id="qNote" value="' + esc(q ? q.note || '' : '') + '"></label>' +
       '<label class="fld"><span>شروط</span><input id="qTerms" value="' + esc(q ? q.terms || '' : '') + '"></label>';
     openModal(q ? 'تعديل عرض سعر ' + q.no : 'عرض سعر جديد', body,
@@ -2941,7 +2971,7 @@ var GM_XLSX = (function () {
       var tr = e.target.closest('tr');
       if (tr && e.target.classList.contains('qi')) {
         var it = db.items.filter(function (i) { return i.id === e.target.value; })[0];
-        if (it) tr.querySelector('.qp').value = GM.fmt(it.price || 0);
+        if (it) tr.querySelector('.qp').value = Number(it.price) || 0;   /* رقم خام — الفاصلة بتكسر input type=number */
       }
       redraw();
     });
@@ -4171,7 +4201,7 @@ var GM_XLSX = (function () {
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-edit-partner],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat],[data-qedit],[data-qsend],[data-qaccept],[data-qreject],[data-qcancel],[data-qconv],[data-qdel]');
+    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-edit-partner],[data-st-count],[data-st-rev],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat],[data-qedit],[data-qsend],[data-qaccept],[data-qreject],[data-qcancel],[data-qconv],[data-qdel]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
@@ -4387,6 +4417,25 @@ var GM_XLSX = (function () {
     if (a === 'wbExport') { exportWorkbook(); return; }
     if (a === 'cloudBk') { cloudBackupNow(true); return; }
     if (a === 'rollbackNow') { rollbackRestore(); return; }
+    if (a === 'stNew') {
+      if (!db.items.length) return toast('أضف صنف أول', true);
+      /* لو فيه جلسة مفتوحة، «+ جرد جديد» بيفتح عدّها بدل ما يعمل جلسة تانية */
+      var openS = (STOCKTAKE.listStocktakes(db, { status: 'open' }) || [])[0];
+      if (openS) { stockCountForm(openS.id); return; }
+      var wh = (db.whs || [])[0];
+      if (!wh) return toast('مفيش مخزن', true);
+      var r0 = stAct(function () { return STOCKTAKE.startStocktake(db, { whId: wh.id }); }, '');
+      if (r0 && r0.ok) stockCountForm(r0.ok.id || (r0.ok.session || {}).id);
+      return;
+    }
+    if (t.dataset.stCount) { stockCountForm(t.dataset.stCount); return; }
+    if (t.dataset.stRev) {
+      var sid = t.dataset.stRev;
+      confirmBox('عكس جرد', 'هيتعمل مستند عكسي بيرجّع الأرصدة زي ما كانت. الجرد الأصلي بيفضل في السجل.', 'اعكس', function () { }, true);
+      var rv = $('#cOk');
+      if (rv) rv.onclick = function () { closeModal(); stAct(function () { return STOCKTAKE.reverseStocktake(db, sid); }, 'اتعكس الجرد'); };
+      return;
+    }
     if (a === 'alertsRefresh') { _alertsCache = { key: '', list: [] }; render(); return toast('اتحدّثت التنبيهات'); }
     if (a === 'syncCloudWins') {
       SYNC_STATE.blocked = ''; SYNC_STATE.last = '';
@@ -5299,7 +5348,7 @@ var GM_XLSX = (function () {
     var rows = ms.map(function (m) {
       var it = item(m.itemId);
       return '<tr><td class="mono">' + esc(m.date) + '</td><td>' + esc(it ? it.name : '—') + '</td><td>' + esc(whName(m.whId)) + '</td>' +
-        '<td>' + esc(m.kind || '') + '</td><td class="' + (m.qty < 0 ? 'neg' : '') + '">' + GM.fmt(m.qty) + '</td>' +
+        '<td>' + esc(GM.kindAr(m.kind) || m.kind || '') + '</td><td class="' + (m.qty < 0 ? 'neg' : '') + '">' + GM.fmt(m.qty) + '</td>' +
         '<td class="mono">' + esc(m.docNo || '—') + '</td></tr>';
     });
     return pageHead('الأرصدة والحركات', db.moves.length + ' حركة مخزون') +
@@ -5488,11 +5537,81 @@ var GM_XLSX = (function () {
         return '<td>' + esc(whName(d.fromWh)) + '</td><td>' + esc(whName(d.toWh)) + '</td>';
       }, 'مفيش تحويلات.');
   };
+  /* ---------- الجرد: الشاشة مربوطة بموديول STOCKTAKE ----------
+     جلسة جرد (مفتوحة) → عدّ بند بند → اعتماد بينتج مستند وحركات → عكس لو غلط.
+     مفيش مسح ومفيش تعديل على مستند معتمد. */
+  function adoptStockBook(nb) {
+    if (!nb) return;
+    Object.keys(nb).forEach(function (k) { db[k] = nb[k]; });
+  }
+  function stAct(fn, okMsg) {
+    var r = fn();
+    if (r && r.error) { toast(r.error, true); return null; }
+    if (r && r.book) adoptStockBook(r.book);
+    save(); render();
+    if (okMsg) toast(okMsg);
+    return r;
+  }
+  function stockCountForm(sessionId) {
+    var ses = STOCKTAKE.stocktakeById(db, sessionId) || null;
+    if (!ses || !ses.lines) return toast('جلسة الجرد مش موجودة', true);
+    var rows = ses.lines.map(function (l) {
+      return '<tr><td>' + esc(l.itemName || (item(l.itemId) || {}).name || '—') + '</td><td>' + GM.fmt(l.expected) + '</td>' +
+        '<td><input class="stkc" data-id="' + l.itemId + '" type="number" min="0" step="0.01" value="' + (l.counted == null ? '' : l.counted) + '" placeholder="—"></td></tr>';
+    }).join('');
+    openModal('عدّ ' + esc(ses.no || ''), '<p class="muted" style="margin:0 0 8px">اكتب العد الفعلي. أي خانة تسيبها فاضية = البند مش متعدّ ومش هيتغير. الكمية السالبة مرفوضة.</p>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>رصيد المتوقع</th><th>العد الفعلي</th></tr></thead><tbody>' + rows + '</tbody></table></div>',
+      '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="stkSave">حفظ العدّ</button><button class="btn primary" id="stkClose">اعتماد الجرد</button>', true);
+    var collect = function () {
+      var bad = false, list = [];
+      document.querySelectorAll('.stkc').forEach(function (i) {
+        if (String(i.value).trim() === '') return;
+        if (!isFinite(Number(i.value)) || Number(i.value) < 0) { bad = true; return; }
+        list.push({ itemId: i.dataset.id, counted: Number(i.value) });
+      });
+      return { bad: bad, list: list };
+    };
+    $('#stkSave').onclick = function () {
+      var c = collect();
+      if (c.bad) return toast('العد الفعلي مينفعش يكون سالب', true);
+      if (!c.list.length) return toast('مفيش بند اتعدّ', true);
+      var r = stAct(function () {
+        var cur = null;
+        c.list.forEach(function (x) { cur = STOCKTAKE.setCount(cur && cur.book ? cur.book : db, sessionId, x.itemId, x.counted) || cur; });
+        return cur;
+      }, 'اتحفظ العدّ');
+      if (r) closeModal();
+    };
+    $('#stkClose').onclick = function () {
+      var c = collect();
+      if (c.bad) return toast('العد الفعلي مينفعش يكون سالب', true);
+      var r = stAct(function () {
+        var cur = null;
+        c.list.forEach(function (x) { cur = STOCKTAKE.setCount(cur && cur.book ? cur.book : db, sessionId, x.itemId, x.counted) || cur; });
+        return STOCKTAKE.closeStocktake(cur && cur.book ? cur.book : db, sessionId);
+      }, 'اتعتمد الجرد واترحّلت الفروق');
+      if (r) closeModal();
+    };
+  }
   R.stocktake = function () {
-    return pageHead('الجرد المستقل', '', '<button class="btn primary" data-act="newStocktake">+ جرد</button>') +
-      docTable('stocktake', ['الرقم', 'التاريخ', 'المخزن', 'فروق', ''], function (d) {
-        return '<td>' + esc(whName(d.whId)) + '</td><td>' + (d.lines || []).filter(function (l) { return l.diff !== 0; }).length + '</td>';
-      }, 'مفيش جرد.');
+    var sessions = (typeof STOCKTAKE !== 'undefined' && STOCKTAKE.listStocktakes) ? (STOCKTAKE.listStocktakes(db) || []) : [];
+    var list = Array.isArray(sessions) ? sessions : (sessions.rows || []);
+    var ST_AR = { open: 'مفتوح', closed: 'معتمد', reversed: 'معكوس' };
+    var ST_CLS = { open: 'warn', closed: 'ok', reversed: 'rev' };
+    var rows = list.map(function (s) {
+      var st = String(s.status || '');
+      var acts = '';
+      if (st === 'open') acts = '<button class="btn sm primary" data-st-count="' + s.id + '">عدّ واعتماد</button>';
+      else if (st === 'closed') acts = '<button class="btn sm ghost" data-st-rev="' + s.id + '">عكس</button>';
+      return '<tr><td class="mono">' + esc(s.no || '') + '</td><td class="date">' + dmy(s.date) + '</td><td>' + esc(s.whName || whName(s.whId)) + '</td>' +
+        '<td><span class="pill ' + (ST_CLS[st] || 'warn') + '">' + (ST_AR[st] || st) + '</span></td>' +
+        '<td>' + GM.fmt(s.counted || 0) + ' من ' + GM.fmt(s.lines || 0) + '</td>' +
+        '<td class="row-act">' + acts + '</td></tr>';
+    }).join('');
+    return pageHead('الجرد المستقل', list.length + ' جلسة', permCan('add', 'stocktake') ? '<button class="btn primary" data-act="stNew">+ جرد جديد</button>' : '') +
+      '<div class="card">' + (list.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>المخزن</th><th>الحالة</th><th>بنود متعددة</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>'
+        : '<p class="empty">مفيش جلسات جرد. اضغط «+ جرد جديد».</p>') + '</div>' +
+      '<p class="muted" style="padding:6px 4px;font-size:11.5px;line-height:1.7">الجرد بيمشي على جلسة: بتفتح جلسة على المخزن، بتعدّ، وبتعتمد. الاعتماد بينتج مستند وحركات — والعكس بيعكس الحركات بمستند عكسي، مفيش مسح.</p>';
   };
   R.damage = function () {
     return pageHead('التالف والمرفوض', '', '<button class="btn primary" data-act="newDamage">+ تالف</button>') +
