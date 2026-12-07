@@ -2401,7 +2401,7 @@ if (typeof module !== 'undefined') module.exports = GM;
     var pc = pcState();
     if (k === 'itemId') { pc.itemId = v || ''; if (v) pcFillFromItem(v); }
     else if (k === 'capitalCoversLabour') pc.capitalCoversLabour = !!v;
-    else if (k === 'managerBasis') pc.managerBasis = v || 'gross';
+    else if (k === 'managerBasis') pc.managerBasis = v || '';
     else pc[k] = (v === '' || v == null) ? 0 : (isNaN(Number(v)) ? v : Number(v));
     if (persist) pcSave();
     var out = $('#pcOut');
