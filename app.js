@@ -2305,6 +2305,7 @@ var GM_XLSX = (function () {
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>خصم</th><th>قيمة الخصم</th><th>الإجمالي</th><th></th></tr></thead>' +
       '<tbody id="qLines">' + defLines.map(rowHtml).join('') + '</tbody></table></div>' +
       '<div class="qa" style="margin:8px 0;align-items:center"><button class="btn sm" id="qAdd">+ بند</button><span id="qTotal" style="margin-inline-start:auto;font-weight:700"></span></div>' +
+      '<label class="fld"><span>خصم على المستند (ج.م)</span><input id="qDisc" type="number" min="0" step="0.01" value="' + GM.fmt((q && Number(q.docDiscount)) || 0) + '"></label>' +
       '<label class="fld"><span>ملاحظات (بتطلع في الطباعة)</span><input id="qNote" value="' + esc(q ? q.note || '' : '') + '"></label>' +
       '<label class="fld"><span>شروط</span><input id="qTerms" value="' + esc(q ? q.terms || '' : '') + '"></label>';
     openModal(q ? 'تعديل عرض سعر ' + q.no : 'عرض سعر جديد', body,
@@ -2336,8 +2337,13 @@ var GM_XLSX = (function () {
         sub += m.gross; disc += m.discountAmt; tax += m.taxAmt; total += m.total;
         tr.querySelector('.qsum').textContent = GM.fmt(m.total);
       });
-      $('#qTotal').textContent = 'الإجمالي ' + GM.money(total) + (disc ? ' — خصم ' + GM.money(disc) : '') + (tax ? ' — ضريبة ' + GM.money(tax) : '');
+      var dd = Number(($('#qDisc') || {}).value) || 0;
+      if (dd < 0) dd = 0;
+      var netAll = total - dd;
+      $('#qTotal').textContent = 'الإجمالي ' + GM.money(netAll) + (disc ? ' — خصم بنود ' + GM.money(disc) : '') + (dd ? ' — خصم مستند ' + GM.money(dd) : '') + (tax ? ' — ضريبة ' + GM.money(tax) : '');
+      if ($('#qTotal')) $('#qTotal').style.color = netAll <= 0 ? '#b3261e' : '';
     }
+    if ($('#qDisc')) $('#qDisc').addEventListener('input', redraw);
     tb.addEventListener('input', redraw);
     tb.addEventListener('change', function (e) {
       var tr = e.target.closest('tr');
@@ -2364,6 +2370,7 @@ var GM_XLSX = (function () {
         validDays: $('#qValid').value,
         note: $('#qNote').value,
         terms: $('#qTerms').value,
+        docDiscount: Number(($('#qDisc') || {}).value) || 0,
         lines: readLines()
       };
       var r = qid ? QUOTES.updateQuote(db, qid, data) : QUOTES.createQuote(db, data);

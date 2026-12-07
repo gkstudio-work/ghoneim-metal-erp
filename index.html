@@ -5353,7 +5353,7 @@ var QUOTES = (function () {
 
   /* إجماليات العرض — مصدر الحساب الوحيد */
   function computeTotals(book, q) {
-    var t = { subtotal: 0, discount: 0, net: 0, tax: 0, total: 0, convertedTotal: 0, remainingTotal: 0 };
+    var t = { subtotal: 0, discount: 0, net: 0, tax: 0, total: 0, convertedTotal: 0, remainingTotal: 0, docDiscount: 0 };
     (q.lines || []).forEach(function (l) {
       var m = lineMath(book || {}, l);
       t.subtotal = r2(t.subtotal + m.gross);
@@ -5368,6 +5368,19 @@ var QUOTES = (function () {
       t.convertedTotal = r2(t.convertedTotal + num(l.converted) * netUnit);
       t.remainingTotal = r2(t.remainingTotal + remainingOf(q, l) * netUnit);
     });
+    /* خصم على مستوى المستند: بيتشال من صافي العرض، وبيتوزع على التحويلات
+       بنسبة قيمة الجزء المحوّل — عشان مجموع أوامر البيع يساوي صافي العرض. */
+    var dd = num(q.docDiscount);
+    if (dd > 0) {
+      var netBase = r2(t.net);
+      var share = netBase > 0 ? (t.convertedTotal / netBase) : 0;
+      var ddUsed = r2(dd * share);
+      t.docDiscount = r2(dd);
+      t.net = r2(netBase - dd);
+      t.total = r2(t.total - dd);
+      t.convertedTotal = r2(t.convertedTotal - ddUsed);
+      t.remainingTotal = r2(t.net - t.convertedTotal);
+    }
     return t;
   }
   /* عرض → حقول المستند المخزّن. extra = سالب الخصم عشان GM.docTotal
@@ -5534,6 +5547,7 @@ var QUOTES = (function () {
       date: date, validDays: vd, expiryDate: addDays(date, vd),
       currency: String(i.currency || currencyOf(book)).toUpperCase().trim(),
       lines: nl.lines, note: String(i.note || ''), terms: String(i.terms || ''),
+      docDiscount: Math.max(0, num(i.docDiscount)),
       status: STATUS.draft, convertedTo: [],
       createdAt: nowISO(), updatedAt: nowISO(), history: []
     };
@@ -5577,6 +5591,7 @@ var QUOTES = (function () {
     q.expiryDate = (vd == null ? '' : addDays(date, vd));
     if (i.note != null) q.note = String(i.note || '');
     if (i.terms != null) q.terms = String(i.terms || '');
+    if (i.docDiscount != null) q.docDiscount = Math.max(0, num(i.docDiscount));
     if (i.currency != null) q.currency = String(i.currency || currencyOf(nb)).toUpperCase().trim();
     q.updatedAt = nowISO();
     pushHistory(q, 'update', q.expiryDate ? ('اتعدل — صالح لحد ' + q.expiryDate) : 'اتعدل — من غير تاريخ انتهاء');
@@ -5750,6 +5765,13 @@ var QUOTES = (function () {
       var share = lineQty > 0 ? (x.qty / lineQty) : 0;
       return s + r2(m.discountAmt * share);
     }, 0));
+    /* نصيب أمر البيع من خصم المستند بنفس نسبة قيمة الجزء المحوّل */
+    var ddAll = num(q.docDiscount);
+    if (ddAll > 0) {
+      var qNetAll = r2((q.lines || []).reduce(function (s2, l) { var mm = lineMath(nb, l); return s2 + (num(l.qty) > 0 ? mm.net : 0); }, 0));
+      var qNetPart = r2(picks.reduce(function (s2, x) { var mm = lineMath(nb, x.line); return s2 + (num(x.line.qty) > 0 ? mm.net * (x.qty / num(x.line.qty)) : 0); }, 0));
+      soDiscount = r2(soDiscount + (qNetAll > 0 ? ddAll * (qNetPart / qNetAll) : 0));
+    }
     so.extra = r2(-soDiscount);
     so.netAmt = r2(GMlib.netTotal(so));
     var amount = r2(soGross - soDiscount);
@@ -6871,8 +6893,9 @@ var USERS = (function () {
     return { list: list, rec: rec, created: created };
   }
   /* ---------- الرقم السري ----------
-     بيتخزن hash (SHA-256 + salt) مش نص صريح. لو المتصفح ماعندهوش crypto.subtle
-     (زي ملف مفتوح من file://) بنرجع للنص الصريح بدل ما نقفل الدخول على الناس. */
+     بيتخزن hash (SHA-256 + salt) مش نص صريح. مفيش رجوع للنص الصريح:
+     لو المتصفح ماعندهوش crypto.subtle (زي ملف مفتوح من file://) الرقم مابيتسجلش
+     ولا بيتغير، والبرنامج بيطلب يتفتح من اللينك (https). */
   function newSalt() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
   function pinHash(pin, salt) {
     var str = String(salt) + '|' + String(pin);
@@ -9273,6 +9296,7 @@ var GM_XLSX = (function () {
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>خصم</th><th>قيمة الخصم</th><th>الإجمالي</th><th></th></tr></thead>' +
       '<tbody id="qLines">' + defLines.map(rowHtml).join('') + '</tbody></table></div>' +
       '<div class="qa" style="margin:8px 0;align-items:center"><button class="btn sm" id="qAdd">+ بند</button><span id="qTotal" style="margin-inline-start:auto;font-weight:700"></span></div>' +
+      '<label class="fld"><span>خصم على المستند (ج.م)</span><input id="qDisc" type="number" min="0" step="0.01" value="' + GM.fmt((q && Number(q.docDiscount)) || 0) + '"></label>' +
       '<label class="fld"><span>ملاحظات (بتطلع في الطباعة)</span><input id="qNote" value="' + esc(q ? q.note || '' : '') + '"></label>' +
       '<label class="fld"><span>شروط</span><input id="qTerms" value="' + esc(q ? q.terms || '' : '') + '"></label>';
     openModal(q ? 'تعديل عرض سعر ' + q.no : 'عرض سعر جديد', body,
@@ -9304,8 +9328,13 @@ var GM_XLSX = (function () {
         sub += m.gross; disc += m.discountAmt; tax += m.taxAmt; total += m.total;
         tr.querySelector('.qsum').textContent = GM.fmt(m.total);
       });
-      $('#qTotal').textContent = 'الإجمالي ' + GM.money(total) + (disc ? ' — خصم ' + GM.money(disc) : '') + (tax ? ' — ضريبة ' + GM.money(tax) : '');
+      var dd = Number(($('#qDisc') || {}).value) || 0;
+      if (dd < 0) dd = 0;
+      var netAll = total - dd;
+      $('#qTotal').textContent = 'الإجمالي ' + GM.money(netAll) + (disc ? ' — خصم بنود ' + GM.money(disc) : '') + (dd ? ' — خصم مستند ' + GM.money(dd) : '') + (tax ? ' — ضريبة ' + GM.money(tax) : '');
+      if ($('#qTotal')) $('#qTotal').style.color = netAll <= 0 ? '#b3261e' : '';
     }
+    if ($('#qDisc')) $('#qDisc').addEventListener('input', redraw);
     tb.addEventListener('input', redraw);
     tb.addEventListener('change', function (e) {
       var tr = e.target.closest('tr');
@@ -9332,6 +9361,7 @@ var GM_XLSX = (function () {
         validDays: $('#qValid').value,
         note: $('#qNote').value,
         terms: $('#qTerms').value,
+        docDiscount: Number(($('#qDisc') || {}).value) || 0,
         lines: readLines()
       };
       var r = qid ? QUOTES.updateQuote(db, qid, data) : QUOTES.createQuote(db, data);

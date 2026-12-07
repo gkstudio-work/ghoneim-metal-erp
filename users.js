@@ -40,8 +40,9 @@ var USERS = (function () {
     return { list: list, rec: rec, created: created };
   }
   /* ---------- الرقم السري ----------
-     بيتخزن hash (SHA-256 + salt) مش نص صريح. لو المتصفح ماعندهوش crypto.subtle
-     (زي ملف مفتوح من file://) بنرجع للنص الصريح بدل ما نقفل الدخول على الناس. */
+     بيتخزن hash (SHA-256 + salt) مش نص صريح. مفيش رجوع للنص الصريح:
+     لو المتصفح ماعندهوش crypto.subtle (زي ملف مفتوح من file://) الرقم مابيتسجلش
+     ولا بيتغير، والبرنامج بيطلب يتفتح من اللينك (https). */
   function newSalt() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
   function pinHash(pin, salt) {
     var str = String(salt) + '|' + String(pin);

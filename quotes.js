@@ -101,7 +101,7 @@ var QUOTES = (function () {
 
   /* إجماليات العرض — مصدر الحساب الوحيد */
   function computeTotals(book, q) {
-    var t = { subtotal: 0, discount: 0, net: 0, tax: 0, total: 0, convertedTotal: 0, remainingTotal: 0 };
+    var t = { subtotal: 0, discount: 0, net: 0, tax: 0, total: 0, convertedTotal: 0, remainingTotal: 0, docDiscount: 0 };
     (q.lines || []).forEach(function (l) {
       var m = lineMath(book || {}, l);
       t.subtotal = r2(t.subtotal + m.gross);
@@ -116,6 +116,19 @@ var QUOTES = (function () {
       t.convertedTotal = r2(t.convertedTotal + num(l.converted) * netUnit);
       t.remainingTotal = r2(t.remainingTotal + remainingOf(q, l) * netUnit);
     });
+    /* خصم على مستوى المستند: بيتشال من صافي العرض، وبيتوزع على التحويلات
+       بنسبة قيمة الجزء المحوّل — عشان مجموع أوامر البيع يساوي صافي العرض. */
+    var dd = num(q.docDiscount);
+    if (dd > 0) {
+      var netBase = r2(t.net);
+      var share = netBase > 0 ? (t.convertedTotal / netBase) : 0;
+      var ddUsed = r2(dd * share);
+      t.docDiscount = r2(dd);
+      t.net = r2(netBase - dd);
+      t.total = r2(t.total - dd);
+      t.convertedTotal = r2(t.convertedTotal - ddUsed);
+      t.remainingTotal = r2(t.net - t.convertedTotal);
+    }
     return t;
   }
   /* عرض → حقول المستند المخزّن. extra = سالب الخصم عشان GM.docTotal
@@ -282,6 +295,7 @@ var QUOTES = (function () {
       date: date, validDays: vd, expiryDate: addDays(date, vd),
       currency: String(i.currency || currencyOf(book)).toUpperCase().trim(),
       lines: nl.lines, note: String(i.note || ''), terms: String(i.terms || ''),
+      docDiscount: Math.max(0, num(i.docDiscount)),
       status: STATUS.draft, convertedTo: [],
       createdAt: nowISO(), updatedAt: nowISO(), history: []
     };
@@ -325,6 +339,7 @@ var QUOTES = (function () {
     q.expiryDate = (vd == null ? '' : addDays(date, vd));
     if (i.note != null) q.note = String(i.note || '');
     if (i.terms != null) q.terms = String(i.terms || '');
+    if (i.docDiscount != null) q.docDiscount = Math.max(0, num(i.docDiscount));
     if (i.currency != null) q.currency = String(i.currency || currencyOf(nb)).toUpperCase().trim();
     q.updatedAt = nowISO();
     pushHistory(q, 'update', q.expiryDate ? ('اتعدل — صالح لحد ' + q.expiryDate) : 'اتعدل — من غير تاريخ انتهاء');
@@ -498,6 +513,13 @@ var QUOTES = (function () {
       var share = lineQty > 0 ? (x.qty / lineQty) : 0;
       return s + r2(m.discountAmt * share);
     }, 0));
+    /* نصيب أمر البيع من خصم المستند بنفس نسبة قيمة الجزء المحوّل */
+    var ddAll = num(q.docDiscount);
+    if (ddAll > 0) {
+      var qNetAll = r2((q.lines || []).reduce(function (s2, l) { var mm = lineMath(nb, l); return s2 + (num(l.qty) > 0 ? mm.net : 0); }, 0));
+      var qNetPart = r2(picks.reduce(function (s2, x) { var mm = lineMath(nb, x.line); return s2 + (num(x.line.qty) > 0 ? mm.net * (x.qty / num(x.line.qty)) : 0); }, 0));
+      soDiscount = r2(soDiscount + (qNetAll > 0 ? ddAll * (qNetPart / qNetAll) : 0));
+    }
     so.extra = r2(-soDiscount);
     so.netAmt = r2(GMlib.netTotal(so));
     var amount = r2(soGross - soDiscount);

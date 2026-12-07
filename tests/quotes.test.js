@@ -82,6 +82,22 @@ test('الإجماليات: مجموع البنود، الخصم، الصافي�
   eq(t.taxRate, 14, 'نسبة الضريبة من الإعدادات');
 });
 
+test('خصم على مستوى المستند: بيتشال من الصافي وبيتنقل لأمر البيع', function () {
+  var r = mk(baseBook(), { lines: [{ itemId: 'i1', qty: 10, price: 100 }], docDiscount: 150 });
+  var t = Q.quoteTotals(r.book, r.ok.id);
+  near(t.subtotal, 1000, 'مجموع البنود');
+  near(t.docDiscount, 150, 'خصم المستند محفوظ');
+  near(t.net, 850, 'الصافي بعد خصم المستند');
+  var sent = Q.sendQuote(r.book, r.ok.id);
+  var acc = Q.acceptQuote(sent.book, r.ok.id);
+  var cv = Q.convertToSO(acc.book, r.ok.id, { lines: [{ lineId: acc.ok.lines[0].id, qty: 10 }] });
+  ok(!cv.error, 'التحويل نجح: ' + (cv.error || ''));
+  var so = cv.book.docs.filter(function (d) { return d.kind === 'sale'; })[0];
+  ok(!!so, 'أمر البيع اتعمل');
+  near(-Number(so.extra), 150, 'خصم المستند اتنقل لأمر البيع');
+  near(GM.docTotal(so), 850, 'إجمالي أمر البيع = صافي العرض');
+});
+
 test('الصنف اللي مش عليه ضريبة مابيتحسبش عليه ضريبة', function () {
   var r = mk(baseBook(), { lines: [{ itemId: 'i2', qty: 5, price: 200 }] });
   var t = Q.quoteTotals(r.book, r.ok.id);
