@@ -1574,9 +1574,10 @@ var GM_XLSX = (function () {
     '#/roles': ['admin'],
     '#/partnerCalc': ['admin', 'accountant'],
     '#/ghoneimShare': ['admin', 'accountant'],
-    '#/partnerAcc': ['admin', 'accountant']
+    '#/partnerAcc': ['admin', 'accountant'],
+    '#/truecost': ['admin', 'accountant', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/companies'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/companies'];
   var ROLES_KEY = 'gm_roles';
   function makeDefaultRoles() {
     var base = {
@@ -1678,7 +1679,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -1951,6 +1952,51 @@ var GM_XLSX = (function () {
       toast('تم تنزيل ملف إكسل — ' + sheets.length + ' ورقة');
     } catch (e) { toast('تعذر تجهيز ملف إكسل: ' + (e && e.message ? e.message : ''), true); }
   }
+  /* ---------- التكلفة الحقيقية: رقمه هو ورقم المخزون، جنب بعض ومش بنوفّق بينهم ---------- */
+  R.truecost = function () {
+    var hp = hidePrices();
+    var rows = db.items.map(function (i) {
+      var isSet = GM.isSet(i);
+      var q = isSet ? GM.setPhysical(db, i.id) : GM.physical(db, i.id);
+      var fifo = isSet ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
+      var mine = (i.costRows || []).reduce(function (t, r) { return t + (Number(r.amount) || 0); }, 0);
+      var hasMine = (i.costRows || []).length > 0;
+      var sell = GM.priceFor(db, i.id, '', 'sale');
+      return { it: i, isSet: isSet, q: q, fifo: fifo, mine: mine, hasMine: hasMine, sell: sell, diff: hasMine ? mine - fifo : 0 };
+    });
+    rows.sort(function (a, b) {
+      var ad = a.hasMine && Math.abs(a.diff) > 1e-9 ? 1 : 0, bd = b.hasMine && Math.abs(b.diff) > 1e-9 ? 1 : 0;
+      if (ad !== bd) return bd - ad;
+      return String(a.it.name || '').localeCompare(String(b.it.name || ''), 'ar');
+    });
+    var body = rows.map(function (r) {
+      var d = r.diff;
+      var pill = !r.hasMine ? '<span class="muted">—</span>'
+        : (Math.abs(d) < 1e-9 ? '<span class="pill info">زي بعض</span>'
+          : '<span class="pill ' + (d > 0 ? 'rev' : 'ok') + '">' + (d > 0 ? 'أعلى' : 'أقل') + ' ' + GM.fmt(Math.abs(d)) + '</span>');
+      var mFifo = r.sell ? r.sell - r.fifo : 0, mMine = r.hasMine && r.sell ? r.sell - r.mine : 0;
+      return '<tr><td><b>' + esc(r.it.name) + '</b>' + (r.it.unit ? ' <span class="muted">' + esc(r.it.unit) + '</span>' : '') + (r.isSet ? ' <span class="pill info">طقم</span>' : '') + '</td>' +
+        '<td class="m-hide">' + GM.fmt(r.q) + '</td>' +
+        '<td>' + (r.q > 0 || r.fifo ? GM.fmt(r.fifo) : '—') + '</td>' +
+        '<td>' + (r.hasMine ? GM.fmt(r.mine) : '<span class="muted">—</span>') + '</td>' +
+        '<td>' + pill + '</td>' +
+        (hp ? '' : '<td class="m-hide">' + (r.sell ? GM.fmt(mFifo) : '—') + '</td><td class="m-hide">' + (r.hasMine && r.sell ? GM.fmt(mMine) : '—') + '</td><td class="m-hide">' + GM.fmt(r.q * r.fifo) + '</td>') +
+        '</tr>';
+    }).join('');
+    var totalFifo = GM.stockValue(db);
+    var withMine = rows.filter(function (r) { return r.hasMine; });
+    var diffCount = withMine.filter(function (r) { return Math.abs(r.diff) > 1e-9; }).length;
+    return '<div class="page-head"><div><h1>التكلفة الحقيقية</h1><p class="muted" style="margin:4px 0 0;font-size:12.5px">رقمين لكل صنف: متوسط التكلفة من المخزون، وتكلفتك اللي إنت كتبتها. الاتنين ظاهرين باسمهم.</p></div></div>' +
+      '<div class="card" style="margin-bottom:10px"><div style="padding:12px 14px;font-size:12.5px;line-height:1.9">' +
+      '<b>متوسط التكلفة (FIFO)</b> — بيتحسب من حركات المخزون نفسها (شراء واستلام)، وهو اللي بيقيّم المخزون وبيطلع منه الربح.' +
+      '<br><b>تكلفتي</b> — مجموع مكونات التكلفة اللي إنت كتبتها في الصنف (مسبك، تشطيب، أجرة، دهان، تغليف، هالك...). رقمك إنت، ومش بيغيّر المخزون ولا الربح.' +
+      '<br><span class="muted">لو الرقمين مختلفين بنعرضهم الاتنين ومش بنوفّق بينهم. عشان تغيّر تكلفتك: افتح الصنف وعدّل مكوناته.</span></div></div>' +
+      '<div class="card"><div class="card-h"><h3>الأصناف (' + rows.length + ')</h3>' + (hp ? '' : '<span class="muted" style="font-size:12px">قيمة المخزون على FIFO: <b>' + GM.money(totalFifo) + '</b></span>') + '</div>' +
+      (rows.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th class="m-hide">الرصيد</th><th>متوسط التكلفة (FIFO)</th><th>تكلفتي</th><th>الفرق</th>' + (hp ? '' : '<th class="m-hide">هامش على FIFO</th><th class="m-hide">هامش على تكلفتي</th><th class="m-hide">قيمة المخزون</th>') + '</tr></thead><tbody>' + body + '</tbody></table></div>' : '<p class="empty">مفيش أصناف لسه.</p>') +
+      '</div>' +
+      (withMine.length ? '<p class="muted" style="font-size:12px;margin-top:10px">' + withMine.length + ' صنف ليه تكلفة مكتوبة' + (diffCount ? '، والرقمين مختلفين في ' + diffCount + ' منهم.' : '، وكلهم زي متوسط المخزون.') + '</p>' : '<p class="muted" style="font-size:12px;margin-top:10px">مفيش صنف اتكتبت له مكونات تكلفة لسه.</p>');
+  };
+
   /* ---------- الشركات ---------- */
   R.companies = function () {
     var a = myCompanies(), act = coActive(), hp = hidePrices();
@@ -1999,7 +2045,7 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/companies': R.companies };
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/companies': R.companies };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -2008,7 +2054,7 @@ var GM_XLSX = (function () {
     { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/reports', t: 'التقارير' }] },
     { g: 'المبيعات', items: [{ h: '#/sales', t: 'أوامر البيع' }, { h: '#/quotations', t: 'عروض الأسعار' }, { h: '#/deliveries', t: 'التسليمات' }, { h: '#/invoices', t: 'الفواتير' }, { h: '#/returns', t: 'المرتجعات' }] },
     { g: 'المشتريات', items: [{ h: '#/purchases', t: 'أوامر الشراء' }, { h: '#/grn', t: 'إذن استلام البضاعة' }] },
-    { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }] },
+    { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
     { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
@@ -2058,7 +2104,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/roles': 'الصلاحيات' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
