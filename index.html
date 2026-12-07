@@ -3060,7 +3060,9 @@ var ROLES = (function () {
        مفيش تعديل ولا مسح ولا اعتماد، ومفيش أي مستند مالي. */
     employee: {
       salesOrder: ['view', 'add'],
-      grn: ['view', 'add'],
+      /* الاستلام بيتعمل من أمر الشراء، والمشتريات مقفولة على الموظف — فالصلاحية دي
+         ملهاش مسار، وشيلناها بدل ما تبقى وعد في المصفوفة مش موجود في البرنامج. */
+      grn: ['view'],
       delivery: ['view', 'add'],
       /* الموظف بيشوف قايمة العملاء والموردين (محتاج يعرف يختار العميل)،
          بس مابيضيفش ولا بيعدّل طرف — ده للمالك والمحاسب بس. */
@@ -6820,8 +6822,11 @@ var GM_XLSX = (function () {
     document_lines: 'سطور المستندات', doc_payments: 'المدفوعات', stock_moves: 'حركات المخزون' };
   function syncFailText(failed) {
     var ks = Object.keys(failed || {});
-    if (!ks.length) return '';
-    return 'فشل رفع: ' + ks.map(function (k) { return SYNC_TABLE_AR[k] || k; }).join('، ') + ' — باقي التعديلات اترفعت';
+    if (!ks.length) { try { localStorage.removeItem('gm_sync_fail'); } catch (e0) { } return ''; }
+    /* بنسجّل سبب الفشل نفسه، مش اسم الجدول بس — عشان المشكلة تبان في الكارت على طول */
+    var first = String(failed[ks[0]] || '');
+    try { localStorage.setItem('gm_sync_fail', JSON.stringify({ table: ks[0], error: first, at: Date.now() })); } catch (e1) { }
+    return 'فشل رفع: ' + ks.map(function (k) { return SYNC_TABLE_AR[k] || k; }).join('، ') + (first ? ' — ' + first.slice(0, 160) : '') + ' — باقي التعديلات اترفعت';
   }
   function syncSet(on) { try { localStorage.setItem('gm_sync_on', on ? '1' : '0'); } catch (e) { } }
   var pushTimer = null;
@@ -7514,7 +7519,7 @@ var GM_XLSX = (function () {
       '<p class="muted" style="line-height:1.85">اعمل كود دعوة هنا، وعلى الجهاز الجديد اكتبه في «انضمام بكود»، وبعدها الاسترجاع بينزل الدفتر كامل.</p>' +
       '<div class="qa wrap"><button class="btn" data-act="inviteDevice">اعمل كود دعوة لجهاز جديد</button></div>' +
       '<div id="invBox"></div>' +
-      '<label class="fld" style="margin-top:8px"><span>انضمام بكود الدعوة (على الجهاز الجديد)</span><input id="joinCode" placeholder="كود الدعوة" dir="ltr"></label>' +
+      '<label class="fld" style="margin-top:8px"><span>انضمام بكود الدعوة (على الجهاز الجديد)</span><input id="joinCodeNew" placeholder="كود الدعوة" dir="ltr"></label>' +
       '<div class="qa wrap"><button class="btn" data-act="join">انضمام بكود</button></div></div>' +
 
       '<div style="' + sep + '"><b>٢) كود استرجاع سري ' + secPill + '</b>' +
@@ -8112,13 +8117,19 @@ var GM_XLSX = (function () {
     var rows = MODULES_INFO.map(function (m) {
       var st = moduleStats(m);
       var ready = m.status !== 'تحت التجهيز';
-      return '<tr><td><b>' + esc(m.name) + '</b><div class="muted" style="font-size:11.5px">' + esc(m.screens.join(' · ')) + '</div></td>' +
+      /* كل موديول شغال ليه زرار بيوديك لشاشته فعلاً — الموديول اللي مفيش له مسار بيبان «تحت التجهيز» */
+      var first = (m.screens || [])[0] || '';
+      var openBtn = (ready && first && /^#\//.test(first))
+        ? '<button class="btn sm" data-go="' + first + '">افتح</button>' : '';
+      return '<tr><td><b>' + esc(m.name) + '</b><div class="muted" style="font-size:11.5px">' + esc(m.screens.join(' · ')) +
+        (m.note ? '<br>' + esc(m.note) : '') + '</div></td>' +
         '<td><span class="pill ' + (ready ? 'ok' : 'warn') + '">' + esc(m.status || 'شغال') + '</span></td>' +
         '<td>' + (m.kinds.length ? GM.fmt(st.count) + ' مستند' : '—') + '</td>' +
-        '<td class="date">' + (st.last ? dmy(st.last) : '—') + '</td></tr>';
+        '<td class="date">' + (st.last ? dmy(st.last) : '—') + '</td>' +
+        '<td class="row-act">' + openBtn + '</td></tr>';
     }).join('');
     return '<div class="page-head"><div><h1>الموديولات</h1><p class="muted">البرنامج مقسّم لموديولات — وكل واحد بملفاته وشاشاته</p></div></div>' +
-      '<div class="card"><table class="tbl"><thead><tr><th>الموديول</th><th>الحالة</th><th>الحركة في الدفتر</th><th>آخر نشاط</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="card"><table class="tbl"><thead><tr><th>الموديول</th><th>الحالة</th><th>الحركة في الدفتر</th><th>آخر نشاط</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<p class="muted" style="padding:6px 4px">الملفات المسؤولة عن كل موديول مكتوبة في MODULES.md في الريبو.</p>';
   };
 
@@ -11106,7 +11117,10 @@ var GM_XLSX = (function () {
       return;
     }
     if (a === 'join') {
-      var code = String(($('#joinCode') || {}).value || '').trim().toUpperCase();
+      /* حقل الانضمام بقى ليه id مختلف: قبل كده كان نفس الـid مرتين، فالهاندلر كان
+         بيقرا حقل تاني ويسكت من غير أي رسالة */
+      var jcEl = $('#joinCodeNew') || $('#joinCode');
+      var code = String((jcEl && jcEl.value) || '').trim().toUpperCase();
       if (!code) return toast('اكتب الكود الأول', true);
       if ((db.docs || []).length || (db.items || []).length || (db.partners || []).length) {
         return toast('الجهاز ده فيه بيانات بالفعل. الانضمام بكود للجهاز الفاضي بس — نزّل نسخة احتياطية الأول لو محتاج', true);

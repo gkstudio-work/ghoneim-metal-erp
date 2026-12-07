@@ -31,7 +31,7 @@ var ENTITY_KEYS = ['invoice', 'salesOrder', 'purchaseOrder', 'grn', 'delivery', 
 /* الموظف: مستندات يومية بس */
 var EMPLOYEE_ALLOWED = {
   salesOrder: ['view', 'add'],
-  grn: ['view', 'add'],
+  grn: ['view'],
   delivery: ['view', 'add'],
   partner: ['view']
 };
@@ -94,7 +94,7 @@ test('المحاسب زي المالك في كل حاجة', function () {
 });
 
 test('المحاسب بيعمل الفواتير والأوامر ويعتمد ويمسح زي المالك', function () {
-  ['invoice', 'purchaseOrder', 'salesOrder', 'grn', 'delivery', 'collection', 'supplierPayment'].forEach(function (e) {
+  ['invoice', 'purchaseOrder', 'salesOrder', 'delivery', 'collection', 'supplierPayment'].forEach(function (e) {
     ['add', 'edit', 'approve', 'delete'].forEach(function (a) {
       eq(R.can('accountant', a, e), true, 'المحاسب ' + a + ' ' + e);
     });
@@ -120,7 +120,7 @@ test('الموظف: نفس المتوقع بالحرف في كل مستند وك
 });
 
 test('الموظف بيضيف ويشوف المستندات اليومية بس', function () {
-  ['salesOrder', 'grn', 'delivery'].forEach(function (e) {
+  ['salesOrder', 'delivery'].forEach(function (e) {
     eq(R.can('employee', 'view', e), true, 'عرض ' + e);
     eq(R.can('employee', 'add', e), true, 'إضافة ' + e);
     eq(R.can('employee', 'edit', e), false, 'تعديل ' + e);
@@ -294,7 +294,7 @@ test('مستند مش معروف أو حركة مش معروفة بترجع fals
 test('assertCan بيرجع true للمسموح', function () {
   eq(R.assertCan('admin', 'delete', 'invoice'), true, 'المدير يمسح');
   eq(R.assertCan('accountant', 'add', 'invoice'), true, 'المحاسب يضيف');
-  eq(R.assertCan('employee', 'add', 'grn'), true, 'الموظف يضيف استلام');
+  eq(R.assertCan('employee', 'add', 'delivery'), true, 'الموظف يضيف تسليم');
 });
 
 test('assertCan بيرمي خطأ عربي مفهوم للممنوع', function () {
@@ -433,7 +433,7 @@ test('actionsFor بترجع الحركات المسموحة للدور على ا
 });
 
 test('entitiesFor بترجع المستندات المسموحة للحركة', function () {
-  same(R.entitiesFor('employee', 'add'), ['salesOrder', 'grn', 'delivery'], 'الموظف بيضيف');
+  same(R.entitiesFor('employee', 'add'), ['salesOrder', 'delivery'], 'الموظف بيضيف');
   same(R.entitiesFor('employee', 'delete'), [], 'الموظف بيمسح');
   same(R.entitiesFor('viewer', 'approve'), [], 'قراءة فقط بيعتمد');
   eq(R.entitiesFor('admin', 'delete').length, ENTITY_KEYS.length, 'المدير بيمسح كل حاجة');
