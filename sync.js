@@ -434,6 +434,21 @@
           return { ok: true, failed: failed };
         });
       },
+      /* نداء دالة محمية على السحابة (rpc). بيرجع القيمة زي ما هي، وبيرفض لو حصل خطأ
+         (عشان اللي بينادي يقدر يفرّق بين الشبكة والصلاحيات والدالة اللي مش موجودة). */
+      rpc: function (fn, args) {
+        return fetch(url.replace(/\/+$/, '') + '/rest/v1/rpc/' + encodeURIComponent(fn), {
+          method: 'POST', headers: hdr(), body: JSON.stringify(args || {})
+        }).then(function (r) {
+          return r.text().then(function (txt) {
+            if (!r.ok) {
+              var e = new Error('supabase ' + r.status + ': ' + String(txt || '').slice(0, 200));
+              e.status = r.status; throw e;
+            }
+            try { return txt ? JSON.parse(txt) : null; } catch (e2) { return txt; }
+          });
+        });
+      },
       pull: function (companyId, since) {
         var tables = ['warehouses','accounts','items','partners','expense_categories','partner_accounts','documents','document_lines','doc_payments','stock_moves','gm_slices'];
         return tables.reduce(function (chain, table) {
