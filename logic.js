@@ -255,18 +255,18 @@ var GM = (function () {
     });
   }
   /* price of one piece: the product's price for that type wins, else the product's main price */
+  /* الأنواع/المقاسات: أسماء وأسعار يكتبها هو على كل صنف — مفيش نوع ثابت في البرنامج */
+  function typesOf(it) {
+    return ((it && it.types) || []).filter(function (t) { return t && t.name; });
+  }
   function priceFor(db, itemId, type, kind) {
     var it = db.items.find(function (i) { return i.id === itemId; }) || {};
     if (kind !== 'purchase' && it.isSet && it.priceMode === 'components' && (it.recipe || []).length) {
       return it.recipe.reduce(function (s, r) { return s + (Number(r.qty) || 0) * priceFor(db, r.itemId, r.type || type, 'sale'); }, 0);
     }
-    if (kind === 'purchase') {
-      if (type === 'وسط' && Number(it.buyMid)) return Number(it.buyMid);
-      if (type === 'جانبي' && Number(it.buySide)) return Number(it.buySide);
-      return Number(it.buy || it.cost || 0);
-    }
-    if (type === 'وسط' && Number(it.priceMid)) return Number(it.priceMid);
-    if (type === 'جانبي' && Number(it.priceSide)) return Number(it.priceSide);
+    if (kind === 'purchase') return Number(it.buy || it.cost || 0);
+    var ts = typesOf(it);
+    for (var i = 0; i < ts.length; i++) if (ts[i].name === type && Number(ts[i].price)) return Number(ts[i].price);
     return Number(it.price || 0);
   }
 
@@ -874,7 +874,7 @@ var GM = (function () {
   return { setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
-    physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
+    physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
     accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
