@@ -234,6 +234,8 @@
 
   /* ---------- modal ---------- */
   function closeModal() { var m = $('#modal'); m.classList.remove('open'); m.innerHTML = ''; }
+  var LOCKS = {};
+  function lockNow(k) { var t = Date.now(); if (LOCKS[k] && t - LOCKS[k] < 1500) return true; LOCKS[k] = t; return false; }
   function wrapTables(root) {
     (root || document).querySelectorAll('table.tbl').forEach(function (t) {
       var par = t.parentElement;
@@ -268,6 +270,7 @@
     }).join('');
     openModal(title, '<form id="frm">' + html + '</form>', '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="fOk">' + esc(submitLabel || 'حفظ') + '</button>');
     $('#fOk').onclick = function () {
+      if (lockNow('fOk')) return;
       var data = {};
       $('#frm').querySelectorAll('[name]').forEach(function (i) { data[i.name] = i.value; });
       closeModal(); onSubmit(data);
@@ -361,6 +364,7 @@
     }
     $('#dAdd').onclick = function () { var last = lines[lines.length - 1]; var it = db.items.find(function (i) { return i.id === (last && last.itemId); }) || db.items[0]; lines.push(blank(it)); draw(); };
     $('#dSave').onclick = function () {
+      if (lockNow('dSave')) return;
       var keep = lines.filter(function (l) { return l.qty > 0; }).map(function (l) {
         return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: Number(l.pieces) || 0, type: l.type || '', price: l.price };
       });
@@ -599,6 +603,28 @@
       '<div class="qa" style="padding:8px 0 12px"><button class="btn primary sm" id="pmSave">حفظ</button></div>' +
       '</div></div>';
   }
+  R.reconcile = function () {
+    var r = GM.reconcile(db);
+    var hpR = hidePrices();
+    var checkRow = r.checks.map(function (c) {
+      return '<tr><td>' + (c.ok ? '<span class="pill ok">مطابق</span>' : '<span class="pill rev">مش مطابق</span>') + '</td><td>' + esc(c.label) + '</td><td class="muted">' + esc(c.detail) + '</td></tr>';
+    }).join('');
+    var accRows = r.accounts.map(function (a) {
+      return '<tr><td>' + esc(a.name) + '</td><td>' + (hpR ? '•••' : GM.fmt(a.opening)) + '</td><td>' + (hpR ? '•••' : GM.fmt(a.ins)) + '</td><td>' + (hpR ? '•••' : GM.fmt(a.outs)) + '</td><td><b>' + (hpR ? '•••' : GM.fmt(a.calc)) + '</b></td><td>' + (hpR ? '•••' : GM.fmt(a.balance)) + '</td><td>' + a.docs.length + ' حركة</td><td>' + (a.ok ? '<span class="pill ok">مطابق</span>' : '<span class="pill rev">فرق</span>') + '</td></tr>';
+    }).join('');
+    var partRows = r.partners.map(function (p) {
+      return '<tr><td>' + esc(p.name) + '</td><td>' + (p.kind === 'customer' ? 'عميل' : 'مورد') + '</td><td>' + (hpR ? '•••' : GM.fmt(p.balance)) + '</td><td>' + (hpR ? '•••' : GM.fmt(p.expect)) + '</td><td>' + p.docs + ' مستند</td><td>' + (p.ok ? '<span class="pill ok">مطابق</span>' : '<span class="pill rev">فرق</span>') + '</td></tr>';
+    }).join('');
+    var stRows = r.stock.map(function (x) {
+      return '<tr><td>' + esc(x.name) + '</td><td>' + GM.fmt(x.physical) + '</td><td>' + GM.fmt(x.moves) + '</td><td>' + (hpR ? '•••' : GM.fmt(x.value)) + '</td><td>' + (x.ok ? '<span class="pill ok">مطابق</span>' : '<span class="pill rev">فرق</span>') + '</td></tr>';
+    }).join('');
+    return pageHead('مراجعة الأرصدة', 'كل رقم في اللوحة بيتربط بمستنداته وحركاته') +
+      '<div class="card"><div class="card-h"><h3>الفحوصات</h3><div>' + (r.ok ? '<span class="pill ok">كله مطابق</span>' : '<span class="pill rev">فيه فروق</span>') + '</div></div>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>النتيجة</th><th>الفحص</th><th>التفاصيل</th></tr></thead><tbody>' + checkRow + '</tbody></table></div></div>' +
+      '<div class="card"><div class="card-h"><h3>الخزائن والبنوك</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الحساب</th><th>افتتاحي</th><th>داخل</th><th>خارج</th><th>المحسوب</th><th>الرصيد المعروض</th><th>حركات</th><th></th></tr></thead><tbody>' + (accRows || '<tr><td colspan="8" class="muted">مفيش حسابات</td></tr>') + '</tbody></table></div></div>' +
+      '<div class="card"><div class="card-h"><h3>العملاء والموردون</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الطرف</th><th>النوع</th><th>الرصيد المعروض</th><th>من مستنداته</th><th>مستندات</th><th></th></tr></thead><tbody>' + (partRows || '<tr><td colspan="6" class="muted">مفيش أطراف</td></tr>') + '</tbody></table></div></div>' +
+      '<div class="card"><div class="card-h"><h3>المخزون</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد</th><th>مجموع الحركات</th><th>القيمة</th><th></th></tr></thead><tbody>' + (stRows || '<tr><td colspan="5" class="muted">مفيش أصناف</td></tr>') + '</tbody></table></div></div>';
+  };
   R.audit = function () {
     return '<div class="page-head"><div><h1>السجل</h1></div></div><div class="card">' +
       (db.audit.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
@@ -871,7 +897,7 @@
     '#/users': ['admin'],
     '#/roles': ['admin']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit'];
   function ensureRoles(d) {
     if (!d.rolesCfg || typeof d.rolesCfg !== 'object' || !Object.keys(d.rolesCfg).length) {
       var base = {
@@ -928,7 +954,7 @@
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -991,7 +1017,7 @@
       '#/prodorders': R.prodorders, '#/stages': R.stages, '#/labor': R.labor, '#/prodreports': R.prodreports,
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
-      '#/docs': R.docs, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
+      '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
       '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles };
     return map[h] || R.dashboard;
   }
@@ -1004,7 +1030,7 @@
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }] },
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
-    { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }] },
+    { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }] },
     { g: 'النظام', items: [{ h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
   ];
   function drawNav() {

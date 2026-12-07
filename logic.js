@@ -84,6 +84,8 @@ var GM = (function () {
     return db.items.reduce(function (s, it) { return s + stockValueFor(db, it.id); }, 0);
   }
 
+  function qtyName(db, itemId) { var it = db.items.find(function (x) { return x.id === itemId; }); return it ? it.name : itemId; }
+
   /* ---------- derived money ---------- */
   function accountBalance(db, accId) {
     var acc = db.accounts.find(function (a) { return a.id === accId; });
@@ -249,15 +251,16 @@ var GM = (function () {
     var po = db.docs.find(function (x) { return x.id === poId; });
     if (!po || po.reversed) return { error: 'أمر الشراء غير صالح' };
     if (po.status === 'received') return { error: 'اتستلم بالكامل' };
-    var lines = [];
+    var lines = [], badPo = [];
     po.lines.forEach(function (l) {
       var rem = poRemaining(l);
       if (rem <= 0) return;
       var q = (qtys && qtys[l.id] != null) ? Number(qtys[l.id]) : rem;
       if (!(q > 0)) return;
-      if (q > rem) q = rem;
+      if (q > rem + 1e-9) { badPo.push(qtyName(db, l.itemId) + ': المطلوب ' + fmt(q) + ' والمتبقي ' + fmt(rem)); return; }
       lines.push({ id: uid('l'), poLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0 });
     });
+    if (badPo.length) return { error: 'كمية أكبر من المتبقي في أمر الشراء — ' + badPo.join('، ') };
     if (!lines.length) return { error: 'مفيش كمية للاستلام' };
     var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: lines, ref: po.no, status: 'posted', payMode: po.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(grn);
@@ -282,15 +285,16 @@ var GM = (function () {
   function deliverSO(db, soId, qtys) {
     var so = db.docs.find(function (x) { return x.id === soId; });
     if (!so || so.reversed) return { error: 'الأمر غير صالح' };
-    var need = [];
+    var need = [], badDn = [];
     so.lines.forEach(function (l) {
       var rem = soRemaining(l);
       if (rem <= 0) return;
       var q = (qtys && qtys[l.id] != null) ? Number(qtys[l.id]) : rem;
       if (!(q > 0)) return;
-      if (q > rem) q = rem;
+      if (q > rem + 1e-9) { badDn.push(qtyName(db, l.itemId) + ': المطلوب ' + fmt(q) + ' والمتبقي ' + fmt(rem)); return; }
       need.push({ line: l, qty: q });
     });
+    if (badDn.length) return { error: 'كمية أكبر من المتبقي في أمر البيع — ' + badDn.join('، ') };
     if (!need.length) return { error: 'تم تسليم الأمر بالكامل' };
     var perItem = {};
     need.forEach(function (n) { perItem[n.line.itemId] = (perItem[n.line.itemId] || 0) + n.qty; });
@@ -316,15 +320,16 @@ var GM = (function () {
   function invoiceSO(db, soId, qtys) {
     var so = db.docs.find(function (x) { return x.id === soId; });
     if (!so || so.reversed) return { error: 'الأمر غير موجود' };
-    var lines = [];
+    var lines = [], badInv = [];
     so.lines.forEach(function (l) {
       var rem = soToInvoice(l);
       if (rem <= 0) return;
       var q = (qtys && qtys[l.id] != null) ? Number(qtys[l.id]) : rem;
       if (!(q > 0)) return;
-      if (q > rem) q = rem;
+      if (q > rem + 1e-9) { badInv.push(qtyName(db, l.itemId) + ': المطلوب ' + fmt(q) + ' والمسلَّم غير المفوتر ' + fmt(rem)); return; }
       lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0 });
     });
+    if (badInv.length) return { error: 'كمية أكبر من المسلَّم — ' + badInv.join('، ') };
     if (!lines.length) {
       if (so.lines.some(function (l) { return soToInvoice(l) > 0; })) return { error: 'مفيش كمية محددة للفاتورة' };
       if (so.lines.some(function (l) { return (Number(l.delivered) || 0) > 0; })) return { error: 'الأمر مفوتر بالكامل' };
@@ -503,7 +508,60 @@ var GM = (function () {
     log(db, dir === 'in' ? 'مرتجع عميل' : 'مرتجع لمورد', d.no); return { ok: d };
   }
 
-  return { setActor: setActor, stockValueFor: stockValueFor, lots: lots,
+  /* ---------- مراجعة الأرصدة: كل رقم في اللوحة لازم يتربط بمستنداته وحركاته ---------- */
+  function reconcile(db) {
+    var checks = [], accRows = [], partRows = [], stockRows = [];
+    db.accounts.forEach(function (a) {
+      var ins = 0, outs = 0, list = [];
+      db.docs.forEach(function (d) {
+        if (d.reversed) return;
+        (d.pay || []).forEach(function (p) {
+          if (p.accountId !== a.id) return;
+          if (p.amount >= 0) ins += p.amount; else outs += -p.amount;
+          list.push({ no: d.no, kind: d.kind, amount: p.amount, date: d.date });
+        });
+      });
+      var opening = Number(a.opening) || 0;
+      var calc = opening + ins - outs;
+      var bal = accountBalance(db, a.id);
+      accRows.push({ name: a.name, opening: opening, ins: ins, outs: outs, calc: calc, balance: bal, ok: Math.abs(calc - bal) < 0.005, docs: list });
+    });
+    db.partners.forEach(function (p) {
+      var bal = partnerBalance(db, p.id);
+      var docs = db.docs.filter(function (d) { return !d.reversed && d.partnerId === p.id; });
+      /* حساب مستقل: الفواتير من سطورها، والتحصيلات من مبالغ الدفع مش من إجمالي المستند */
+      var exp = 0;
+      docs.forEach(function (d) {
+        var lineSum = (d.lines || []).reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0) + (Number(d.extra) || 0);
+        var paySum = (d.pay || []).reduce(function (t, x) { return t + (Number(x.amount) || 0); }, 0);
+        if (d.kind === 'invoice') exp += lineSum;
+        else if (d.kind === 'grn') exp -= lineSum;
+        else if (d.kind === 'receipt') exp -= paySum;
+        else if (d.kind === 'payment') exp += paySum;
+        else if (d.kind === 'ret') exp += (d.dir === 'out' ? lineSum : -lineSum);
+      });
+      partRows.push({ name: p.name, kind: p.kind, balance: bal, expect: exp, docs: docs.length, ok: Math.abs(exp - bal) < 0.5 });
+    });
+    db.items.forEach(function (it) {
+      var mv = db.moves.filter(function (m) { return m.itemId === it.id; }).reduce(function (s, m) { return s + m.qty; }, 0);
+      var ph = physical(db, it.id);
+      var lq = lots(db, it.id).reduce(function (s, l) { return s + l.qty; }, 0);
+      stockRows.push({ name: it.name, moves: mv, physical: ph, lotsQty: lq, value: stockValueFor(db, it.id), ok: Math.abs(mv - ph) < 1e-9 && Math.abs(lq - ph) < 1e-6 });
+    });
+    var badAcc = accRows.filter(function (r) { return !r.ok; }).length;
+    var badPart = partRows.filter(function (r) { return !r.ok; }).length;
+    var badStock = stockRows.filter(function (r) { return !r.ok; }).length;
+    var orphan = db.docs.filter(function (d) { return d.auto && d.sourceId && !db.docs.some(function (x) { return x.id === d.sourceId; }); }).length;
+    var danglingAuto = db.docs.filter(function (d) { return !d.reversed && d.auto && d.sourceId && db.docs.some(function (x) { return x.id === d.sourceId && x.reversed; }); }).length;
+    checks.push({ label: 'أرصدة الخزائن والبنوك مطابقة لمستنداتها', ok: badAcc === 0, detail: badAcc ? badAcc + ' حساب مش مطابق' : 'كله مطابق' });
+    checks.push({ label: 'أرصدة العملاء والموردين مطابقة لمستنداتهم', ok: badPart === 0, detail: badPart ? badPart + ' طرف مش مطابق' : 'كله مطابق' });
+    checks.push({ label: 'أرصدة المخزون مطابقة للحركات', ok: badStock === 0, detail: badStock ? badStock + ' صنف مش مطابق' : 'كله مطابق' });
+    checks.push({ label: 'مفيش مستند مالي تلقائي معلق من غير مستنده', ok: danglingAuto === 0, detail: danglingAuto ? danglingAuto + ' مستند معلق' : 'مفيش' });
+    checks.push({ label: 'مفيش مستند مالي تلقائي بلا مصدر', ok: orphan === 0, detail: orphan ? orphan + ' مستند' : 'مفيش' });
+    return { accounts: accRows, partners: partRows, stock: stockRows, checks: checks, ok: checks.every(function (c) { return c.ok; }) };
+  }
+
+  return { reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
