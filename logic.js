@@ -1,12 +1,3 @@
-/* ============================================================================
-   متزامن من البناء المنشور: https://gkstudio-work.github.io/ghoneim-metal-erp/
-   تاريخ التزامن: ٧ ديسمبر ٢٠٢٦
-   الملف المنشور: index.html، ٤٨٤٬٨٠٨ بايت، md5 348e112ce323400419ae08a3713e8625
-   بصمة بلوك GM المستخرج من البناء: be8dec43942e (١٠٣ دالة مصدّرة، مقابل ٩٩ في النسخة القديمة)
-   الكود تحت التعليق ده هو نفس بلوك GM في البناء المنشور بالحرف، مفيش أي تغيير في السطور.
-   ملاحظة مهمة: bundle.py بيبني index.html من الملف ده. أي تعديل هنا لازم يتجمّع وينشر مع بعضه،
-   وأي تعديل بيتعمل في الـbundle بس هيضيع عند أول تجميع.
-   ============================================================================ */
 /* GHONEIM METAL — core logic (no DOM). Everything derives from moves + docs. */
 var GM = (function () {
   function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 9); }
@@ -799,17 +790,30 @@ var GM = (function () {
   /* ---------- production / piece-rate ---------- */
   function createPR(db, data) {
     var d = { id: uid('d'), kind: 'production', no: nextNo(db, 'PR'), date: data.date || today(),
-      itemId: data.itemId, qty: Number(data.qty) || 0, stages: data.stages || [], note: data.note || '', status: 'open' };
+      itemId: data.itemId, qty: Number(data.qty) || 0, stages: data.stages || [], note: data.note || '', status: 'open',
+      /* مواد الأمر بتتخزن مع الأمر نفسه، عشان تكلفة الوحدة تبقى (مواد + عمالة) ÷ الكمية */
+      materials: Math.max(0, Number(data.materials) || 0) };
     db.docs.push(d); log(db, 'أمر تشغيل', d.no); return d;
   }
   function labourTotal(d) { return (d.stages || []).reduce(function (s, x) { return s + (Number(x.pieces) || 0) * (Number(x.rate) || 0); }, 0); }
+  /* تكلفة الأمر كلها: مواد + عمالة */
+  function prTotal(d) { return r2(labourTotal(d) + (Number(d.materials) || 0)); }
+  function setPRMaterials(db, id, amount) {
+    var d = (db.docs || []).filter(function (x) { return x.id === id && x.kind === 'production'; })[0];
+    if (!d) return { error: 'أمر التشغيل غير موجود' };
+    if (d.status === 'done') return { error: 'الأمر مقفول — اعكسه واعمله من جديد لو التكلفة غلط' };
+    var v = Math.max(0, Number(amount) || 0), before = Number(d.materials) || 0;
+    d.materials = v;
+    log(db, 'مواد أمر تشغيل', d.no + ': ' + fmt(before) + ' → ' + fmt(v));
+    return { ok: d };
+  }
   function finishPR(db, id) {
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d || d.kind !== 'production') return { error: 'أمر التشغيل غير موجود' };
     if (d.status === 'done') return { error: 'الأمر مقفول بالفعل' };
     if (!(d.qty > 0)) return { error: 'الكمية لازم أكبر من صفر' };
-    var lt = labourTotal(d);
-    var unit = (lt + (Number(d.materials) || 0)) / d.qty;
+    var lt = prTotal(d);
+    var unit = lt / d.qty;
     addMove(db, { itemId: d.itemId, whId: 'w1', qty: d.qty, cost: unit, kind: 'production', docId: d.id, docNo: d.no });
     var it = db.items.find(function (i) { return i.id === d.itemId; });
     if (it) it.cost = avgCost(db, it.id);
@@ -1296,7 +1300,7 @@ var GM = (function () {
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
     crossTransfer: crossTransfer, fifoPortions: fifoPortions, addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, ensureExpCats: ensureExpCats, expCat: expCat, expCatName: expCatName, expenseSummary: expenseSummary, reverseDoc: reverseDoc, addMove: addMove,
-    createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
+    createPR: createPR, finishPR: finishPR, labourTotal: labourTotal, prTotal: prTotal, setPRMaterials: setPRMaterials,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
     partnerDeal: partnerDeal, partnerSplit: partnerSplit, accBalances: accBalances, partnerAccCreate: partnerAccCreate, partnerAcc: partnerAcc, recordPartnerDeal: recordPartnerDeal, partnerWithdraw: partnerWithdraw, reverseAccEntry: reverseAccEntry, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,

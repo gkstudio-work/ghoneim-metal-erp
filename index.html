@@ -1014,17 +1014,30 @@ var GM = (function () {
   /* ---------- production / piece-rate ---------- */
   function createPR(db, data) {
     var d = { id: uid('d'), kind: 'production', no: nextNo(db, 'PR'), date: data.date || today(),
-      itemId: data.itemId, qty: Number(data.qty) || 0, stages: data.stages || [], note: data.note || '', status: 'open' };
+      itemId: data.itemId, qty: Number(data.qty) || 0, stages: data.stages || [], note: data.note || '', status: 'open',
+      /* مواد الأمر بتتخزن مع الأمر نفسه، عشان تكلفة الوحدة تبقى (مواد + عمالة) ÷ الكمية */
+      materials: Math.max(0, Number(data.materials) || 0) };
     db.docs.push(d); log(db, 'أمر تشغيل', d.no); return d;
   }
   function labourTotal(d) { return (d.stages || []).reduce(function (s, x) { return s + (Number(x.pieces) || 0) * (Number(x.rate) || 0); }, 0); }
+  /* تكلفة الأمر كلها: مواد + عمالة */
+  function prTotal(d) { return r2(labourTotal(d) + (Number(d.materials) || 0)); }
+  function setPRMaterials(db, id, amount) {
+    var d = (db.docs || []).filter(function (x) { return x.id === id && x.kind === 'production'; })[0];
+    if (!d) return { error: 'أمر التشغيل غير موجود' };
+    if (d.status === 'done') return { error: 'الأمر مقفول — اعكسه واعمله من جديد لو التكلفة غلط' };
+    var v = Math.max(0, Number(amount) || 0), before = Number(d.materials) || 0;
+    d.materials = v;
+    log(db, 'مواد أمر تشغيل', d.no + ': ' + fmt(before) + ' → ' + fmt(v));
+    return { ok: d };
+  }
   function finishPR(db, id) {
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d || d.kind !== 'production') return { error: 'أمر التشغيل غير موجود' };
     if (d.status === 'done') return { error: 'الأمر مقفول بالفعل' };
     if (!(d.qty > 0)) return { error: 'الكمية لازم أكبر من صفر' };
-    var lt = labourTotal(d);
-    var unit = (lt + (Number(d.materials) || 0)) / d.qty;
+    var lt = prTotal(d);
+    var unit = lt / d.qty;
     addMove(db, { itemId: d.itemId, whId: 'w1', qty: d.qty, cost: unit, kind: 'production', docId: d.id, docNo: d.no });
     var it = db.items.find(function (i) { return i.id === d.itemId; });
     if (it) it.cost = avgCost(db, it.id);
@@ -1511,7 +1524,7 @@ var GM = (function () {
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
     crossTransfer: crossTransfer, fifoPortions: fifoPortions, addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, ensureExpCats: ensureExpCats, expCat: expCat, expCatName: expCatName, expenseSummary: expenseSummary, reverseDoc: reverseDoc, addMove: addMove,
-    createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
+    createPR: createPR, finishPR: finishPR, labourTotal: labourTotal, prTotal: prTotal, setPRMaterials: setPRMaterials,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
     partnerDeal: partnerDeal, partnerSplit: partnerSplit, accBalances: accBalances, partnerAccCreate: partnerAccCreate, partnerAcc: partnerAcc, recordPartnerDeal: recordPartnerDeal, partnerWithdraw: partnerWithdraw, reverseAccEntry: reverseAccEntry, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
@@ -1637,7 +1650,7 @@ if (typeof module !== 'undefined') module.exports = GM;
       var q = queue();
       if (!q.length) return Promise.resolve({ ok: true, pushed: 0 });
       if (!transport) return Promise.resolve({ ok: false, offline: true, pushed: 0, pending: q.length });
-      return transport.push(companyId, q).then(function (res) {
+      return transport.push(companyId, q, { onDupNo: opts && opts.onDupNo }).then(function (res) {
         if (!res || res.ok !== true) return { ok: false, offline: true, pushed: 0, pending: q.length, error: (res || {}).error };
         var done = {};
         q.forEach(function (c) { done[c.table + '|' + c.id] = true; });
@@ -1751,7 +1764,7 @@ if (typeof module !== 'undefined') module.exports = GM;
         }
         return chain.then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e.message || e) }; });
       },
-      push: function (companyId, changes) {
+      push: function (companyId, changes, hooks) {
         var byTable = {};
         changes.forEach(function (c) { (byTable[c.table] = byTable[c.table] || []).push(c); });
         var tables = Object.keys(byTable);
@@ -1778,14 +1791,51 @@ if (typeof module !== 'undefined') module.exports = GM;
                  بعد ما مسحنا حركات المستند — مفيش تكرار ومفيش ON CONFLICT. */
               var path = (table === 'doc_payments') ? table : (table + '?on_conflict=company_id,id');
               var prefer = (table === 'doc_payments') ? 'return=minimal' : 'resolution=merge-duplicates,return=minimal';
-              return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify(ups) });
+              var one = function (row) { return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify([row]) }); };
+              return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify(ups) }).catch(function (e) {
+                /* رقم مستند متكرر (جهاز تاني خد نفس الرقم): بناخد رقم جديد من السيرفر ونعيد مرة واحدة.
+                   قاعدة البيانات هي الحكم — مفتاح فريد (company_id, no). */
+                if (table !== 'documents' || !/409|23505/.test(String(e && e.message))) throw e;
+                return ups.reduce(function (chain, row) {
+                  return chain.then(function () {
+                    return one(row).catch(function (e2) {
+                      if (!/409|23505/.test(String(e2 && e2.message))) throw e2;
+                      if (!hooks || typeof hooks.onDupNo !== 'function') throw e2;
+                      return Promise.resolve(hooks.onDupNo(row)).then(function (newNo) {
+                        if (!newNo) throw e2;
+                        row.no = newNo;
+                        return one(row);
+                      });
+                    });
+                  });
+                }, Promise.resolve());
+              });
             });
             if (dels.length) p = p.then(function () {
               return call(table + '?company_id=eq.' + companyId + '&id=in.(' + dels.map(encodeURIComponent).join(',') + ')', { method: 'DELETE', headers: hdr() });
             });
             return p;
           });
-        }, Promise.resolve()).then(function () { return { ok: true }; });
+        }, Promise.resolve()).then(function () {
+          /* سجل النشاط: مين سجّل إيه وامتى. أفضل محاولة — مش بيوقف الرفع لو فشل. */
+          var me = (opts3 && opts3.userId) || null;
+          var docs = changes.filter(function (c) { return c.table === 'documents' && c.op === 'upsert'; })
+            .map(function (c) { return c.row; });
+          if (docs.length) {
+            var body = docs.map(function (r) {
+              return { company_id: companyId, user_id: me, action: 'حفظ مستند', detail: String(r.kind || '') + ' ' + String(r.no || '') };
+            });
+            call('audit_log', { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
+              .catch(function () { });
+          }
+          return { ok: true };
+        });
+      },
+      /* نداء دالة في قاعدة البيانات (الترقيم، الدعوات) */
+      rpc: function (fn, args) {
+        return call('rpc/' + fn, { method: 'POST', headers: hdr(), body: JSON.stringify(args || {}) })
+          .then(function (t) { var j = null; try { j = JSON.parse(t); } catch (e) { j = null; } return j; },
+                function (e) { return { __error: String(e.message || e) }; });
       },
       pull: function (companyId, since) {
         var tables = ['warehouses','accounts','items','partners','expense_categories','partner_accounts','documents','document_lines','doc_payments','stock_moves'];
@@ -2440,7 +2490,7 @@ var GM_XLSX = (function () {
       ? GM_SYNC.refreshSession(SYNC_CFG.url, SYNC_CFG.key, saved.refresh).then(keep, fresh)
       : (saved && saved.token ? Promise.resolve(saved) : fresh());
     auth.then(function (au) {
-      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token });
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
       tr.userId = au.userId;
       return GM_SYNC.ensureCompany(localStorage, {
         createCompany: function (id, nm) { return tr.createCompany(id, nm, au.userId, 'جهاز'); }
@@ -2448,7 +2498,7 @@ var GM_XLSX = (function () {
         SYNC_STATE.companyId = co.id;
         return co.id;
       }).then(function (dbCoId) {
-      SYNCX = GM_SYNC.create({ storage: localStorage, companyId: dbCoId, transport: tr });
+      SYNCX = GM_SYNC.create({ storage: localStorage, companyId: dbCoId, transport: tr, onDupNo: onDupNo });
       SYNC_STATE.ready = true;
       /* أول مرة: الكتاب اللي على الجهاز لازم يترفع كله، مش بس التعديلات الجديدة */
       try { SYNCX.capture(db); } catch (e) { }
@@ -2468,6 +2518,35 @@ var GM_XLSX = (function () {
     });
   }
   window.addEventListener('online', function () { syncStart(); });
+  /* رقم جديد من جدول numbering على السيرفر — بيتستخدم لما رقم مستند يتصادم مع جهاز تاني */
+  function serverNextNo(prefix) {
+    return new Promise(function (resolve) {
+      var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
+      var cid = SYNC_STATE.companyId || mappedCoId(coActive());
+      if (!au || !au.token || !cid || !prefix) return resolve(null);
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+      tr.rpc('next_doc_no', { cid: cid, prefix: String(prefix) }).then(function (no) {
+        resolve(typeof no === 'string' && no ? no : null);
+      }, function () { resolve(null); });
+    });
+  }
+  /* مستند رقمه اتكرر على جهاز تاني: بناخد رقم جديد من السيرفر ونحدّث المستند وحركاته */
+  function onDupNo(row) {
+    var doc = (db.docs || []).filter(function (d) { return d.id === row.id; })[0];
+    if (!doc) return Promise.resolve(null);
+    var prefix = String(doc.no || row.no || '').split('-')[0];
+    if (!prefix) return Promise.resolve(null);
+    return serverNextNo(prefix).then(function (no) {
+      if (!no) return null;
+      doc.no = no;
+      (db.moves || []).forEach(function (m) { if (m.docId === doc.id) m.docNo = no; });
+      RENUMBERING = true;
+      try { save(); } finally { RENUMBERING = false; }
+      toast('رقم المستند اتكرر على جهاز تاني — اتغير لـ' + no);
+      if (location.hash === '#/docs' || location.hash === '#/') render();
+      return no;
+    });
+  }
   /* مُعرّف الشركة في قاعدة البيانات: بنقراه من الخريطة المحفوظة، فيشتغل حتى قبل أول اتصال */
   function mappedCoId(localId) {
     try { var m = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); return m[localId] || localId; } catch (e) { return localId; }
@@ -2475,8 +2554,9 @@ var GM_XLSX = (function () {
   function syncOn() { try { return localStorage.getItem('gm_sync_on') === '1'; } catch (e) { return false; } }
   function syncSet(on) { try { localStorage.setItem('gm_sync_on', on ? '1' : '0'); } catch (e) { } }
   var pushTimer = null;
+  var RENUMBERING = false;
   function syncPushSoon() {
-    if (!syncOn() || !SYNCX) return;
+    if (!syncOn() || !SYNCX || RENUMBERING) return;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(function () {
       try { SYNCX.push().then(function (r) { if (r && r.ok && location.hash === '#/settings') render(); }, function () { }); } catch (e) { }
@@ -3508,6 +3588,60 @@ var GM_XLSX = (function () {
       '<p class="muted">الأمر بيوصف الحركة بس، والتسجيل بيتم بكود البرنامج نفسه. أي بيانات ناقصة بتوقف الحركة وبتسأل سؤال واحد.</p>' +
       '<div id="inboxList"><p class="muted">بنجيب الحركات…</p></div></div>';
   };
+  /* ---------- المستخدمون والدعوات: كود دعوة، انضمام من جهاز تاني، وقايمة الأعضاء ---------- */
+  /* توكن صالح دايمًا: بنجدده لو القديم خلص (الجلسة المجهولة بتخلص بعد ساعة) */
+  function freshAuth() {
+    var saved = null; try { saved = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
+    if (saved && saved.refresh) {
+      return GM_SYNC.refreshSession(SYNC_CFG.url, SYNC_CFG.key, saved.refresh).then(function (r) {
+        try { localStorage.setItem('gm_sync_auth', JSON.stringify(r)); } catch (e) { }
+        return r;
+      }, function () { return saved; });
+    }
+    return Promise.resolve(saved);
+  }
+  function withTeam(fn) {
+    freshAuth().then(function (au) {
+      var cid = SYNC_STATE.companyId || mappedCoId(coActive());
+      if (!au || !au.token) return fn({ error: 'الجهاز لسه ماسجلش دخول للسحابة. شغّل النسخة السحابية من الكارت اللي فوق الأول.' });
+      if (!cid) return fn({ error: 'الشركة مش مربوطة بالسحابة.' });
+      fn({ cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId }) });
+    });
+  }
+  function teamCtx() {
+    var cid = SYNC_STATE.companyId || mappedCoId(coActive());
+    var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
+    if (!au || !au.token) return { error: 'الجهاز لسه ماسجلش دخول للسحابة. شغّل النسخة السحابية من الكارت اللي فوق الأول.' };
+    if (!cid) return { error: 'الشركة مش مربوطة بالسحابة.' };
+    return { cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId }) };
+  }
+  function teamLoad() {
+    var box = $('#teamList'); if (!box) return;
+    withTeam(function (c) {
+    if (c.error) { box.innerHTML = '<p class="muted">' + esc(c.error) + '</p>'; return; }
+    c.tr.get('company_members?company_id=eq.' + encodeURIComponent(c.cid) + '&select=user_id,role,device_label,created_at&order=created_at.asc').then(function (rows) {
+      if (!Array.isArray(rows)) { box.innerHTML = '<p class="muted">' + esc((rows && rows.__error) || 'مش هينفع نجيب قايمة المستخدمين') + '</p>'; return; }
+      box.innerHTML = '<div class="tblwrap"><table class="tbl"><thead><tr><th>الدور</th><th>الجهاز</th><th>من إمتى</th></tr></thead><tbody>' +
+        rows.map(function (r) {
+          var ar = { admin: 'مسؤول', accountant: 'محاسب', store: 'مخزن', sales: 'مبيعات', dataentry: 'إدخال', viewer: 'قراءة فقط' }[r.role] || r.role;
+          return '<tr><td>' + esc(ar) + '</td><td>' + esc(r.device_label || '—') + '</td><td class="mono">' + esc(String(r.created_at || '').slice(0, 10)) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    });
+    });
+  }
+  function teamCard() {
+    setTimeout(teamLoad, 40);
+    return '<div class="card"><div class="card-h"><h3>المستخدمون والدعوات</h3></div>' +
+      '<p class="muted">اعمل كود دعوة وابعته للمحاسب. يفتح نفس اللينك من جهازه، يكتب الكود، ويبقى عضو في الشركة — وأي حاجة يسجلها تظهر عندك.</p>' +
+      '<div class="qa wrap"><button class="btn primary" data-act="invite">اعمل كود دعوة لمحاسب</button></div>' +
+      '<div id="inviteBox"></div>' +
+      '<div id="teamList"><p class="muted">بنجيب المستخدمين…</p></div>' +
+      '<hr style="border:0;border-top:1px solid #e5e9ef;margin:12px 0">' +
+      '<p class="muted">على جهاز جديد: اكتب الكود اللي وصلك عشان تنضم للشركة (الجهاز لازم يكون دفتره فاضي).</p>' +
+      '<label class="fld"><span>كود الدعوة</span><input id="joinCode" dir="ltr" placeholder="ABCD1234" autocapitalize="characters"></label>' +
+      '<div class="qa wrap"><button class="btn" data-act="join">انضم بالكود</button></div>' +
+      '</div>';
+  }
   R.settings = function () {
     return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
       '<div class="card"><div class="card-h"><h3>البيانات</h3></div>' +
@@ -3526,6 +3660,7 @@ var GM_XLSX = (function () {
       payCard() +
       taxCard() +
       syncCard() +
+      teamCard() +
       /* الكارت القديم (قاعدة البيانات الأونلاين) مخفي: بقى ملخبط جنب الكارت الجديد، وطريقة قديمة اتستبدلت.
          بيتفتح بالكود gmcloud=1 لو احتجناه يوم من الأيام. */
       (location.search.indexOf('gmcloud=1') >= 0 ? cloudCard() : '') +
@@ -3589,8 +3724,22 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>العملاء والموردون</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الطرف</th><th>النوع</th><th>الرصيد المعروض</th><th>من مستنداته</th><th>مستندات</th><th></th></tr></thead><tbody>' + (partRows || '<tr><td colspan="6" class="muted">مفيش أطراف</td></tr>') + '</tbody></table></div></div>' +
       '<div class="card"><div class="card-h"><h3>المخزون</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد</th><th>مجموع الحركات</th><th>القيمة</th><th></th></tr></thead><tbody>' + (stRows || '<tr><td colspan="5" class="muted">مفيش أصناف</td></tr>') + '</tbody></table></div></div>';
   };
+  function auditLoad() {
+    var box = $('#auditServer'); if (!box) return;
+    withTeam(function (c) {
+    if (c.error) return;
+    c.tr.get('audit_log?company_id=eq.' + encodeURIComponent(c.cid) + '&select=ts,action,detail,user_id&order=ts.desc&limit=100').then(function (rows) {
+      if (!Array.isArray(rows) || !rows.length) { box.innerHTML = ''; return; }
+      box.innerHTML = '<div class="card"><div class="card-h"><h3>سجل السيرفر — كل الأجهزة</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
+        rows.map(function (r) {
+          return '<tr><td class="mono">' + esc(String(r.ts || '').replace('T', ' ').slice(0, 16)) + '</td><td>' + esc(r.action || '') + '</td><td>' + esc(r.detail || '') + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+    });
+    });
+  }
   R.audit = function () {
-    return '<div class="page-head"><div><h1>السجل</h1></div></div><div class="card">' +
+    setTimeout(auditLoad, 40);
+    return '<div class="page-head"><div><h1>السجل</h1></div></div><div id="auditServer"></div><div class="card">' +
       (db.audit.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
         db.audit.map(function (a) { return '<tr><td class="mono">' + a.ts.replace('T', ' ').slice(0, 16) + '</td><td>' + esc(a.user || '—') + '</td><td>' + esc(a.action) + '</td><td>' + esc(a.detail) + '</td></tr>'; }).join('') + '</tbody></table></div>'
         : '<p class="empty">مفيش عمليات مسجلة.</p>') + '</div>';
@@ -3668,11 +3817,12 @@ var GM_XLSX = (function () {
   R.production = function () {
     var docs = db.docs.filter(function (d) { return d.kind === 'production'; }).slice().reverse();
     return '<div class="page-head"><div><h1>أوامر التشغيل</h1><p class="muted">أجور بالقطعة على أمر التشغيل، مش مصروف عام</p></div><div class="qa"><button class="btn primary" data-act="newPR">+ أمر تشغيل</button></div></div>' +
-      '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>الصنف</th><th>الكمية</th><th>أجور العمالة</th><th>تكلفة الوحدة</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+      '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>الصنف</th><th>الكمية</th><th>مواد</th><th>أجور العمالة</th><th>إجمالي التكلفة</th><th>تكلفة الوحدة</th><th>الحالة</th><th></th></tr></thead><tbody>' +
         docs.map(function (d) {
           return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td><td>' + esc(item(d.itemId).name) + '</td><td>' + GM.fmt(d.qty) + '</td>' +
-            '<td><b>' + GM.fmt(GM.labourTotal(d)) + '</b></td><td>' + (d.unitCost ? GM.fmt(d.unitCost) : '—') + '</td><td>' + statusLabel(d) + '</td>' +
-            '<td class="row-act"><span class="desk-only">' + (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm" data-finish="' + d.id + '">إنهاء وإدخال للمخزن</button>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>')) + '</span>' +
+            '<td>' + (Number(d.materials) ? GM.fmt(d.materials) : '—') + '</td>' +
+            '<td><b>' + GM.fmt(GM.labourTotal(d)) + '</b></td><td>' + GM.fmt(GM.prTotal(d)) + '</td><td>' + (d.unitCost ? GM.fmt(d.unitCost) : '—') + '</td><td>' + statusLabel(d) + '</td>' +
+            '<td class="row-act"><span class="desk-only">' + (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm" data-prmat="' + d.id + '">مواد</button> <button class="btn sm" data-finish="' + d.id + '">إنهاء وإدخال للمخزن</button>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>')) + '</span>' +
             (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm primary only-mobile" data-finish="' + d.id + '">إنهاء</button>' : '<button class="btn sm primary only-mobile" data-rev="' + d.id + '">عكس</button>')) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش أوامر تشغيل.</p>') + '</div>';
   };
@@ -3681,8 +3831,9 @@ var GM_XLSX = (function () {
     var stages = [{ name: 'تشطيب', worker: '', pieces: 1, rate: 15 }];
     var html = '<label class="fld"><span>الصنف المنتج</span><select id="prItem">' + db.items.map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + '</option>'; }).join('') + '</select></label>' +
       '<label class="fld"><span>الكمية المنتجة</span><input id="prQty" type="number" min="1" step="1" value="1"></label>' +
+      '<label class="fld"><span>تكلفة المواد المستخدمة في الأمر (جنيه)</span><input id="prMat" type="number" min="0" step="0.01" value="0" placeholder="0"></label>' +
       '<div class="lines" id="prStages"></div><button class="btn ghost sm" id="prAdd">+ مرحلة</button>' +
-      '<div class="tot">إجمالي العمالة: <b id="prTotal">0</b></div>';
+      '<div class="tot">مواد: <b id="prMatOut">0</b> · عمالة: <b id="prLabOut">0</b> · إجمالي: <b id="prTotal">0</b> · تكلفة الوحدة: <b id="prUnit">0</b></div>';
     openModal('أمر تشغيل جديد', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="prSave">حفظ</button>', true);
     function draw() {
       var box = $('#prStages'); box.innerHTML = '';
@@ -3702,10 +3853,19 @@ var GM_XLSX = (function () {
       box.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () { if (stages.length > 1) { stages.splice(+b.dataset.del, 1); draw(); } }; });
       total();
     }
-    function total() { $('#prTotal').textContent = GM.money(stages.reduce(function (s, x) { return s + (x.pieces || 0) * (x.rate || 0); }, 0)); }
+    function total() {
+      var lab = stages.reduce(function (s, x) { return s + (x.pieces || 0) * (x.rate || 0); }, 0);
+      var mat = Number($('#prMat').value) || 0;
+      var q = Number($('#prQty').value) || 0;
+      $('#prMatOut').textContent = GM.money(mat);
+      $('#prLabOut').textContent = GM.money(lab);
+      $('#prTotal').textContent = GM.money(lab + mat);
+      $('#prUnit').textContent = q > 0 ? GM.money((lab + mat) / q) : '—';
+    }
+    $('#prMat').oninput = total; $('#prQty').oninput = total;
     $('#prAdd').onclick = function () { stages.push({ name: '', worker: '', pieces: 1, rate: 0 }); draw(); };
     $('#prSave').onclick = function () {
-      var d = { itemId: $('#prItem').value, qty: Number($('#prQty').value) || 0, date: GM.today(), stages: stages.filter(function (s) { return s.pieces > 0; }) };
+      var d = { itemId: $('#prItem').value, qty: Number($('#prQty').value) || 0, date: GM.today(), materials: Number($('#prMat').value) || 0, stages: stages.filter(function (s) { return s.pieces > 0; }) };
       if (!d.qty) return toast('الكمية مطلوبة', true);
       var pr = GM.createPR(db, d); save(); closeModal(); toast('أمر تشغيل ' + pr.no); render();
     };
@@ -4820,13 +4980,24 @@ var GM_XLSX = (function () {
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user]');
+    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
     if (!canFull() && (t.dataset.delDoc || t.dataset.rev || t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.finish || t.dataset.conv || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف أو الترحيل', true); return; }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
+    if (t.dataset.prmat) {
+      var prm = db.docs.find(function (x) { return x.id === t.dataset.prmat; });
+      if (!prm) return;
+      formModal('مواد أمر التشغيل ' + prm.no, [
+        { name: 'materials', label: 'تكلفة المواد (جنيه)', type: 'number', value: Number(prm.materials) || 0 }
+      ], 'حفظ', function (v) {
+        var rr = act(function () { return GM.setPRMaterials(db, prm.id, v.materials); });
+        if (rr) { save(); render(); toast('مواد الأمر اتسجلت'); }
+      });
+      return;
+    }
     if (t.dataset.startPr) {
       var po = db.docs.find(function (x) { return x.id === t.dataset.startPr; });
       if (!po) return;
@@ -5068,6 +5239,53 @@ var GM_XLSX = (function () {
       var l2 = el('a'); l2.href = u2; l2.download = 'employee-data-' + GM.today() + '.json'; l2.click();
       setTimeout(function () { URL.revokeObjectURL(u2); }, 2000);
       toast('تم تنزيل ملف الشغل (بدون أي أسعار)');
+    }
+    if (a === 'invite') {
+      withTeam(function (tc) {
+      if (tc.error) return toast(tc.error, true);
+      tc.tr.rpc('make_invite', { cid: tc.cid, p_role: 'accountant', p_label: 'محاسب' }).then(function (code) {
+        if (typeof code !== 'string' || !code) return toast('مش هينفع نعمل كود: ' + ((code && code.__error) || ''), true);
+        var b = $('#inviteBox');
+        if (b) b.innerHTML = '<div style="margin:10px 0;padding:12px 16px;border:1px dashed #9fb0c4;border-radius:10px;text-align:center">' +
+          '<p style="margin:0 0 6px">كود الدعوة</p><p style="margin:0;font-size:22px;letter-spacing:3px" dir="ltr"><b>' + esc(code) + '</b></p>' +
+          '<p class="muted" style="margin:6px 0 0">صالح 7 أيام ولمرة واحدة.</p></div>';
+        toast('اتعمل كود الدعوة');
+      });
+      });
+      return;
+    }
+    if (a === 'join') {
+      var code = String(($('#joinCode') || {}).value || '').trim().toUpperCase();
+      if (!code) return toast('اكتب الكود الأول', true);
+      if ((db.docs || []).length || (db.items || []).length || (db.partners || []).length) {
+        return toast('الجهاز ده فيه بيانات بالفعل. الانضمام بكود للجهاز الفاضي بس — نزّل نسخة احتياطية الأول لو محتاج', true);
+      }
+      var finish = function (au) {
+        var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+        toast('بندخل الكود…');
+        tr.rpc('join_company', { p_code: code, p_device: 'جهاز ' + String(navigator.platform || '').slice(0, 20) }).then(function (uuid) {
+          if (typeof uuid !== 'string' || !uuid) return toast('الكود مش صالح أو انتهت مدته', true);
+          var map = {}; try { map = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); } catch (e) { }
+          map[coActive()] = uuid;
+          try { localStorage.setItem('gm_sync_co_map', JSON.stringify(map)); } catch (e) { }
+          SYNC_STATE.companyId = uuid;
+          tr.get('companies?id=eq.' + encodeURIComponent(uuid) + '&select=name').then(function (rows) {
+            if (Array.isArray(rows) && rows[0] && rows[0].name) coRename(coActive(), rows[0].name);
+            toast('اتضفت للشركة — بننزّل الدفتر دلوقتي');
+            syncStart();
+            render();
+          });
+        });
+      };
+      freshAuth().then(function (saved) {
+        if (saved && saved.token) return finish(saved);
+        GM_SYNC.anonSignIn(SYNC_CFG.url, SYNC_CFG.key).then(function (r) {
+          try { localStorage.setItem('gm_sync_auth', JSON.stringify(r)); } catch (e) { }
+          try { localStorage.setItem('gm_sync_on', '1'); } catch (e) { }
+          finish(r);
+        }, function (e) { toast('مش هينفع نسجل الجهاز: ' + ((e && e.message) || e), true); });
+      });
+      return;
     }
     if (a === 'syncToggle') {
       if (syncOn()) {

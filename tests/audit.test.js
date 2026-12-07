@@ -1,0 +1,98 @@
+/* اختبارات المدقق: دفتر سليم لازم يعدّي، وكل ثابت لازم يمسك الغلط لما نكسره. */
+const path = require('path');
+const GM = require(path.join(__dirname, '..', 'logic.js'));
+const AUDIT = require(path.join(__dirname, '..', 'audit.js'));
+
+let pass = 0, fail = 0;
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  ✓ ' + label); }
+  else { fail++; console.log('  ✗ ' + label + (extra ? '  → ' + extra : '')); }
+}
+function check(r, id) { return r.checks.filter(c => c.id === id)[0] || { ok: null }; }
+
+function cleanBook() {
+  const db = GM.emptyDB('2026-01-01');
+  db.items = [{ id: 'i1', code: 'A', name: 'حديد', unit: 'طن', price: 1500, buy: 1000, cost: 0, types: [], units: [] }];
+  db.partners = [{ id: 's1', kind: 'supplier', name: 'مورد' }, { id: 'c1', kind: 'customer', name: 'عميل' }];
+  db.settings = { defaultPayMode: 'credit', autoAccount: 'a1' };
+  const po = GM.createPO(db, { partnerId: 's1', lines: [{ itemId: 'i1', qty: 10, price: 1000 }] });
+  GM.receivePO(db, po.id, {});
+  const so = GM.createSO(db, { partnerId: 'c1', lines: [{ itemId: 'i1', qty: 4, price: 1500 }] });
+  GM.deliverSO(db, so.id, [{ soLineId: so.lines[0].id, qty: 4 }]);
+  GM.invoiceSO(db, so.id, [{ soLineId: so.lines[0].id, qty: 4 }]);
+  GM.addExpense(db, { amount: 300, accountId: 'a1', note: 'كهربا' });
+  return db;
+}
+
+console.log('1) دفتر سليم');
+{
+  const db = cleanBook();
+  const r = AUDIT.run(db);
+  ok(r.total === 6, 'المدقق بيفحص 6 ثوابت');
+  r.checks.forEach(c => ok(c.ok, 'الثابت سليم: ' + c.title, c.detail));
+  ok(r.failed === 0, 'مفيش أي فرق في دفتر سليم');
+  ok(GM.physical(db, 'i1') === 6, 'الرصيد 6 بعد البيع (اختبار الكتاب نفسه)');
+}
+
+console.log('2) حركة مخزون ناقصة');
+{
+  const db = cleanBook();
+  db.moves.pop();
+  const r = AUDIT.run(db);
+  ok(check(r, 'moves').ok === false, 'المدقق لقط المستند اللي حركته ناقصة');
+  ok(JSON.stringify(check(r, 'moves').bad).includes('DN-'), 'المسؤول عنه مذكور بالرقم', JSON.stringify(check(r, 'moves').bad));
+}
+
+console.log('3) رصيد صنف مش مطابق للوطات');
+{
+  const db = cleanBook();
+  const orig = GM.physical;
+  GM.physical = () => 999;
+  const r = AUDIT.run(db);
+  GM.physical = orig;
+  ok(check(r, 'stock').ok === false, 'المدقق لقط فرق الرصيد عن اللوطات');
+}
+
+console.log('4) رصيد طرف غلط');
+{
+  const db = cleanBook();
+  const orig = GM.partnerBalance;
+  GM.partnerBalance = () => 999;
+  const r = AUDIT.run(db);
+  GM.partnerBalance = orig;
+  ok(check(r, 'partners').ok === false, 'المدقق لقط فرق رصيد الطرف');
+}
+
+console.log('5) رصيد خزنة غلط');
+{
+  const db = cleanBook();
+  const orig = GM.accountBalance;
+  GM.accountBalance = () => 12345;
+  const r = AUDIT.run(db);
+  GM.accountBalance = orig;
+  ok(check(r, 'accounts').ok === false, 'المدقق لقط فرق رصيد الخزنة');
+}
+
+console.log('6) ربح غلط');
+{
+  const db = cleanBook();
+  const orig = GM.profitFor;
+  GM.profitFor = () => ({ revenue: 6000, cogs: 4000, expenses: 300, profit: 5000 });
+  const r = AUDIT.run(db);
+  GM.profitFor = orig;
+  ok(check(r, 'profit').ok === false, 'المدقق لقط فرق الربح');
+}
+
+console.log('7) رقم مستند مكرر + رابط مقطوع');
+{
+  const db = cleanBook();
+  db.docs[1].no = db.docs[0].no;
+  db.docs[2].lines[0].itemId = 'ghost';
+  const r = AUDIT.run(db);
+  ok(check(r, 'links').ok === false, 'المدقق لقط التكرار والرابط المقطوع');
+  const d = JSON.stringify(check(r, 'links').bad);
+  ok(d.includes('مكرر') && d.includes('مش موجود'), 'السببين مذكورين', d);
+}
+
+console.log('\n' + pass + '/' + (pass + fail) + ' اختبار ناجح');
+process.exit(fail ? 1 : 0);
