@@ -18,7 +18,12 @@ console.log('1) تحويل أدوار البرنامج للثلاثة');
   ok(PERM.canOnDoc('viewer', 'add', 'invoice') === false, 'قراءة فقط مايعملش فاتورة');
   ok(PERM.canOnDoc('partner', 'delete', 'invoice') === false, 'الشريك مايمسحش فاتورة');
   ok(PERM.canOnDoc('viewer', 'edit', 'grn') === false, 'قراءة فقط مايعدّلش استلام');
-  ok(PERM.canon('حاجة غريبة') === 'employee', 'دور مش معروف → أقل صلاحية (fail closed)');
+  ok(PERM.canon('حاجة غريبة') === 'viewer', 'دور مش معروف → قراءة بس (fail closed)', PERM.canon('حاجة غريبة'));
+  ok(PERM.canon('employee') === 'employee', 'الدور الرسمي «موظف» بيفضل موظف', PERM.canon('employee'));
+  ok(PERM.canon('') === 'viewer' && PERM.canon(undefined) === 'viewer', 'دور فاضي/مش موجود → قراءة بس');
+  ok(PERM.can('حاجة غريبة', 'add', 'salesOrder') === false, 'دور مش معروف مابيضيفش أمر بيع');
+  ok(PERM.can('حاجة غريبة', 'add', 'quotation') === false, 'دور مش معروف مابيضيفش عرض سعر');
+  ok(PERM.can('حاجة غريبة', 'add', 'grn') === false, 'دور مش معروف مابيضيفش استلام');
 }
 
 console.log('2) قرارات المستندات جاية من المصفوفة');

@@ -157,6 +157,8 @@
           rev += q * (Number(l.price) || 0);
           cogs += q * (Number(GM.lineCost ? GM.lineCost(db, d, l) : l.cost) || 0);
         });
+        /* خصم الفاتورة (extra سالب) جزء من الإيراد — نفس اللي profitFor بيعمله بالحرف */
+        rev += Number(d.extra) || 0;
       });
       var net = rev - cogs - exp;
       var bad = [];

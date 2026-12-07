@@ -16,6 +16,7 @@ var PERM = (function () {
     store: 'employee',
     sales: 'employee',
     dataentry: 'employee',
+    employee: 'employee',
     viewer: 'viewer',
     partner: 'viewer'
   };
@@ -26,7 +27,8 @@ var PERM = (function () {
     income: 'partnerShare', receipt: 'collection', payment: 'supplierPayment', cheque: 'cheque'
   };
 
-  function canon(roleKey) { return MAP[roleKey] || 'employee'; }
+  /* أي دور مش في الجدول (أو مكتوب غلط) = قراءة بس. مفيش دور مجهول بياخد صلاحية كتابة. */
+  function canon(roleKey) { return MAP[roleKey] || 'viewer'; }
   function isViewer(roleKey) { return canon(roleKey) === 'viewer'; }
   function loaded() { return !!ROLES_; }
   function can(roleKey, action, entity) {
