@@ -8079,14 +8079,21 @@ var GM_XLSX = (function () {
         };
       }, function (e) { toast('الاسترجاع فشل: ' + String(e.message || e), true); });
   }
+  /* الجهاز الأساسي = الجهاز اللي شغّلت عليه المزامنة وفيه شغل فعلي.
+     ده اللي بياخد النسخة اليومية، والكود بتاعه هو اللي بيتكتب على الأجهزة الجديدة. */
+  function isPrimaryDevice() {
+    try { return !!(syncOn() && cloudReady() && bookHasData(db)); } catch (e) { return false; }
+  }
   /* كارت الإعدادات */
   function cloudBackupCard() {
     var code = restoreCode(), last = cloudbkLast();
     var ready = cloudReady();
     return '<div class="card"><div class="card-h"><h3>النسخة اليومية والاسترجاع بكود</h3>' +
-      (last ? '<span class="pill ok">آخر نسخة ' + esc(CLOUDBK.label(last.at)) + '</span>' : '<span class="pill rev">لسه مفيش</span>') + '</div>' +
+      (isPrimaryDevice() ? '<span class="pill ok">الجهاز الأساسي</span>' : '') +
+      (last ? '<span class="pill ok">آخر نسخة <span dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</span></span>' : '<span class="pill rev">لسه مفيش نسخة</span>') + '</div>' +
       '<div style="padding:0 16px 14px">' +
-      '<p class="muted">نسخة كاملة من دفتر الشركة بتترفع لوحدها مرة كل يوم على السيرفر. لو الجهاز ضاع أو اتغير، بتكتب كود الاسترجاع على الجهاز الجديد وينزل الدفتر كامل.</p>' +
+      '<p class="muted" style="line-height:1.9"><b>على الجهاز الأساسي</b> (اللي فيه شغلك والمزامنة شغالة عليه): النسخة اليومية بتترفع لوحدها كل يوم، والكود اللي تحت هو اللي هتحتاجه على أي جهاز تاني.<br>' +
+      '<b>على أي جهاز جديد:</b> اكتب كود الاسترجاع اللي خدته من الجهاز الأساسي، ودوس «استرجاع من السحابة» — الدفتر بينزل كامل.</p>' +
       (last ? '<div class="kv"><span>آخر نسخة سحابية</span><b dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</b></div>' +
         '<div class="kv"><span>مستندات النسخة</span><b>' + GM.fmt(last.docs || 0) + '</b></div>' : '') +
       '<div class="kv"><span>كود الاسترجاع</span><b class="mono" id="rcCode" dir="ltr">' + esc(code || '—') + '</b></div>' +
@@ -8107,11 +8114,14 @@ var GM_XLSX = (function () {
     else if (SYNC_STATE.last) line = 'آخر محاولة فيها مشكلة: ' + esc(SYNC_STATE.last);
     else if (pend) line = 'مستني يترفع: ' + pend + ' تعديل.';
     else line = SYNC_STATE.ready ? 'كل التعديلات اترفعت.' : 'جاري التشغيل…';
-    return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3></div>' +
+    return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3>' +
+      (isPrimaryDevice() ? '<span class="pill ok">الجهاز الأساسي</span>' : '') + '</div>' +
       /* تحذير لحد ما المزامنة بين جهازين تتأكد فعليًا — جهاز تاني ممكن ياخد داتا ناقصة ويحسب عليها */
       '<p style="background:#fff3cd;color:#7a4a00;border-radius:8px;padding:10px 12px 14px;line-height:1.8;' +
       'font-weight:600;margin:0 0 8px;white-space:normal;overflow:visible;box-sizing:border-box">' +
       '⚠ المزامنة بين جهازين تحت التجهيز — ماتستخدمهاش على جهاز تاني دلوقتي</p>' +
+      '<p class="muted" style="line-height:1.9"><b>شغّل المزامنة على الجهاز اللي فيه شغلك</b> — ده الجهاز الأساسي، وهو اللي بياخد النسخة اليومية.<br>' +
+      'على أي جهاز جديد: خد كود الاسترجاع من الجهاز الأساسي، اكتبه في كارت الاسترجاع تحت، ودوس «استرجاع من السحابة».</p>' +
       '<p class="muted"><span class="pill ' + (on ? (SYNC_STATE.last ? 'rev' : 'ok') : 'warn') + '">' + (on ? 'شغالة' : 'مطفية') + '</span> ' + line + '</p>' +
       '<p class="muted">السحابة مرآة للاحتياطي بس. الدفتر الأساسي هو اللي على الجهاز، ومفيش رقم بيتحسب من السحابة.</p>' +
       '<div class="qa wrap"><button class="btn ' + (on ? 'ghost' : 'primary') + '" data-act="syncToggle">' + (on ? 'إيقاف النسخة السحابية' : 'تشغيل النسخة السحابية') + '</button>' +
