@@ -492,15 +492,17 @@
     var head = '<th class="m-hide">الكود</th><th>الصنف</th><th>الرصيد</th><th class="m-hide">محجوز</th><th>متاح</th>' +
       (hp ? '' : '<th>سعر الشراء</th><th>سعر البيع</th><th class="m-hide">متوسط التكلفة</th><th>القيمة</th>') + '<th></th>';
     var rows = list.map(function (i) {
-      var ph = GM.physical(db, i.id), r = GM.reserved(db, i.id), c = GM.avgCost(db, i.id);
-      return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + '</td>' +
+      var isSet = GM.isSet(i);
+      var ph = isSet ? GM.setPhysical(db, i.id) : GM.physical(db, i.id), r = isSet ? GM.setReserved(db, i.id) : GM.reserved(db, i.id), c = isSet ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
+      var recipeTxt = isSet ? ' <span class="muted" style="font-size:11.5px">(' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + ')</span>' : '';
+      return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
         '<td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
-        (hp ? '' : '<td>' + GM.fmt(i.buy || 0) + '</td><td>' + GM.fmt(i.price || 0) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
+        (hp ? '' : '<td>' + GM.fmt(isSet ? GM.setCost(db, i.id) : (i.buy || 0)) + '</td><td>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
         '<td class="row-act"><button class="btn sm primary only-mobile" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
     return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + list.length + ' صنف</p></div>' +
-      '<div class="qa"><button class="btn primary" data-act="newItem' + (cat === 'consumable' ? 'C' : '') + '">+ صنف</button></div></div>' +
+      '<div class="qa"><button class="btn primary" data-act="newItem' + (cat === 'consumable' ? 'C' : '') + '">+ صنف</button>' + (cat === 'consumable' ? '' : '<button class="btn" data-act="newSet">+ طقم</button>') + '</div></div>' +
       '<div class="card">' + (list.length ? '<table class="tbl"><thead><tr>' + head + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>'
         : '<p class="empty">مفيش أصناف هنا. اضغط «+ صنف».</p>') + '</div>';
   }
@@ -807,7 +809,7 @@
   }
   function stocktakeForm() {
     if (!db.items.length) return toast('أضف صنف أول', true);
-    var rows = db.items.map(function (i) {
+    var rows = db.items.filter(function (i) { return !GM.isSet(i); }).map(function (i) {
       return '<tr><td>' + esc(i.name) + '</td><td>' + GM.fmt(GM.physical(db, i.id)) + '</td><td><input class="stk" data-id="' + i.id + '" type="number" step="0.01" placeholder="—"></td></tr>';
     }).join('');
     var whOpts = db.whs.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('');
@@ -1145,6 +1147,7 @@
     }
     var a = t.dataset.act;
     if (a === 'newPR') prForm();
+    if (a === 'newSet') { setForm(null); return; }
     if (a === 'newItem') { editItem(null, 'product'); return; }
     if (a === 'newItemC') { editItem(null, 'consumable'); return; }
     if (a === 'newUser') userForm();
@@ -1362,7 +1365,9 @@
   });
 
   function editItem(id, forceCat) {
-    var it = id ? db.items.find(function (i) { return i.id === id; }) : { code: '', name: '', unit: 'قطعة', buy: 0, price: 0, min: 0, cat: forceCat || 'product' };
+    var it0 = id ? db.items.find(function (i) { return i.id === id; }) : null;
+    if (it0 && GM.isSet(it0)) return setForm(id);
+    var it = it0 || { code: '', name: '', unit: 'قطعة', buy: 0, price: 0, min: 0, cat: forceCat || 'product' };
     var hp = hidePrices();
     var flds = [
       { name: 'code', label: 'الكود', value: it.code },
@@ -1385,6 +1390,51 @@
       else { patch.id = GM.uid('i'); patch.cost = 0; patch.price = patch.price || 0; patch.buy = patch.buy || 0; db.items.push(patch); GM.log(db, 'إضافة صنف', d.name); }
       save(); render(); toast('تم الحفظ');
     });
+  }
+  /* ---------- الطقم: مكونات وكميات، والسعر إما من المكونات أو ثابت ---------- */
+  function setForm(id) {
+    var it = id ? db.items.find(function (i) { return i.id === id; }) : { code: '', name: '', unit: 'طقم', min: 0, isSet: true, priceMode: 'components', recipe: [{ itemId: (db.items.filter(function (x) { return !x.isSet; })[0] || {}).id, qty: 1 }] };
+    var comps = db.items.filter(function (x) { return !x.isSet; });
+    if (!comps.length) return toast('لازم يكون فيه أصناف عادية الأول', true);
+    var recipe = (it.recipe || []).slice();
+    if (!recipe.length) recipe = [{ itemId: comps[0].id, qty: 1 }];
+    function compOpts(sel) { return comps.map(function (c) { return '<option value="' + c.id + '"' + (c.id === sel ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join(''); }
+    var html = '<label class="fld"><span>اسم الطقم</span><input id="stName" value="' + esc(it.name || '') + '"></label>' +
+      '<label class="fld"><span>الكود</span><input id="stCode" value="' + esc(it.code || '') + '"></label>' +
+      '<label class="fld"><span>طريقة السعر</span><select id="stMode">' +
+      '<option value="components"' + (it.priceMode !== 'fixed' ? ' selected' : '') + '>يتحسب من سعر المكونات</option>' +
+      '<option value="fixed"' + (it.priceMode === 'fixed' ? ' selected' : '') + '>سعر ثابت أحدده أنا</option></select></label>' +
+      '<label class="fld"><span>سعر ثابت (لو اخترت ثابت)</span><input id="stPrice" type="number" step="0.01" value="' + (Number(it.price) || 0) + '"></label>' +
+      '<div class="card-h" style="padding:0 0 6px"><h3 style="font-size:14px">المكونات</h3></div>' +
+      '<div id="stRows"></div><button class="btn ghost sm" id="stAdd">+ مكون</button>' +
+      '<div class="tot" style="position:static;margin-top:10px">سعر المكونات: <b id="stSum">0</b></div>';
+    openModal(id ? 'تعديل طقم' : 'طقم جديد', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="stSave">حفظ</button>', true);
+    function draw() {
+      var box = $('#stRows'); box.innerHTML = '';
+      recipe.forEach(function (r, i) {
+        var row = el('div', 'strow');
+        row.innerHTML = '<label><span>المكوّن</span><select data-i="' + i + '" class="sc">' + compOpts(r.itemId) + '</select></label>' +
+          '<label><span>الكمية في الطقم</span><input data-i="' + i + '" class="sq" type="number" min="0" step="0.01" value="' + (r.qty || 1) + '"></label>' +
+          '<button class="icon-btn" data-delr="' + i + '" title="حذف المكون">&#10005;</button>';
+        box.appendChild(row);
+      });
+      box.querySelectorAll('.sc').forEach(function (x) { x.onchange = function () { recipe[+x.dataset.i].itemId = x.value; draw(); }; });
+      box.querySelectorAll('.sq').forEach(function (x) { x.onchange = function () { recipe[+x.dataset.i].qty = Number(x.value) || 0; draw(); }; });
+      box.querySelectorAll('[data-delr]').forEach(function (b) { b.onclick = function () { if (recipe.length > 1) { recipe.splice(+b.dataset.delr, 1); draw(); } }; });
+      var sum = recipe.reduce(function (t, r) { return t + (Number(r.qty) || 0) * GM.priceFor(db, r.itemId, '', 'sale'); }, 0);
+      $('#stSum').textContent = GM.fmt(sum);
+    }
+    $('#stAdd').onclick = function () { recipe.push({ itemId: comps[0].id, qty: 1 }); draw(); };
+    $('#stSave').onclick = function () {
+      var nm = ($('#stName').value || '').trim();
+      if (!nm) return toast('الاسم مطلوب', true);
+      if (!recipe.length || recipe.some(function (r) { return !r.itemId || !(Number(r.qty) > 0); })) return toast('كل مكون لازم يكون له صنف وكمية أكبر من صفر', true);
+      var patch = { code: ($('#stCode').value || '').trim(), name: nm, unit: 'طقم', isSet: true, recipe: recipe.map(function (r) { return { itemId: r.itemId, qty: Number(r.qty) }; }), priceMode: $('#stMode').value, price: Number($('#stPrice').value) || 0, cat: 'product' };
+      if (id) { Object.assign(it, patch); GM.log(db, 'تعديل طقم', nm); }
+      else { patch.id = GM.uid('i'); patch.cost = 0; db.items.push(patch); GM.log(db, 'إضافة طقم', nm); }
+      save(); closeModal(); render(); toast('تم حفظ الطقم');
+    };
+    draw();
   }
   function openingForm(accId) {
     if (!db.accounts.length) return toast('أضف حساب أول', true);
