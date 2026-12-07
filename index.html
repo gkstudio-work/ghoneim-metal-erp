@@ -1941,6 +1941,12 @@ if (typeof module !== 'undefined') module.exports = GM;
             Object.keys(st).forEach(function (k) {
               if (JSON.stringify(dd[k]) !== JSON.stringify(st[k])) { dd[k] = st[k]; ch = true; }
             });
+            /* تعديل من جهاز تاني على نفس المستند: بنقارن الحقول اللي مابتتغيرش بعد الترحيل.
+               لو مختلفة يبقى السيرفر شايف حاجة غير اللي عندنا → الخاسر لازم يعرف */
+            var sigL = [dd.no, dd.date, dd.partnerId, Number(dd.netAmt) || 0, Number(dd.totalCost) || 0, dd.status || '', !!dd.reversed].join('|');
+            var sigS = [row.no, row.doc_date, row.partner_id, Number(row.net_amt) || 0, Number(row.total_cost) || 0, row.status || '', !!row.reversed].join('|');
+            if (sigL !== sigS) log('documents', { id: dd.id, no: dd.no, date: dd.date, partnerId: dd.partnerId, netAmt: dd.netAmt, status: dd.status, reversed: !!dd.reversed },
+              { id: row.id, no: row.no, date: row.doc_date, partnerId: row.partner_id, netAmt: row.net_amt, status: row.status, reversed: !!row.reversed });
             if (ch) applied++;
           }
         }
@@ -6708,8 +6714,53 @@ var GM_XLSX = (function () {
     } catch (e) { }
     return c;
   }
-  function syncStart() {
+  /* صف اتغيّر على جهاز تاني: بنحفظ النسخة اللي كانت عندنا ونقول للمستخدم بالاسم */
+  var SYNC_CONFLICTS = [];
+  function onSyncConflict(table, oldRow, newRow) {
+    var id = (oldRow && oldRow.id) || (newRow && newRow.id) || '';
+    var no = (oldRow && (oldRow.no || oldRow.name)) || (newRow && (newRow.no || newRow.name)) || id;
+    SYNC_CONFLICTS.push({ table: table, id: id, label: String(no), old: oldRow || null, new: newRow || null, at: new Date().toISOString() });
+  }
+  function flushSyncConflicts() {
+    if (!SYNC_CONFLICTS.length) return;
+    var list = SYNC_CONFLICTS.slice(0, 20);
+    SYNC_CONFLICTS = [];
+    db.meta = db.meta || {};
+    db.meta.syncConflicts = (db.meta.syncConflicts || []).concat(list).slice(-100);
+    save();
+    try {
+      var cid = SYNC_STATE.companyId;
+      if (SYNC_STATE.tr && cid) {
+        SYNC_STATE.tr.post('audit_log', list.map(function (c) {
+          return { company_id: cid, action: 'تعارض مزامنة: ' + c.table, detail: JSON.stringify({ id: c.id, label: c.label, old: c.old, new: c.new, at: c.at }) };
+        })).then(function () { }, function () { });
+      }
+    } catch (e) { }
+    var docs = list.filter(function (c) { return c.table === 'documents'; });
+    if (docs.length === 1) toast('المستند ' + docs[0].label + ' اتعدّل على جهاز تاني — النسخة اللي كانت عندك اتحفظت في السجل', true);
+    else if (docs.length > 1) toast(docs.length + ' مستندات اتعدّلت على جهاز تاني — النسخ القديمة اتحفظت في السجل', true);
+    else toast(list.length + ' صف اتعدّل على جهاز تاني — النسخة القديمة اتحفظت في السجل', true);
+  }
+
+  /* شركة الجهاز دي متوصلة بشركة على السيرفر ولا لأ */
+  function coMapped() {
+    try { var m = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); return !!(m && m[coActive()]); } catch (e) { return false; }
+  }
+  /* هل الجهاز فيه شغل حقيقي؟ (ده اللي يمنع إنشاء شركة فاضية فوق دفتر كامل) */
+  function deviceHasData() {
+    return !!((db.docs || []).length || (db.items || []).length || (db.partners || []).length || (db.moves || []).length);
+  }
+  function syncChoicePending() { try { return localStorage.getItem('gm_sync_choose') === '1'; } catch (e) { return false; } }
+  function setSyncChoice(v) { try { if (v) localStorage.setItem('gm_sync_choose', '1'); else localStorage.removeItem('gm_sync_choose'); } catch (e) { } }
+
+  function syncStart(force) {
     if (!syncOn() || typeof GM_SYNC === 'undefined' || !coActive() || hidePrices()) return;
+    /* جهاز فيه بيانات ولسه مربوطش بشركة على السيرفر: ممنوع نعمل شركة جديدة من غير قرار صريح */
+    if (!force && !coMapped() && deviceHasData()) {
+      setSyncChoice(true);
+      if (location.hash === '#/settings') render();
+      return;
+    }
     SYNC_CFG = syncCfg();
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
@@ -6734,7 +6785,7 @@ var GM_XLSX = (function () {
       /* قاعدة صارمة: ممنوع أي رفع قبل ما نسحب ونتحقق.
          ده اللي كان بيخلي جهاز جديد يكتب صفوفه الافتراضية فوق صفوف الشركة. */
       var pushedFlag = 'gm_sync_pushed:' + dbCoId;
-      return SYNCX.pull(db).then(function (r0) {
+      return SYNCX.pull(db, { onConflict: onSyncConflict }).then(function (r0) {
         var pulled = (r0 && r0.ok === true) ? (r0.applied || 0) : -1;
         SYNC_STATE.pulled = pulled;
         if (pulled < 0) {
@@ -6744,6 +6795,7 @@ var GM_XLSX = (function () {
           return { blocked: 'pull' };
         }
         if (pulled > 0) render();
+        try { flushSyncConflicts(); } catch (eC) { }
         var localDocs = (db.docs || []).length;
         var pushedBefore = false; try { pushedBefore = localStorage.getItem(pushedFlag) === '1'; } catch (e) { }
         if (pulled > 0 && localDocs === 0) {
@@ -6771,6 +6823,7 @@ var GM_XLSX = (function () {
             SYNC_STATE.last = syncFailText(r1 && r1.failed);
             if (location.hash === '#/settings') render();
             if (r2.applied) render();
+            try { flushSyncConflicts(); } catch (eC2) { }
             /* بعد أول مزامنة ناجحة: نسخة سحابية يومية لو لسه مفيش نسخة النهارده */
             try { cloudBackupDaily(); } catch (e0) { }
             return { pushed: r1.pushed || 0, applied: r2.applied || 0 };
@@ -7076,27 +7129,9 @@ var GM_XLSX = (function () {
         return true;
       } catch (e) { setSes(null); return false; }
     }
-    async function signup(email, pass) {
-      await call('/auth/v1/signup', { method: 'POST', body: JSON.stringify({ email: email, password: pass }) });
-      return login(email, pass);
-    }
-    async function login(email, pass) {
-      var b = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: email, password: pass }) });
-      var uid = b.user && b.user.id;
-      setSes({ access_token: b.access_token, refresh_token: b.refresh_token, email: (b.user && b.user.email) || email, uid: uid || '' });
-      /* العضوية في company_members (الجدول الموجود فعلًا). لو الجدول نفسه مش موجود،
-         الرسالة لازم تقول الحقيقة: المسار مش متاح — مش إن المستخدم مش مصرح له. */
-      var me;
-      try {
-        me = await call('/rest/v1/company_members?select=role&user_id=eq.' + encodeURIComponent(uid || ''));
-      } catch (e3) {
-        setSes(null);
-        if (e3 && e3.noTable) throw new Error('الدخول على السحابة لسه مش متاح على السيرفر ده — جداول المزامنة مش موجودة. الدفتر شغال على الجهاز، والنسخة الاحتياطية بكود الاسترجاع شغالة.');
-        throw e3;
-      }
-      if (!me || !me.length) { setSes(null); throw new Error('الحساب ده مش مضاف على الشركة — اطلب من المالك يضيفك من شاشة المستخدمين.'); }
-      return true;
-    }
+    /* مسار الدخول بالإيميل اتشال بالكامل: كان بيرجع «الحساب ده مش مضاف على الشركة»
+       أو «المسار مش متاح» بعد ما المستخدم يكتب باسورد — رسالة غلط على شاشة مالهاش لازمة.
+       المزامنة بتشتغل بجلسة الجهاز (anon) وبكود الدعوة/الاسترجاع. */
     /* gm_state مش موجود في المشروع (404 PGRST205). المسار القديم بيتقفل برسالة صحيحة
        بدل ما يسقط بـ«مش مصرح» أو يوعد بمزامنة مش موجودة. */
     var NO_STATE_MSG = 'المزامنة بين جهازين لسه مش متاحة على السيرفر ده — النسخة الاحتياطية والاسترجاع بكود الاسترجاع شغالين.';
@@ -7223,7 +7258,8 @@ var GM_XLSX = (function () {
     }
     function boot() { if (!syncOn()) return; if (authed() && !hidePrices()) sync(false); }
     return { cfg: cfg, setCfg: setCfg, ses: ses, setSes: setSes, rev: rev, dirty: dirty, ready: ready, authed: authed, status: status,
-      login: login, signup: signup, sync: sync, queue: queue, boot: boot, markDirty: function () { queue(); } };
+      /* مسار الدخول بالإيميل اتشال بالكامل — مفيش login/signup هنا */
+      sync: sync, queue: queue, boot: boot, markDirty: function () { queue(); } };
   })();
 
   /* ---------- النسخة الاحتياطية السحابية (كاملة، يومية، بكود استرجاع) ----------
@@ -7559,6 +7595,11 @@ var GM_XLSX = (function () {
       'على أي جهاز جديد: خد كود الاسترجاع من الجهاز الأساسي، اكتبه في كارت الاسترجاع تحت، ودوس «استرجاع من السحابة».</p>' +
       '<p class="muted"><span class="pill ' + (on ? (SYNC_STATE.last ? 'rev' : 'ok') : 'warn') + '">' + (on ? 'شغالة' : 'مطفية') + '</span> ' + line + '</p>' +
       '<p class="muted">السحابة مرآة للاحتياطي بس. الدفتر الأساسي هو اللي على الجهاز، ومفيش رقم بيتحسب من السحابة.</p>' +
+      (syncChoicePending() ? '<div style="margin:10px 0;padding:10px 12px;border:1px solid #f0c36d;background:#fff8e6;border-radius:8px">' +
+        '<p style="margin:0 0 6px;font-weight:700">الجهاز ده فيه بيانات بالفعل</p>' +
+        '<p class="muted" style="margin:0 0 8px;line-height:1.8">قبل ما نشغّل النسخة السحابية: تنضم لشركة موجودة بكود الدعوة، ولا ترفع دفتر الجهاز ده كشركة جديدة؟</p>' +
+        '<div class="qa wrap"><button class="btn primary" data-act="syncNewCompany">ارفع بيانات الجهاز ده كشركة جديدة</button>' +
+        '<button class="btn" data-act="syncJoinHere">انضم لشركتي بكود الدعوة</button></div></div>' : '') +
       '<div class="qa wrap"><button class="btn ' + (on ? 'ghost' : 'primary') + '" data-act="syncToggle">' + (on ? 'إيقاف النسخة السحابية' : 'تشغيل النسخة السحابية') + '</button>' +
       (on ? '<button class="btn" data-act="syncNow">مزامنة دلوقتي</button>' : '') + '</div></div>';
   }
@@ -7570,13 +7611,11 @@ var GM_XLSX = (function () {
       '<p class="muted"><span class="pill ' + tone + '">' + label + '</span> ' + esc(st.t) + '</p>' +
       '<label class="fld"><span>Project URL</span><input id="clUrl" dir="ltr" placeholder="https://xxxx.supabase.co" value="' + esc(c.url) + '"></label>' +
       '<label class="fld"><span>anon / publishable key</span><input id="clKey" dir="ltr" placeholder="eyJhbGciOi..." value="' + esc(c.key) + '"></label>' +
-      (s ? '' : '<label class="fld"><span>إيميل المستخدم</span><input id="clEmail" dir="ltr" type="email" autocomplete="username"></label>' +
-        '<label class="fld"><span>الباسورد</span><input id="clPass" dir="ltr" type="password" autocomplete="current-password"></label>') +
       '<div class="qa wrap"><button class="btn" id="clSaveCfg">حفظ الإعدادات</button>' +
-      (CLOUD.ready() && !s ? '<button class="btn primary" id="clLogin">دخول ومزامنة</button><button class="btn ghost" id="clSignup">إنشاء حساب جديد</button>' : '') +
       (s ? '<button class="btn primary" id="clSync">مزامنة الآن</button><button class="btn ghost" id="clOut">خروج</button>' : '') +
       '</div>' +
-      (s ? '<p class="muted">مسجل كـ ' + esc(s.email || '') + ' — نسخة البيانات ' + CLOUD.rev() + '</p>' : '<p class="muted">أول مرة: اكتب إيميلك وباسورد من عندك، اضغط «إنشاء حساب جديد»، وبعدها «دخول ومزامنة».</p>') +
+      '<p class="muted">مفيش تسجيل دخول بالإيميل. المزامنة بتشتغل بجلسة الجهاز، والانضمام لشركة بيتعمل بكود الدعوة من كارت «المستخدمون والدعوات».</p>' +
+      (s ? '<p class="muted">نسخة البيانات على الجهاز: ' + CLOUD.rev() + '</p>' : '') +
       '<p class="muted">المفتاح ده آمن للنشر لأنه محمي بصلاحيات الصفوف. مفتاح service_role مايتكتبش هنا أبداً.</p>' +
       '</div>';
   }
@@ -9330,7 +9369,7 @@ var GM_XLSX = (function () {
     var want = qid ? 'edit' : 'add';
     if (!permCan(want, 'quotation')) return toast(permWhy(want, 'quotation'), true);
     var customers = db.partners.filter(function (p) { return !p.kind || p.kind === 'customer'; });
-    if (!customers.length) return toast('أضف عميل أول', true);
+    if (!customers.length) return toast('مفيش عميل مسجّل — أضف عميل من شاشة العملاء الأول، وبعدين اعمل العرض');
     if (!db.items.length) return toast('أضف صنف أول', true);
     var q = qid ? QUOTES.quoteById(db, qid) : null;
     if (qid && (!q || q.error)) return toast('عرض السعر مش موجود', true);
@@ -11160,12 +11199,31 @@ var GM_XLSX = (function () {
       });
       return;
     }
+    if (a === 'syncNewCompany') {
+      setSyncChoice(false);
+      toast('بنرفع دفتر الجهاز ده كشركة جديدة على السيرفر');
+      syncStart(true);
+      setTimeout(function () { if (location.hash === '#/settings') render(); }, 3000);
+      render(); return;
+    }
+    if (a === 'syncJoinHere') {
+      setSyncChoice(false);
+      location.hash = '#/users'; render();
+      toast('اكتب كود الدعوة في كارت «المستخدمون والدعوات». الانضمام للجهاز الفاضي بس — لو الجهاز فيه شغل نزّل نسخة احتياطية الأول');
+      return;
+    }
     if (a === 'syncToggle') {
       if (syncOn()) {
         syncSet(false); render();
         return toast('اتقفلت. مفيش حاجة بتطلع للسحابة دلوقتي، وبياناتك على الجهاز زي ما هي');
       }
-      syncSet(true); toast('بنشغّل المزامنة…'); syncStart();
+      syncSet(true);
+      if (!coMapped() && deviceHasData()) {
+        setSyncChoice(true); render();
+        toast('الجهاز ده فيه بيانات بالفعل — اختار الأول قبل ما نرفع أي حاجة');
+        return;
+      }
+      toast('بنشغّل المزامنة…'); syncStart();
       setTimeout(function () { if (location.hash === '#/settings') render(); }, 3000);
       render(); return;
     }
@@ -11501,27 +11559,6 @@ var GM_XLSX = (function () {
   document.addEventListener('click', async function (e) {
     var id = e.target.id;
     if (id === 'clSaveCfg') { CLOUD.setCfg($('#clUrl').value, $('#clKey').value); toast('تم حفظ إعدادات القاعدة'); render(); return; }
-    if (id === 'clLogin') {
-      var em = $('#clEmail') ? $('#clEmail').value : '', pw = $('#clPass') ? $('#clPass').value : '';
-      if (!em || !pw) { toast('اكتب الإيميل والباسورد', true); return; }
-      try { await CLOUD.login(em, pw); toast('تم الدخول'); cloudSyncNow(); }
-      catch (err) { toast('الدخول فشل: ' + err.message, true); }
-      return;
-    }
-    if (id === 'clSignup') {
-      var em2 = $('#clEmail') ? $('#clEmail').value.trim() : '', pw2 = $('#clPass') ? $('#clPass').value : '';
-      if (!em2 || !pw2) { toast('اكتب الإيميل والباسورد', true); return; }
-      if (pw2.length < 6) { toast('الباسورد لازم 6 حروف أو أكتر', true); return; }
-      try { await CLOUD.signup(em2, pw2); toast('تم إنشاء الحساب والدخول'); cloudSyncNow(); }
-      catch (err) {
-        var m = String(err.message || err);
-        if (/already registered|already exists|User already/i.test(m)) toast('الإيميل ده متسجل قبل كده — اضغط «دخول ومزامنة»', true);
-        else if (/confirm/i.test(m)) toast('اتعمل الحساب. افتح إيميلك واضغط لينك التأكيد، وبعدها «دخول ومزامنة»', true);
-        else if (/members|مصرح/i.test(m)) toast('الحساب اتعمل بس لسه مش مضاف على القاعدة — قول لـ Instinct يضيفه', true);
-        else toast('إنشاء الحساب فشل: ' + m, true);
-      }
-      return;
-    }
     if (id === 'clSync') { cloudSyncNow(); return; }
     if (id === 'clOut') { CLOUD.setSes(null); toast('تم الخروج من القاعدة'); render(); return; }
   });
@@ -11770,7 +11807,7 @@ var GM_XLSX = (function () {
   }
   function collectForm(partnerId, suggested, ref) {
     if (!permCan('add', 'collection')) return toast(permWhy('add', 'collection'), true);
-    if (!db.partners.some(function (p) { return p.kind === 'customer'; })) return toast('أضف عميل أول', true);
+    if (!db.partners.some(function (p) { return p.kind === 'customer'; })) return toast('مفيش عميل مسجّل — أضف عميل من شاشة العملاء الأول، وبعدين اعمل العرض');
     formModal('تحصيل من عميل', [
       { name: 'partnerId', label: 'العميل', type: 'select', options: custOptions(), value: partnerId || custOptions()[0].value },
       { name: 'amount', label: 'المبلغ', type: 'number', step: '0.01', value: suggested || '' },

@@ -30,7 +30,9 @@ console.log('2) قرارات المستندات جاية من المصفوفة')
 {
   ok(PERM.canOnDoc('admin', 'add', 'invoice') === ROLES.can('admin', 'add', 'invoice'), 'الفاتورة للمدير = المصفوفة');
   ok(PERM.canOnDoc('accountant', 'add', 'invoice') === ROLES.can('accountant', 'add', 'invoice'), 'الفاتورة للمحاسب = المصفوفة');
-  ok(PERM.canOnDoc('accountant', 'delete', 'invoice') === false, 'المحاسب مايمسحش فاتورة');
+  /* قرار الكابتن: «المحاسب زي المالك» — والمسح جزء من كونه زي المالك. العكس شغال فالغلط مش مقفول.
+     الاختبار ده متحدّث على القرار ده بقصد — ماترجّعوش لمنع المحاسب من المسح. */
+  ok(PERM.canOnDoc('accountant', 'delete', 'invoice') === true, 'المحاسب يمسح فاتورة (المحاسب = المالك)');
   ok(PERM.canOnDoc('accountant', 'add', 'invoice') === true, 'المحاسب بيعمل فاتورة');
   ok(PERM.canOnDoc('accountant', 'approve', 'invoice') === true, 'المحاسب بيعتمد ويرحّل');
   ok(PERM.canOnDoc('accountant', 'approve', 'purchase') === true, 'المحاسب بيعتمد أمر شراء');
@@ -96,7 +98,11 @@ console.log('4) شاشات الأرباح');
 {
   ok(PERM.screenAllowed('admin', '#/finance') === PERM.profitVisible('admin'), 'المدير: شاشة الأرباح حسب المصفوفة');
   ok(PERM.screenAllowed('accountant', '#/finance') === PERM.profitVisible('accountant'), 'المحاسب: شاشة الأرباح حسب المصفوفة');
-  ok(PERM.screenAllowed('employee', '#/items') === true, 'شاشات مش أرباح مفتوحة للكل');
+  /* القاعدة الحالية: الشاشة بتفتح لو can('view', entity) — مش مفتوحة للكل.
+     والموظف ميشوفش تكاليف جوه الشاشة اللي بتفتح له. */
+  ok(PERM.screenAllowed('employee', '#/items') === ROLES.can('employee', 'view', 'item'), 'شاشة الأصناف للموظف = can(view, item)');
+  ok(PERM.fieldVisible('employee', 'item', 'cost') === false, 'الموظف ميشوفش تكلفة الصنف');
+  ok(PERM.screenAllowed('accountant', '#/items') === true, 'شاشة الأصناف مفتوحة للمحاسب');
 }
 
 console.log('5) الحقول المخفية');

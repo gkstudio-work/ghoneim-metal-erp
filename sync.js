@@ -241,6 +241,12 @@
             Object.keys(st).forEach(function (k) {
               if (JSON.stringify(dd[k]) !== JSON.stringify(st[k])) { dd[k] = st[k]; ch = true; }
             });
+            /* تعديل من جهاز تاني على نفس المستند: بنقارن الحقول اللي مابتتغيرش بعد الترحيل.
+               لو مختلفة يبقى السيرفر شايف حاجة غير اللي عندنا → الخاسر لازم يعرف */
+            var sigL = [dd.no, dd.date, dd.partnerId, Number(dd.netAmt) || 0, Number(dd.totalCost) || 0, dd.status || '', !!dd.reversed].join('|');
+            var sigS = [row.no, row.doc_date, row.partner_id, Number(row.net_amt) || 0, Number(row.total_cost) || 0, row.status || '', !!row.reversed].join('|');
+            if (sigL !== sigS) log('documents', { id: dd.id, no: dd.no, date: dd.date, partnerId: dd.partnerId, netAmt: dd.netAmt, status: dd.status, reversed: !!dd.reversed },
+              { id: row.id, no: row.no, date: row.doc_date, partnerId: row.partner_id, netAmt: row.net_amt, status: row.status, reversed: !!row.reversed });
             if (ch) applied++;
           }
         }
