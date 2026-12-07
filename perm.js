@@ -24,8 +24,16 @@ var PERM = (function () {
   var KIND = {
     invoice: 'invoice', sale: 'salesOrder', quotation: 'salesOrder', purchase: 'purchaseOrder',
     grn: 'grn', delivery: 'delivery', ret: 'return', return: 'return', expense: 'expense',
-    income: 'partnerShare', receipt: 'collection', payment: 'supplierPayment', cheque: 'cheque'
+    income: 'partnerShare', receipt: 'collection', payment: 'supplierPayment', cheque: 'cheque',
+    /* النداءات في البرنامج بتمرر أحيانًا اسم المستند نفسه مش الـkind — لازم الاتنين يتفهموا،
+       وإلا إلغاء صلاحية التحصيل/الدفعة/الصنف/الطرف/الجرد كان بيقع على «حكم الفاتورة» ومابيعملش حاجة */
+    collection: 'collection', supplierPayment: 'supplierPayment', item: 'item', partner: 'partner',
+    stocktake: 'item', partnerShare: 'partnerShare', salesOrder: 'salesOrder', purchaseOrder: 'purchaseOrder',
+    asset: 'asset', salary: 'expense', opening: 'expense'
   };
+  /* أسماء المستندات (قيم المصفوفة) مقبولة زي الـkind بالظبط */
+  var ENTITY_NAMES = {};
+  Object.keys(KIND).forEach(function (k) { ENTITY_NAMES[KIND[k]] = KIND[k]; });
 
   /* أي دور مش في الجدول (أو مكتوب غلط) = قراءة بس. مفيش دور مجهول بياخد صلاحية كتابة. */
   function canon(roleKey) { return MAP[roleKey] || 'viewer'; }
@@ -50,16 +58,17 @@ var PERM = (function () {
     return ROLES_.isFieldVisible(r, entity, field);
   }
   function profitVisible(roleKey, overrides) { return fieldVisible(roleKey, 'invoice', 'profit', overrides); }
-  function entityOfKind(kind) { return KIND[kind] || null; }
+  function entityOfKind(kind) { return KIND[kind] || ENTITY_NAMES[kind] || null; }
   function canOnDoc(roleKey, action, kind) { return canOnDocFor(roleKey, action, kind, null); }
   function canOnDocFor(roleKey, action, kind, overrides) {
     var e = entityOfKind(kind);
-    if (!e) return canFor(roleKey, action, 'invoice', overrides);   /* مستند مش في المصفوفة: نفس حكم الفاتورة */
+    /* مفتاح مش معروف: ممنوع. الرجوع الافتراضي لحكم الفاتورة كان بيفتح صلاحيات بالغلط */
+    if (!e) return false;
     return canFor(roleKey, action, e, overrides);
   }
   function actionsOnDoc(roleKey, kind) {
     if (!ROLES_) return ['view'];   /* مش محمّلة = قراءة بس */
-    var e = entityOfKind(kind) || 'invoice';
+    var e = entityOfKind(kind) || '';
     return ROLES_.actionsFor(canon(roleKey), e);
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */

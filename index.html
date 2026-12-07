@@ -1199,8 +1199,12 @@ var GM = (function () {
 
   /* ---------- تقرير آخر اليوم ---------- */
   var KIND_AR = { invoice: 'فاتورة', receipt: 'تحصيل', payment: 'دفعة لمورد', expense: 'مصروف', grn: 'استلام بضاعة',
-    purchase: 'أمر شراء', sale: 'أمر بيع', delivery: 'تسليم', ret: 'مرتجع', transfer: 'تحويل بين مخازن',
-    production: 'أمر تشغيل', opening: 'رصيد افتتاحي', stocktake: 'جرد', cxout: 'نقل خارج', cxin: 'نقل داخل' };
+    purchase: 'أمر شراء', sale: 'أمر بيع', delivery: 'تسليم', ret: 'مرتجع', return: 'مرتجع', transfer: 'تحويل بين مخازن',
+    production: 'أمر تشغيل', opening: 'رصيد افتتاحي', stocktake: 'جرد', cxout: 'نقل خارج', cxin: 'نقل داخل',
+    /* أنواع الحركة اللي كانت بتطلع إنجليزي على جدول الأرصدة والحركات */
+    in: 'إدخال مخزن', out: 'إخراج مخزن', adjust: 'تسوية مخزون', waste: 'هالك', consume: 'استهلاك',
+    damage: 'تالف', otherstock: 'مخزون آخر', reversal: 'عكس حركة', income: 'إيراد', cheque: 'شيك',
+    asset: 'أصل', salary: 'راتب', purchase_return: 'مرتجع مشتريات', sale_return: 'مرتجع مبيعات' };
   function kindAr(k) { return KIND_AR[k] || k; }
   /* كل رقم هنا بيتحسب من نفس الدوال اللي التقارير وشاشة الأرباح بتقرأ منها */
   function dayReport(db, date) {
@@ -7076,8 +7080,16 @@ var PERM = (function () {
   var KIND = {
     invoice: 'invoice', sale: 'salesOrder', quotation: 'salesOrder', purchase: 'purchaseOrder',
     grn: 'grn', delivery: 'delivery', ret: 'return', return: 'return', expense: 'expense',
-    income: 'partnerShare', receipt: 'collection', payment: 'supplierPayment', cheque: 'cheque'
+    income: 'partnerShare', receipt: 'collection', payment: 'supplierPayment', cheque: 'cheque',
+    /* النداءات في البرنامج بتمرر أحيانًا اسم المستند نفسه مش الـkind — لازم الاتنين يتفهموا،
+       وإلا إلغاء صلاحية التحصيل/الدفعة/الصنف/الطرف/الجرد كان بيقع على «حكم الفاتورة» ومابيعملش حاجة */
+    collection: 'collection', supplierPayment: 'supplierPayment', item: 'item', partner: 'partner',
+    stocktake: 'item', partnerShare: 'partnerShare', salesOrder: 'salesOrder', purchaseOrder: 'purchaseOrder',
+    asset: 'asset', salary: 'expense', opening: 'expense'
   };
+  /* أسماء المستندات (قيم المصفوفة) مقبولة زي الـkind بالظبط */
+  var ENTITY_NAMES = {};
+  Object.keys(KIND).forEach(function (k) { ENTITY_NAMES[KIND[k]] = KIND[k]; });
 
   /* أي دور مش في الجدول (أو مكتوب غلط) = قراءة بس. مفيش دور مجهول بياخد صلاحية كتابة. */
   function canon(roleKey) { return MAP[roleKey] || 'viewer'; }
@@ -7102,16 +7114,17 @@ var PERM = (function () {
     return ROLES_.isFieldVisible(r, entity, field);
   }
   function profitVisible(roleKey, overrides) { return fieldVisible(roleKey, 'invoice', 'profit', overrides); }
-  function entityOfKind(kind) { return KIND[kind] || null; }
+  function entityOfKind(kind) { return KIND[kind] || ENTITY_NAMES[kind] || null; }
   function canOnDoc(roleKey, action, kind) { return canOnDocFor(roleKey, action, kind, null); }
   function canOnDocFor(roleKey, action, kind, overrides) {
     var e = entityOfKind(kind);
-    if (!e) return canFor(roleKey, action, 'invoice', overrides);   /* مستند مش في المصفوفة: نفس حكم الفاتورة */
+    /* مفتاح مش معروف: ممنوع. الرجوع الافتراضي لحكم الفاتورة كان بيفتح صلاحيات بالغلط */
+    if (!e) return false;
     return canFor(roleKey, action, e, overrides);
   }
   function actionsOnDoc(roleKey, kind) {
     if (!ROLES_) return ['view'];   /* مش محمّلة = قراءة بس */
-    var e = entityOfKind(kind) || 'invoice';
+    var e = entityOfKind(kind) || '';
     return ROLES_.actionsFor(canon(roleKey), e);
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */
@@ -12170,7 +12183,12 @@ var GM_XLSX = (function () {
             /* بعد الانضمام الجهاز بقى عضو، فالاسترجاع بكود الشركة بيشتغل */
             cloudRestore(uuid);
           }, function () { syncStart(); render(); cloudRestore(uuid); });
-        }, function (e) { toast(cloudErrMsg(e), true); });
+        }, function (e) {
+          /* كود غلط بيرجع 400/P0001 — الرسالة لازم تكون عن الكود نفسه مش عن الصلاحيات */
+          var m = String((e && e.message) || '');
+          if (/code not found|P0001/i.test(m) || (e && e.status === 400)) return toast('كود الدعوة مش صالح أو انتهت مدته (٧ أيام ولمرة واحدة) — اعمل كود جديد من الجهاز الأساسي', true);
+          toast(syncErrAr(e), true);
+        });
       };
       freshAuth().then(function (saved) {
         if (saved && saved.token) return finish(saved);
@@ -12692,6 +12710,7 @@ var GM_XLSX = (function () {
     if ($('#itVendAdd')) $('#itVendAdd').onclick = function () { vendors.push({ partnerId: '', price: 0 }); drawPeople(); };
     if ($('#itCustAdd')) $('#itCustAdd').onclick = function () { custs.push({ partnerId: '', price: 0 }); drawPeople(); };
     $('#itSave').onclick = function () {
+      if (!permCan(id ? 'edit' : 'add', 'item')) return toast(permWhy(id ? 'edit' : 'add', 'item'), true);
       var nm = ($('#itName').value || '').trim();
       if (!nm) return toast('الاسم مطلوب', true);
       var patch = { code: ($('#itCode').value || '').trim(), name: nm, unit: ($('#itUnit').value || '').trim(),
@@ -12854,6 +12873,8 @@ var GM_XLSX = (function () {
       { name: 'accountId', label: 'يُخصم من', type: 'select', options: accOptions() },
       { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() }
     ], 'تسجيل', function (d) {
+      /* الحارس جوّه الحفظ كمان: ممكن الفورم يفتح والصلاحية تتلغى قبل ما يدوس تسجيل */
+      if (!permCan('add', 'expense')) return toast(permWhy('add', 'expense'), true);
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var catId = d.cat;
       if (String(d.catNew || '').trim()) {

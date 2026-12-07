@@ -4882,7 +4882,12 @@ var GM_XLSX = (function () {
             /* بعد الانضمام الجهاز بقى عضو، فالاسترجاع بكود الشركة بيشتغل */
             cloudRestore(uuid);
           }, function () { syncStart(); render(); cloudRestore(uuid); });
-        }, function (e) { toast(cloudErrMsg(e), true); });
+        }, function (e) {
+          /* كود غلط بيرجع 400/P0001 — الرسالة لازم تكون عن الكود نفسه مش عن الصلاحيات */
+          var m = String((e && e.message) || '');
+          if (/code not found|P0001/i.test(m) || (e && e.status === 400)) return toast('كود الدعوة مش صالح أو انتهت مدته (٧ أيام ولمرة واحدة) — اعمل كود جديد من الجهاز الأساسي', true);
+          toast(syncErrAr(e), true);
+        });
       };
       freshAuth().then(function (saved) {
         if (saved && saved.token) return finish(saved);
@@ -5404,6 +5409,7 @@ var GM_XLSX = (function () {
     if ($('#itVendAdd')) $('#itVendAdd').onclick = function () { vendors.push({ partnerId: '', price: 0 }); drawPeople(); };
     if ($('#itCustAdd')) $('#itCustAdd').onclick = function () { custs.push({ partnerId: '', price: 0 }); drawPeople(); };
     $('#itSave').onclick = function () {
+      if (!permCan(id ? 'edit' : 'add', 'item')) return toast(permWhy(id ? 'edit' : 'add', 'item'), true);
       var nm = ($('#itName').value || '').trim();
       if (!nm) return toast('الاسم مطلوب', true);
       var patch = { code: ($('#itCode').value || '').trim(), name: nm, unit: ($('#itUnit').value || '').trim(),
@@ -5566,6 +5572,8 @@ var GM_XLSX = (function () {
       { name: 'accountId', label: 'يُخصم من', type: 'select', options: accOptions() },
       { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() }
     ], 'تسجيل', function (d) {
+      /* الحارس جوّه الحفظ كمان: ممكن الفورم يفتح والصلاحية تتلغى قبل ما يدوس تسجيل */
+      if (!permCan('add', 'expense')) return toast(permWhy('add', 'expense'), true);
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var catId = d.cat;
       if (String(d.catNew || '').trim()) {
