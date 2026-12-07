@@ -1,3 +1,12 @@
+/* ============================================================================
+   متزامن من البناء المنشور: https://gkstudio-work.github.io/ghoneim-metal-erp/
+   تاريخ التزامن: ٧ ديسمبر ٢٠٢٦
+   الملف المنشور: index.html، ٤٨٤٬٨٠٨ بايت، md5 348e112ce323400419ae08a3713e8625
+   بصمة بلوك GM المستخرج من البناء: be8dec43942e (١٠٣ دالة مصدّرة، مقابل ٩٩ في النسخة القديمة)
+   الكود تحت التعليق ده هو نفس بلوك GM في البناء المنشور بالحرف، مفيش أي تغيير في السطور.
+   ملاحظة مهمة: bundle.py بيبني index.html من الملف ده. أي تعديل هنا لازم يتجمّع وينشر مع بعضه،
+   وأي تعديل بيتعمل في الـbundle بس هيضيع عند أول تجميع.
+   ============================================================================ */
 /* GHONEIM METAL — core logic (no DOM). Everything derives from moves + docs. */
 var GM = (function () {
   function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 9); }
@@ -56,8 +65,18 @@ var GM = (function () {
     (db.moves || []).forEach(function (m) {
       if (m.itemId !== itemId) return;
       if ((m.whId || '') !== key) return;
-      if (m.qty > 0) { L.push({ qty: m.qty, cost: Number(m.cost) || 0 }); return; }
+      if (m.qty > 0) { L.push({ qty: m.qty, cost: Number(m.cost) || 0, id: m.id }); return; }
       var need = -m.qty;
+      /* عكس مستند: بنلغي اللوط اللي المستند ده عمله هو بالظبط، مش بنصرف من الأقدم. */
+      if (m.ofMoveId) {
+        var own = null;
+        for (var j = 0; j < L.length; j++) { if (L[j].id === m.ofMoveId) { own = L[j]; break; } }
+        if (own) {
+          var takeOwn = Math.min(own.qty, need);
+          own.qty -= takeOwn; need -= takeOwn;
+          if (own.qty <= 1e-9) L = L.filter(function (l) { return l !== own; });
+        }
+      }
       while (need > 1e-9 && L.length) {
         var f = L[0], take = Math.min(f.qty, need);
         f.qty -= take; need -= take;
@@ -250,18 +269,32 @@ var GM = (function () {
 
   /* ربح الشركة حتى الآن: المبيعات المفوترة − تكلفة البضاعة المبيعة − المصروفات.
      التكلفة بتتاخد من نفس بند أمر البيع اللي اتسلم (cost اللي اتسجل وقت التسليم)، مش تقدير. */
-  function coProfit(db) {
+  function coProfit(db) { return profitFor(db, null, null); }
+  /* نفس حساب الربح بس بفترة: من/إلى (شاملين). تقرير اليوم بيستخدم الدالة دي نفسها
+     عشان رقم الربح في التقرير يطابق شاشة الأرباح بالجنيه. */
+  function profitFor(db, from, to) {
     var rev = 0, cogs = 0, exp = 0;
     (db.docs || []).forEach(function (d) {
       if (d.reversed) return;
+      if (from && String(d.date || '') < String(from)) return;
+      if (to && String(d.date || '') > String(to)) return;
       if (d.kind === 'expense') { exp += docTotal(d); return; }
+      /* مرتجع العميل بيقلّل الإيراد وتكلفة البضاعة المبيعة مع بعض، بالتكلفة اللي رجعت بيها. */
+      if (d.kind === 'ret' && d.dir === 'in') {
+        (d.lines || []).forEach(function (l) {
+          var q = Number(l.qty) || 0;
+          rev -= q * (Number(l.price) || 0);
+          cogs -= q * (Number(l.retCost != null ? l.retCost : avgCost(db, l.itemId)) || 0);
+        });
+        return;
+      }
       if (d.kind !== 'invoice') return;
       var so = d.ref ? (db.docs || []).filter(function (x) { return x.kind === 'sale' && x.no === d.ref; })[0] : null;
       (d.lines || []).forEach(function (l) {
         var q = Number(l.qty) || 0;
         rev += q * (Number(l.price) || 0);
         var sl = so ? (so.lines || []).filter(function (x) { return x.id === l.soLineId; })[0] : null;
-        var c = (sl && sl.cost != null) ? Number(sl.cost) : avgCost(db, l.itemId) * lineFactor(db, l);
+        var c = (l.cost != null) ? Number(l.cost) : ((sl && sl.cost != null) ? Number(sl.cost) : avgCost(db, l.itemId) * lineFactor(db, l));
         cogs += q * (Number(c) || 0);
       });
       rev += Number(d.extra) || 0;
@@ -551,12 +584,20 @@ var GM = (function () {
       expandQty(db, l.itemId, l.qty * fOut).forEach(function (e) {
         var fpD = fifoPortions(db, e.itemId, e.qty, dnWh);
         cogsTotal += Number(fpD.total) || 0;
-        addMove(db, { itemId: e.itemId, whId: dnWh, qty: -e.qty, cost: e.qty > 0 ? r2(fpD.total / e.qty) : 0, kind: 'out', docId: dn.id, docNo: dn.no });
+        addMove(db, { itemId: e.itemId, whId: dnWh, qty: -e.qty, cost: e.qty > 0 ? (fpD.total / e.qty) : 0, kind: 'out', docId: dn.id, docNo: dn.no });
       });
       /* التكلفة بتتخزن لكل وحدة من وحدة السطر، عشان qty × cost يفضل صح في الربح */
-      var c = (Number(l.qty) || 0) > 0 ? r2(cogsTotal / Number(l.qty)) : 0;
+      var c = (Number(l.qty) || 0) > 0 ? (cogsTotal / Number(l.qty)) : 0;
       var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) < x.qty; });
-      if (sl) { sl.delivered = (sl.delivered || 0) + l.qty; sl.cost = c; }
+      if (sl) {
+        sl.delivered = (sl.delivered || 0) + l.qty;
+        sl.costTotal = (Number(sl.costTotal) || 0) + cogsTotal;
+        sl.cost = sl.delivered > 0 ? (sl.costTotal / sl.delivered) : 0;
+        /* كل تسليم بيسجّل شريحته هو (كمية + تكلفة الوحدة) على بند أمر البيع،
+           عشان الفاتورة تاخد تكلفة اللي اتسلّم فعلاً بالترتيب، مش متوسط مختلط. */
+        sl.delivs = sl.delivs || [];
+        sl.delivs.push({ dnId: dn.id, qty: Number(l.qty) || 0, cost: c });
+      }
     });
     so.status = so.lines.every(function (l) { return soRemaining(l) <= 0; }) ? 'delivered' : 'partial';
     log(db, 'تسليم أمر بيع', so.no + ' → ' + dn.no);
@@ -574,7 +615,21 @@ var GM = (function () {
       if (!(q > 0)) return;
       if (q > rem + 1e-9) { badInv.push(qtyName(db, l.itemId) + ': المطلوب ' + fmt(q) + ' والمسلَّم غير المفوتر ' + fmt(rem)); return; }
       var tr = lineTaxRate(db, l.itemId), netL = q * (Number(l.price) || 0);
-      lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0, unitName: l.unitName || '', factor: lineFactor(db, l), taxRate: tr, taxAmt: Math.round(netL * tr) / 100 });
+      /* تكلفة الفاتورة = تكلفة الشرائح المسلَّمة اللي لسه مافوتورتش، بالترتيب (FIFO على التسليمات).
+         لو مفيش شرائح (مستندات قديمة) بنرجع لمتوسط بند أمر البيع. */
+      var qLeft = q, costSum = 0;
+      (l.delivs || []).forEach(function (dv) {
+        if (qLeft <= 1e-9) return;
+        var take = Math.min(Number(dv.qty) || 0, qLeft);
+        if (take <= 0) return;
+        costSum += take * (Number(dv.cost) || 0);
+        dv.qty = r2((Number(dv.qty) || 0) - take);
+        dv.invoiced = r2((Number(dv.invoiced) || 0) + take);
+        qLeft = r2(qLeft - take);
+      });
+      var lineCost = (l.delivs && l.delivs.length) ? (q > 0 ? (costSum / q) : 0)
+        : (l.cost != null ? Number(l.cost) : avgCost(db, l.itemId) * lineFactor(db, l));
+      lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0, unitName: l.unitName || '', factor: lineFactor(db, l), taxRate: tr, taxAmt: Math.round(netL * tr) / 100, cost: lineCost });
     });
     if (badInv.length) return { error: 'كمية أكبر من المسلَّم — ' + badInv.join('، ') };
     if (!lines.length) {
@@ -659,6 +714,30 @@ var GM = (function () {
     if (!d) return { error: 'المستند غير موجود' };
     if (d.reversed) return { error: 'معكوس بالفعل' };
     if (d.kind === 'purchase' && d.status === 'received') return { error: 'اعكس إذن الاستلام بدل أمر الشراء' };
+    /* مينفعش نعكس إذن استلام البضاعة اللي اتصرفت — ده بيخلّي المخزن بالسالب */
+    if (d.kind === 'grn') {
+      var shortG = null, consumer = null;
+      db.moves.filter(function (m) { return m.docId === d.id && (Number(m.qty) || 0) > 0; }).forEach(function (m) {
+        if (shortG) return;
+        var onHand = physical(db, m.itemId, m.whId);
+        if (onHand < (Number(m.qty) || 0) - 1e-9) {
+          shortG = m;
+          consumer = db.moves.filter(function (x) {
+            return (Number(x.qty) || 0) < 0 && x.itemId === m.itemId && x.docId !== d.id &&
+              !((db.docs.find(function (y) { return y.id === x.docId; }) || {}).reversed);
+          }).slice(-1)[0] || null;
+        }
+      });
+      if (shortG) {
+        var itG = db.items.find(function (x) { return x.id === shortG.itemId; }) || {};
+        return { error: 'مينفعش نعكس ' + d.no + ': بضاعة ' + (itG.name || '') + ' اتصرفت من المخزن (المتبقي ' + fmt(physical(db, shortG.itemId, shortG.whId)) +
+          ' من ' + fmt(shortG.qty) + ')' + (consumer ? ' — آخر مستند صرف: ' + consumer.docNo : '') + '. اعكس مستند الصرف الأول.' };
+      }
+    }
+    /* التحويل بين الشركتين طرفين في دفترين — مينفعش يتعكس طرف لوحده */
+    if ((d.kind === 'cxout' || d.kind === 'cxin') && d.pairId) {
+      return { error: 'التحويل ' + d.no + ' مربوط بشركة تانية (مستند ' + (d.pairNo || d.pairId) + ') — لازم يتعكس من الشركة التانية الأول، وبعدين من هنا' };
+    }
     /* تسليم اتعملت عليه فاتورة: مانعكسوش ونسيب الفاتورة معلقة على بضاعة رجعت */
     if (d.kind === 'delivery' && d.ref) {
       var invs = db.docs.filter(function (x) { return x.kind === 'invoice' && !x.reversed && x.ref === d.ref; });
@@ -674,7 +753,7 @@ var GM = (function () {
     d.reversed = true; d.reversedAt = new Date().toISOString(); d.reason = reason || '';
     // stock: undo every move of this doc
     db.moves.filter(function (m) { return m.docId === d.id; }).forEach(function (m) {
-      addMove(db, { itemId: m.itemId, whId: m.whId, qty: -m.qty, cost: m.cost, kind: 'reversal', docId: d.id, docNo: 'عكس ' + d.no });
+      addMove(db, { itemId: m.itemId, whId: m.whId, qty: -m.qty, cost: m.cost, kind: 'reversal', docId: d.id, docNo: 'عكس ' + d.no, ofMoveId: m.id });
     });
     // if reversing a delivery, release the SO quantities
     if (d.kind === 'delivery' && d.ref) {
@@ -739,6 +818,70 @@ var GM = (function () {
     return { ok: d };
   }
 
+  /* ---------- تقرير آخر اليوم ---------- */
+  var KIND_AR = { invoice: 'فاتورة', receipt: 'تحصيل', payment: 'دفعة لمورد', expense: 'مصروف', grn: 'استلام بضاعة',
+    purchase: 'أمر شراء', sale: 'أمر بيع', delivery: 'تسليم', ret: 'مرتجع', transfer: 'تحويل بين مخازن',
+    production: 'أمر تشغيل', opening: 'رصيد افتتاحي', stocktake: 'جرد', cxout: 'نقل خارج', cxin: 'نقل داخل' };
+  function kindAr(k) { return KIND_AR[k] || k; }
+  /* كل رقم هنا بيتحسب من نفس الدوال اللي التقارير وشاشة الأرباح بتقرأ منها */
+  function dayReport(db, date) {
+    var d = date || today();
+    var sales = 0, purchases = 0, expenses = 0, collections = 0, payments = 0;
+    var moves = [];
+    (db.docs || []).forEach(function (x) {
+      if (x.reversed) return;
+      if (String(x.date || '') !== String(d)) return;
+      var tot = docTotal(x);
+      if (x.kind === 'invoice') sales += tot;
+      if (x.kind === 'grn') purchases += tot;
+      if (x.kind === 'expense') expenses += tot;
+      if (x.kind === 'receipt') collections += tot;
+      if (x.kind === 'payment') payments += tot;
+      moves.push({ no: x.no, kind: x.kind, kindAr: kindAr(x.kind) + (x.auto ? ' تلقائي' : ''), total: r2(tot),
+        partner: ((db.partners || []).filter(function (pp) { return pp.id === x.partnerId; })[0] || {}).name || '',
+        note: x.note || '' });
+    });
+    var p = profitFor(db, d, d);
+    var k = kpis(db, d, d);
+    return { date: d, company: (db.meta && db.meta.company) || '',
+      sales: r2(sales), purchases: r2(purchases), expenses: r2(expenses),
+      collections: r2(collections), payments: r2(payments),
+      profit: p.profit, revenue: p.revenue, cogs: p.cogs,
+      stock: r2(k.stock), cash: r2(k.cash), bank: r2(k.bank),
+      custDue: r2(k.custDue), suppDue: r2(k.suppDue), lowStock: k.lowStock || 0,
+      moves: moves, moveCount: moves.length };
+  }
+  function dayReportText(db, date, mode) {
+    var r = dayReport(db, date);
+    var top = r.moves.slice().sort(function (a, b) { return Math.abs(b.total) - Math.abs(a.total); }).slice(0, 6);
+    var big = top[0];
+    var NL = '\n';
+    if (mode === 'short') {
+      return 'ملخص اليوم — ' + r.date + (r.company ? ' — ' + r.company : '') + NL +
+        'مبيعات ' + money(r.sales) + ' · تحصيل ' + money(r.collections) + ' · مصاريف ' + money(r.expenses) + ' · ربح ' + money(r.profit) + NL +
+        'كاش ' + money(r.cash) + ' + بنك ' + money(r.bank) + ' · مخزون ' + money(r.stock) + NL +
+        (big ? 'أهم حركة: ' + big.kindAr + ' ' + big.no + ' — ' + money(big.total) : 'مفيش حركات النهارده');
+    }
+    var out = 'تقرير آخر اليوم — ' + r.date + (r.company ? NL + r.company : '') + NL + NL;
+    out += 'المبيعات (فواتير): ' + money(r.sales) + NL;
+    out += 'المشتريات (بضاعة مستلمة): ' + money(r.purchases) + NL;
+    out += 'المصروفات: ' + money(r.expenses) + NL;
+    out += 'التحصيلات من العملاء: ' + money(r.collections) + NL;
+    out += 'الدفعات للموردين: ' + money(r.payments) + NL;
+    out += 'صافي ربح اليوم: ' + money(r.profit) + NL + NL;
+    out += 'الكاش: ' + money(r.cash) + ' · البنك: ' + money(r.bank) + NL;
+    out += 'تقييم المخزون: ' + money(r.stock) + NL;
+    out += 'مستحق على العملاء: ' + money(r.custDue) + ' · مستحق للموردين: ' + money(r.suppDue) + NL;
+    if (r.lowStock) out += 'أصناف تحت الحد: ' + r.lowStock + NL;
+    out += NL + 'حركات اليوم (' + r.moveCount + '):' + NL;
+    if (!r.moveCount) out += 'مفيش حركات مسجلة النهارده.' + NL;
+    else top.forEach(function (m) {
+      out += '• ' + m.kindAr + ' ' + m.no + (m.partner ? ' — ' + m.partner : '') + ' — ' + money(m.total) + (m.note ? ' — ' + m.note : '') + NL;
+    });
+    if (r.moveCount > top.length) out += '...وفيه ' + (r.moveCount - top.length) + ' حركة كمان.' + NL;
+    return out;
+  }
+
   /* ---------- inventory operations ---------- */
   function createTransfer(db, data) {
     if (data.fromWh === data.toWh) return { error: 'المخزن نفسه' };
@@ -753,7 +896,7 @@ var GM = (function () {
       var lineCost = 0;
       expandQty(db, l.itemId, baseQty(db, l)).forEach(function (e) {
         var fp = fifoPortions(db, e.itemId, e.qty, d.fromWh);
-        var unit = e.qty > 0 ? r2(fp.total / e.qty) : 0;
+        var unit = e.qty > 0 ? (fp.total / e.qty) : 0;
         lineCost += Number(fp.total) || 0;
         addMove(db, { itemId: e.itemId, whId: d.fromWh, qty: -e.qty, cost: unit, kind: 'transfer-out', docId: d.id, docNo: d.no });
         fp.portions.forEach(function (pt) {
@@ -773,7 +916,7 @@ var GM = (function () {
     var L = whId ? whLots(db, itemId, whId) : lots(db, itemId), need = qty, out = [], total = 0;
     for (var i = 0; i < L.length && need > 1e-9; i++) {
       var take = Math.min(need, L[i].qty);
-      if (take > 1e-9) { out.push({ qty: r2(take), cost: Number(L[i].cost) || 0 }); total += take * (Number(L[i].cost) || 0); need -= take; }
+      if (take > 1e-9) { out.push({ qty: take, cost: Number(L[i].cost) || 0 }); total += take * (Number(L[i].cost) || 0); need -= take; }
     }
     return { portions: out, total: r2(total), short: r2(need) };
   }
@@ -786,7 +929,13 @@ var GM = (function () {
     if (have < qty - 1e-9) return { error: 'الرصيد غير كافي: ' + srcItem.name + ' — على الشركة ' + fmt(have) + '، المطلوب ' + fmt(qty) };
     var srcWh = data.fromWh || ((srcDb.whs || [])[0] || {}).id;
     var fp = fifoPortions(srcDb, srcItem.id, qty, srcWh);
-    if (fp.short > 1e-9) return { error: 'لوطات المخزون مش مكفية للكمية دي' };
+    if (fp.short > 1e-9) {
+      var whNm = ((srcDb.whs || []).filter(function (w) { return w.id === srcWh; })[0] || {}).name || 'المخزن';
+      var elseWhere = (srcDb.whs || []).filter(function (w) { return w.id !== srcWh; })
+        .map(function (w) { return w.name + ': ' + fmt(physical(srcDb, srcItem.id, w.id)); }).join('، ');
+      return { error: 'لوطات المخزون مش مكفية في ' + whNm + ' — المطلوب ' + fmt(qty) + ' والموجود فيه ' + fmt(physical(srcDb, srcItem.id, srcWh)) +
+        (elseWhere ? ' — والباقي في ' + elseWhere : '') };
+    }
     var totalCost = fp.total;
     var unitCost = qty > 0 ? r2(totalCost / qty) : 0;
     var date = data.date || today();
@@ -801,14 +950,15 @@ var GM = (function () {
     var outNo = nextNo(srcDb, 'CX');
     var dOut = { id: uid('d'), kind: 'cxout', no: outNo, date: date, toCo: data.toId || '', ref: ref,
       itemId: srcItem.id, itemName: srcItem.name, qty: qty, unitCost: unitCost, total: totalCost,
-      note: data.note || '', status: 'posted', lines: [{ itemId: srcItem.id, qty: qty, price: unitCost }] };
+      note: data.note || '', status: 'posted', pairId: '', pairNo: '', lines: [{ itemId: srcItem.id, qty: qty, price: unitCost }] };
     srcDb.docs.push(dOut);
     addMove(srcDb, { itemId: srcItem.id, whId: srcWh, qty: -qty, cost: unitCost, kind: 'cx-out', docId: dOut.id, docNo: outNo });
     var inNo = nextNo(dstDb, 'CX');
     var dIn = { id: uid('d'), kind: 'cxin', no: inNo, date: date, fromCo: data.fromId || '', ref: ref,
       itemId: dstItem.id, itemName: dstItem.name, qty: qty, unitCost: unitCost, total: totalCost,
-      note: data.note || '', status: 'posted', lines: [{ itemId: dstItem.id, qty: qty, price: unitCost }] };
+      note: data.note || '', status: 'posted', pairId: dOut.id, pairNo: outNo, lines: [{ itemId: dstItem.id, qty: qty, price: unitCost }] };
     dstDb.docs.push(dIn);
+    dOut.pairId = dIn.id; dOut.pairNo = inNo;
     var dstWh = data.toWh || ((dstDb.whs || [])[0] || {}).id;
     /* بنسجل الداخل بلوطاته هو، فقيمته في الشركة التانية = نفس قيمة اللي طلع بالظبط */
     fp.portions.forEach(function (pt) {
@@ -854,6 +1004,21 @@ var GM = (function () {
     log(db, 'تحويل عرض سعر', q.no + ' → ' + so.no);
     return { ok: so };
   }
+  /* تكلفة البيع الأصلية للصنف مع الطرف ده: من آخر فاتورة/تسليم مش معكوس.
+     لو مفيش أصل، بنرجع لمتوسط المخزن (احتياطي). */
+  function saleCostOf(db, itemId, partnerId) {
+    var inv = (db.docs || []).filter(function (d) { return d.kind === 'invoice' && !d.reversed && d.partnerId === partnerId; }).slice(-1)[0];
+    if (inv) {
+      var ln = (inv.lines || []).filter(function (l) { return l.itemId === itemId && l.cost != null; }).slice(-1)[0];
+      if (ln) return Number(ln.cost) || 0;
+    }
+    var so = (db.docs || []).filter(function (d) { return d.kind === 'sale' && d.partnerId === partnerId; }).slice(-1)[0];
+    if (so) {
+      var sl = (so.lines || []).filter(function (l) { return l.itemId === itemId && l.cost != null; }).slice(-1)[0];
+      if (sl) return Number(sl.cost) || 0;
+    }
+    return avgCost(db, itemId);
+  }
   function createReturn(db, data) {
     var dir = data.dir === 'in' ? 'in' : 'out';
     if (dir === 'out') {
@@ -869,8 +1034,12 @@ var GM = (function () {
     }
     db.docs.push(d);
     d.lines.forEach(function (l) {
+      /* المرتجع بيرجع بالتكلفة اللي البضاعة اتباعت بيها فعلاً (من بند الفاتورة/أمر البيع)،
+         مش بمتوسط المخزن الحالي. المتوسط بيفضل احتياطي بس لو مفيش أصل نرجع له. */
+      var backCost = saleCostOf(db, l.itemId, d.partnerId);
+      l.retCost = dir === 'in' ? backCost : avgCost(db, l.itemId);
       expandQty(db, l.itemId, baseQty(db, l)).forEach(function (e) {
-        addMove(db, { itemId: e.itemId, whId: 'w1', qty: dir === 'in' ? e.qty : -e.qty, cost: avgCost(db, e.itemId), kind: 'return-' + dir, docId: d.id, docNo: d.no });
+        addMove(db, { itemId: e.itemId, whId: 'w1', qty: dir === 'in' ? e.qty : -e.qty, cost: dir === 'in' ? backCost : avgCost(db, e.itemId), kind: 'return-' + dir, docId: d.id, docNo: d.no });
       });
     });
     log(db, dir === 'in' ? 'مرتجع عميل' : 'مرتجع لمورد', d.no); return { ok: d };
@@ -1122,7 +1291,7 @@ var GM = (function () {
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
-    accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit,
+    accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit, profitFor: profitFor, dayReport: dayReport, dayReportText: dayReportText, kindAr: kindAr,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
