@@ -13,7 +13,7 @@ var PERM = (function () {
   var MAP = {
     admin: 'admin',
     accountant: 'accountant',
-    store: 'employee',
+    store: 'store',
     sales: 'employee',
     dataentry: 'employee',
     employee: 'employee',
@@ -74,7 +74,7 @@ var PERM = (function () {
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */
   var PROFIT_SCREENS = ['#/finance', '#/truecost', '#/ghoneimShare', '#/partnerCalc', '#/partnerAcc', '#/insights', '#/prodreports', '#/reports'];
-  var ADMIN_SCREENS = ['#/users', '#/roles', '#/companies'];
+  var ADMIN_SCREENS = ['#/users', '#/roles', '#/companies', '#/settings', '#/group'];
   /* كل شاشة مربوطة بالمستند اللي بتعرضه: لو الدور مابيشوفش المستند، الشاشة مقفولة.
      ده اللي بيمنع الموظف من سعر الشراء ومتوسط التكلفة وقيمة المخزون. */
   var SCREEN_ENTITY = {

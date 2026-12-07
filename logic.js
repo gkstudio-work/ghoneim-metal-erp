@@ -326,14 +326,30 @@ var GM = (function () {
   function autoSettle(db, src) {
     var st = settingsOf(db);
     if (!src || src.payMode !== 'cash') return null;
-    if (!st.autoAccount) return null;
     if (autoDocFor(db, src.id)) return null;               // no double posting
     var amt = docTotal(src);
     if (!(amt > 0)) return null;
-    var data = { partnerId: src.partnerId, amount: amt, accountId: st.autoAccount, date: src.date, ref: src.no, auto: true, sourceId: src.id };
-    if (src.kind === 'invoice') return addReceipt(db, data);
-    if (src.kind === 'grn') return addPayment(db, data);
-    return null;
+    if (!st.autoAccount) return { error: 'مفيش خزنة أو بنك متحدد للتحصيل التلقائي — حدده من الإعدادات أو سجّل الحركة بإيدك.' };
+    /* التحصيل التلقائي بيتحصّل الكاش الفعلي بس. الموجب في رصيد الطرف = عليه لنا،
+       والسالب = ليه عندنا. لو العميل عنده رصيد داين (مرتجع مثلاً) جزء من الفاتورة
+       بيتغطى بالرصيد — مايتحصّلش كاش تاني، وإلا الخزنة تزيد بكاش ماوصلش. */
+    /* المستند نقدي = الكاش اتقبض فعلاً وقت البيع/الاستلام، فبيتحصّل بكامل قيمته.
+       رصيد داين قديم (مرتجع مثلاً) التزام مستقل علينا ومش سبب يمنع تحصيل كاش
+       اتقبض — بس بنكتبه على المستند عشان المالك يشوفه. عشان كده التحصيل التلقائي
+       بيدخل بـ advance=true: حارس الزيادة بيتطبق على الإدخال اليدوي بس. */
+    var b = partnerBalance(db, src.partnerId);           /* بعد ترحيل المستند */
+    var isInv = src.kind === 'invoice';
+    var who = isInv ? 'العميل' : 'المورد';
+    /* الرصيد اللي كان قبل المستند ده — هو اللي بيوريك إن فيه رصيد داين قديم */
+    var before = isInv ? (b - amt) : (b + amt);
+    var data = { partnerId: src.partnerId, amount: amt, accountId: st.autoAccount, date: src.date, ref: src.no, auto: true, sourceId: src.id, advance: true };
+    var doc = isInv ? addReceipt(db, data) : addPayment(db, data);
+    if (!doc || doc.error) return { error: (doc && doc.error) || 'تعذر إنشاء مستند التحصيل التلقائي' };
+    var credit = isInv ? (before < -0.005 ? -before : 0) : (before > 0.005 ? before : 0);
+    if (credit > 0.005) {
+      return { ok: doc, note: 'اتحصّل ' + fmt(amt) + ' كاش بالكامل. ' + who + ' ليه رصيد داين ' + fmt(credit) + ' قبل المستند ده — لسه مستحق له ومحتاج تسوية (رد نقدي أو خصم من فاتورة جاية).' };
+    }
+    return { ok: doc };
   }
 
   /* ---------- documents ---------- */
@@ -542,7 +558,10 @@ var GM = (function () {
     po.status = po.lines.every(function (l) { return poRemaining(l) <= 0; }) ? 'received' : 'partial';
     po.receivedBy = grn.no;
     log(db, 'استلام أمر شراء', po.no + ' → ' + grn.no + ' (' + docTotal(grn) + ')');
-    grn.autoPayId = (autoSettle(db, grn) || {}).id || '';
+    var st1 = autoSettle(db, grn) || {};
+    grn.autoPayId = (st1.ok && st1.ok.id) || '';
+    if (st1.error) { grn.settleError = st1.error; log(db, 'دفعة تلقائية مرفوضة', grn.no + ' — ' + st1.error); }
+    if (st1.note) grn.settleNote = st1.note;
     return grn;
   }
   /* الحجز ممنوع يخلّي «المتاح» بالسالب: أمر البيع بيحجز كمية، فلو الكمية أكبر من
@@ -691,7 +710,10 @@ var GM = (function () {
     lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }); if (sl) sl.invoiced = (Number(sl.invoiced) || 0) + l.qty; });
     so.status = so.lines.every(function (l) { return soRemaining(l) <= 0 && soToInvoice(l) <= 0; }) ? 'invoiced' : 'partial';
     log(db, 'إصدار فاتورة', so.no + ' → ' + inv.no + ' (' + docTotal(inv) + ')');
-    inv.autoPayId = (autoSettle(db, inv) || {}).id || '';
+    var st2 = autoSettle(db, inv) || {};
+    inv.autoPayId = (st2.ok && st2.ok.id) || '';
+    if (st2.error) { inv.settleError = st2.error; log(db, 'تحصيل تلقائي مرفوض', inv.no + ' — ' + st2.error); }
+    if (st2.note) inv.settleNote = st2.note;
     return { ok: inv };
   }
   /* تحصيل أكبر من المديونية بيحوّل العميل لرصيد داين ليه عندنا. ممنوع يعدّي

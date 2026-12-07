@@ -43,8 +43,9 @@ function expectedFor(role, entity) {
 }
 
 /* ---------- 1) الأدوار والحركات والمستندات ---------- */
-test('الأدوار أربعة: مدير ومحاسب وموظف وقراءة فقط', function () {
-  same(Object.keys(R.roleNames).sort(), ['accountant', 'admin', 'employee', 'viewer'], 'أسماء الأدوار');
+test('الأدوار خمسة: مدير ومحاسب وموظف وأمين مخزن وقراءة فقط', function () {
+  same(Object.keys(R.roleNames).sort(), ['accountant', 'admin', 'employee', 'store', 'viewer'], 'أسماء الأدوار');
+  eq(R.roleNames.store, 'أمين مخزن', 'اسم أمين المخزن');
   eq(R.roleNames.admin, 'مدير', 'اسم المدير');
   eq(R.roleNames.accountant, 'محاسب', 'اسم المحاسب');
   eq(R.roleNames.employee, 'موظف', 'اسم الموظف');
@@ -270,7 +271,7 @@ test('الإلغاء مابيعدلش الكائن اللي جاي من بره',
 
 /* ---------- 6) الرفض الآمن ---------- */
 test('أي دور قديم أو مش معروف بيترفض في كل حاجة', function () {
-  ['store', 'sales', 'dataentry', 'partner', 'owner', 'root', '', null, undefined, 0, 'Admin', 'ADMIN'].forEach(function (r) {
+  ['sales', 'dataentry', 'partner', 'owner', 'root', '', null, undefined, 0, 'Admin', 'ADMIN'].forEach(function (r) {
     ENTITY_KEYS.forEach(function (e) {
       ALL.forEach(function (a) { eq(R.can(r, a, e), false, 'دور ' + r + ' ' + a + ' ' + e); });
     });
@@ -308,7 +309,7 @@ test('assertCan بيرمي خطأ عربي مفهوم للممنوع', function 
 });
 
 test('assertCan بيرمي رسالة واضحة لو الدور أو الحركة أو المستند مش معروف', function () {
-  var a = throws(function () { R.assertCan('store', 'view', 'invoice'); }, 'دور مش معروف');
+  var a = throws(function () { R.assertCan('root', 'view', 'invoice'); }, 'دور مش معروف');
   ok(/مش معروف/.test(a.message), 'رسالة الدور: ' + a.message);
   var b = throws(function () { R.assertCan('admin', 'print', 'invoice'); }, 'حركة مش معروفة');
   ok(/مش معروفة/.test(b.message), 'رسالة الحركة: ' + b.message);
@@ -421,7 +422,7 @@ test('جدول تحويل الأدوار القديمة كل قيمه أدوار
   });
   eq(m.viewer, 'viewer', 'قراءة فقط يفضل قراءة فقط');
   eq(m.partner, 'viewer', 'الشريك بيتحول لقراءة فقط');
-  eq(m.store, 'employee', 'المخزن بيتحول لموظف');
+  eq(m.store, 'store', 'المخزن بقى دور لوحده (أمين مخزن) — بيشوف المخزون مش الإعدادات');
 });
 
 /* ---------- 10) استعلامات مساعدة ---------- */

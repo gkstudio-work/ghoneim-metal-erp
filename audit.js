@@ -206,11 +206,13 @@
         });
         if (!auto.length) {
           var anyRev = (db.docs || []).filter(function (x) { return x.sourceId === d.id && x.auto; });
-          bad.push({ doc: d.no, note: anyRev.length ? 'التحصيل/الدفعة التلقائية اتعكست' : 'مفيش تحصيل/دفعة تلقائية للفاتورة النقدية', kind: d.kind });
+          var why = anyRev.length ? 'التحصيل/الدفعة التلقائية اتعكست'
+            : (d.settleError ? ('التحصيل التلقائي مرفوض: ' + d.settleError) : 'مفيش تحصيل/دفعة تلقائية للفاتورة النقدية');
+          bad.push({ doc: d.no, note: why, kind: d.kind });
         }
       });
       add('cashauto', 'كل فاتورة نقدية معاها مستند تلقائي غير معكوس', bad.length === 0,
-        bad.length ? (bad.length + ' مستند ناقصه التحصيل التلقائي') : 'كل المستندات النقدية ليها تحصيل/دفعة تلقائية', bad);
+        bad.length ? (bad.length + ' مستند ناقصه التحصيل التلقائي (السبب مكتوب في الملاحظات)') : 'كل المستندات النقدية ليها تحصيل/دفعة تلقائية', bad);
     })();
 
     var failed = checks.filter(function (c) { return !c.ok; }).length;

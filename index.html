@@ -630,14 +630,30 @@ var GM = (function () {
   function autoSettle(db, src) {
     var st = settingsOf(db);
     if (!src || src.payMode !== 'cash') return null;
-    if (!st.autoAccount) return null;
     if (autoDocFor(db, src.id)) return null;               // no double posting
     var amt = docTotal(src);
     if (!(amt > 0)) return null;
-    var data = { partnerId: src.partnerId, amount: amt, accountId: st.autoAccount, date: src.date, ref: src.no, auto: true, sourceId: src.id };
-    if (src.kind === 'invoice') return addReceipt(db, data);
-    if (src.kind === 'grn') return addPayment(db, data);
-    return null;
+    if (!st.autoAccount) return { error: 'مفيش خزنة أو بنك متحدد للتحصيل التلقائي — حدده من الإعدادات أو سجّل الحركة بإيدك.' };
+    /* التحصيل التلقائي بيتحصّل الكاش الفعلي بس. الموجب في رصيد الطرف = عليه لنا،
+       والسالب = ليه عندنا. لو العميل عنده رصيد داين (مرتجع مثلاً) جزء من الفاتورة
+       بيتغطى بالرصيد — مايتحصّلش كاش تاني، وإلا الخزنة تزيد بكاش ماوصلش. */
+    /* المستند نقدي = الكاش اتقبض فعلاً وقت البيع/الاستلام، فبيتحصّل بكامل قيمته.
+       رصيد داين قديم (مرتجع مثلاً) التزام مستقل علينا ومش سبب يمنع تحصيل كاش
+       اتقبض — بس بنكتبه على المستند عشان المالك يشوفه. عشان كده التحصيل التلقائي
+       بيدخل بـ advance=true: حارس الزيادة بيتطبق على الإدخال اليدوي بس. */
+    var b = partnerBalance(db, src.partnerId);           /* بعد ترحيل المستند */
+    var isInv = src.kind === 'invoice';
+    var who = isInv ? 'العميل' : 'المورد';
+    /* الرصيد اللي كان قبل المستند ده — هو اللي بيوريك إن فيه رصيد داين قديم */
+    var before = isInv ? (b - amt) : (b + amt);
+    var data = { partnerId: src.partnerId, amount: amt, accountId: st.autoAccount, date: src.date, ref: src.no, auto: true, sourceId: src.id, advance: true };
+    var doc = isInv ? addReceipt(db, data) : addPayment(db, data);
+    if (!doc || doc.error) return { error: (doc && doc.error) || 'تعذر إنشاء مستند التحصيل التلقائي' };
+    var credit = isInv ? (before < -0.005 ? -before : 0) : (before > 0.005 ? before : 0);
+    if (credit > 0.005) {
+      return { ok: doc, note: 'اتحصّل ' + fmt(amt) + ' كاش بالكامل. ' + who + ' ليه رصيد داين ' + fmt(credit) + ' قبل المستند ده — لسه مستحق له ومحتاج تسوية (رد نقدي أو خصم من فاتورة جاية).' };
+    }
+    return { ok: doc };
   }
 
   /* ---------- documents ---------- */
@@ -846,7 +862,10 @@ var GM = (function () {
     po.status = po.lines.every(function (l) { return poRemaining(l) <= 0; }) ? 'received' : 'partial';
     po.receivedBy = grn.no;
     log(db, 'استلام أمر شراء', po.no + ' → ' + grn.no + ' (' + docTotal(grn) + ')');
-    grn.autoPayId = (autoSettle(db, grn) || {}).id || '';
+    var st1 = autoSettle(db, grn) || {};
+    grn.autoPayId = (st1.ok && st1.ok.id) || '';
+    if (st1.error) { grn.settleError = st1.error; log(db, 'دفعة تلقائية مرفوضة', grn.no + ' — ' + st1.error); }
+    if (st1.note) grn.settleNote = st1.note;
     return grn;
   }
   /* الحجز ممنوع يخلّي «المتاح» بالسالب: أمر البيع بيحجز كمية، فلو الكمية أكبر من
@@ -995,7 +1014,10 @@ var GM = (function () {
     lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }); if (sl) sl.invoiced = (Number(sl.invoiced) || 0) + l.qty; });
     so.status = so.lines.every(function (l) { return soRemaining(l) <= 0 && soToInvoice(l) <= 0; }) ? 'invoiced' : 'partial';
     log(db, 'إصدار فاتورة', so.no + ' → ' + inv.no + ' (' + docTotal(inv) + ')');
-    inv.autoPayId = (autoSettle(db, inv) || {}).id || '';
+    var st2 = autoSettle(db, inv) || {};
+    inv.autoPayId = (st2.ok && st2.ok.id) || '';
+    if (st2.error) { inv.settleError = st2.error; log(db, 'تحصيل تلقائي مرفوض', inv.no + ' — ' + st2.error); }
+    if (st2.note) inv.settleNote = st2.note;
     return { ok: inv };
   }
   /* تحصيل أكبر من المديونية بيحوّل العميل لرصيد داين ليه عندنا. ممنوع يعدّي
@@ -3956,8 +3978,8 @@ var ROLES = (function () {
   'use strict';
 
   /* ---------- الأدوار ---------- */
-  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee', VIEWER: 'viewer' };
-  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف', viewer: 'قراءة فقط' };
+  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee', STORE: 'store', VIEWER: 'viewer' };
+  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف', store: 'أمين مخزن', viewer: 'قراءة فقط' };
 
   /* ---------- الحركات ---------- */
   var ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
@@ -4051,6 +4073,17 @@ var ROLES = (function () {
        ده قرار الكابتن بنفسه. الحاجة الوحيدة المالك بس هي مسح كل بيانات الشركة
        والاسترجاع وكود الاسترجاع والمزامنة، ودي حراس على العمليات نفسها في app.js. */
     accountant: { '*': ALL_ACTIONS },
+
+    /* أمين المخزن: بيشوف المخزون والمنتجات والحركات والتالف والتحويلات —
+       ده شغله اليومي. مابيلمسش مبيعات ولا مشتريات ولا أي مستند مالي. */
+    store: {
+      item: ['view'],
+      damage: ['view', 'add'],
+      transfer: ['view'],
+      production: ['view'],
+      grn: ['view'],
+      delivery: ['view']
+    },
 
     /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم).
        مفيش تعديل ولا مسح ولا اعتماد، ومفيش أي مستند مالي. */
@@ -4256,7 +4289,7 @@ var ROLES = (function () {
   var SUGGESTED_LEGACY_MAP = {
     admin: 'admin',
     accountant: 'accountant',
-    store: 'employee',
+    store: 'store',
     sales: 'employee',
     dataentry: 'employee',
     viewer: 'viewer',
@@ -6711,11 +6744,13 @@ if (typeof module !== 'undefined') module.exports = CLOUDBK;
         });
         if (!auto.length) {
           var anyRev = (db.docs || []).filter(function (x) { return x.sourceId === d.id && x.auto; });
-          bad.push({ doc: d.no, note: anyRev.length ? 'التحصيل/الدفعة التلقائية اتعكست' : 'مفيش تحصيل/دفعة تلقائية للفاتورة النقدية', kind: d.kind });
+          var why = anyRev.length ? 'التحصيل/الدفعة التلقائية اتعكست'
+            : (d.settleError ? ('التحصيل التلقائي مرفوض: ' + d.settleError) : 'مفيش تحصيل/دفعة تلقائية للفاتورة النقدية');
+          bad.push({ doc: d.no, note: why, kind: d.kind });
         }
       });
       add('cashauto', 'كل فاتورة نقدية معاها مستند تلقائي غير معكوس', bad.length === 0,
-        bad.length ? (bad.length + ' مستند ناقصه التحصيل التلقائي') : 'كل المستندات النقدية ليها تحصيل/دفعة تلقائية', bad);
+        bad.length ? (bad.length + ' مستند ناقصه التحصيل التلقائي (السبب مكتوب في الملاحظات)') : 'كل المستندات النقدية ليها تحصيل/دفعة تلقائية', bad);
     })();
 
     var failed = checks.filter(function (c) { return !c.ok; }).length;
@@ -7112,7 +7147,7 @@ var PERM = (function () {
   var MAP = {
     admin: 'admin',
     accountant: 'accountant',
-    store: 'employee',
+    store: 'store',
     sales: 'employee',
     dataentry: 'employee',
     employee: 'employee',
@@ -7173,7 +7208,7 @@ var PERM = (function () {
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */
   var PROFIT_SCREENS = ['#/finance', '#/truecost', '#/ghoneimShare', '#/partnerCalc', '#/partnerAcc', '#/insights', '#/prodreports', '#/reports'];
-  var ADMIN_SCREENS = ['#/users', '#/roles', '#/companies'];
+  var ADMIN_SCREENS = ['#/users', '#/roles', '#/companies', '#/settings', '#/group'];
   /* كل شاشة مربوطة بالمستند اللي بتعرضه: لو الدور مابيشوفش المستند، الشاشة مقفولة.
      ده اللي بيمنع الموظف من سعر الشراء ومتوسط التكلفة وقيمة المخزون. */
   var SCREEN_ENTITY = {
@@ -8927,7 +8962,14 @@ var GM_XLSX = (function () {
     formModal(ttl, fields, kind === 'invoice' ? 'إصدار الفاتورة' : 'تأكيد', function (data) {
       var qtys = {};
       rows.forEach(function (r) { qtys[r.l.id] = Number(data['q_' + r.l.id]); });
-      if (kind === 'receive') { var g = act(function () { return GM.receivePO(db, id, qtys); }); if (g && !g.error) toast('استلام ' + g.no + ' — ' + GM.money(GM.docTotal(g))); }
+      if (kind === 'receive') {
+        var g = act(function () { return GM.receivePO(db, id, qtys); });
+        if (g && !g.error) {
+          /* فشل الدفعة التلقائية مايعديش في صمت: بيتقال للمستخدم في نفس اللحظة */
+          var gw = g.settleError ? (' — تنبيه: الدفعة التلقائية مرفوضة: ' + g.settleError) : (g.settleNote ? (' — ' + g.settleNote) : '');
+          toast('استلام ' + g.no + ' — ' + GM.money(GM.docTotal(g)) + gw, !!g.settleError);
+        }
+      }
       else if (kind === 'deliver') { var r2 = act(function () { return GM.deliverSO(db, id, qtys); }); if (r2 && r2.ok) toast('تسليم ' + r2.ok.no); }
       else {
         /* فاتورة ضريبية نظامية = بيانات الضريبة كاملة. ساعتها رقم المشتري الضريبي إلزامي.
@@ -8949,7 +8991,8 @@ var GM_XLSX = (function () {
           }
         } catch (eL) { }
         if (r3 && r3.ok) {
-          toast('فاتورة ' + r3.ok.no + ' — ' + GM.money(GM.docTotal(r3.ok)));
+          var iw = r3.ok.settleError ? (' — تنبيه: التحصيل التلقائي مرفوض: ' + r3.ok.settleError) : (r3.ok.settleNote ? (' — ' + r3.ok.settleNote) : '');
+          toast('فاتورة ' + r3.ok.no + ' — ' + GM.money(GM.docTotal(r3.ok)) + iw, !!r3.ok.settleError);
           waQueue('invoice', r3.ok.partnerId, { name: partner(r3.ok.partnerId).name, no: r3.ok.no, date: r3.ok.date, total: GM.money(GM.docTotal(r3.ok)) });
         }
       }
@@ -13664,7 +13707,7 @@ var GM_XLSX = (function () {
       var addBtns = [['[data-act="expense"]', 'expense'], ['[data-act="receipt"]', 'collection'], ['[data-act="payment"]', 'supplierPayment'],
         ['[data-act="newItem"]', 'item'], ['[data-act="newItemC"]', 'item'], ['[data-act="newPartner"]', 'partner'],
         ['[data-act="newQuote"]', 'salesOrder'], ['[data-act="newReturn"]', 'return'], ['[data-act="newTransfer"]', 'item'],
-        ['[data-act="newStocktake"]', 'item'], ['[data-act="newDamage"]', 'item'], ['[data-collect]', 'collection'],
+        ['[data-act="newStocktake"]', 'item'], ['[data-act="newDamage"]', 'damage'], ['[data-collect]', 'collection'],
         ['[data-act="newAcc"]', 'collection'], ['[data-act="newWh"]', 'item'], ['[data-act="newAsset"]', 'expense'],
         ['[data-edit-item]', 'item'], ['[data-edit-partner]', 'partner']];
       addBtns.forEach(function (pr) {

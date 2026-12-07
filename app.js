@@ -1582,7 +1582,14 @@ var GM_XLSX = (function () {
     formModal(ttl, fields, kind === 'invoice' ? 'إصدار الفاتورة' : 'تأكيد', function (data) {
       var qtys = {};
       rows.forEach(function (r) { qtys[r.l.id] = Number(data['q_' + r.l.id]); });
-      if (kind === 'receive') { var g = act(function () { return GM.receivePO(db, id, qtys); }); if (g && !g.error) toast('استلام ' + g.no + ' — ' + GM.money(GM.docTotal(g))); }
+      if (kind === 'receive') {
+        var g = act(function () { return GM.receivePO(db, id, qtys); });
+        if (g && !g.error) {
+          /* فشل الدفعة التلقائية مايعديش في صمت: بيتقال للمستخدم في نفس اللحظة */
+          var gw = g.settleError ? (' — تنبيه: الدفعة التلقائية مرفوضة: ' + g.settleError) : (g.settleNote ? (' — ' + g.settleNote) : '');
+          toast('استلام ' + g.no + ' — ' + GM.money(GM.docTotal(g)) + gw, !!g.settleError);
+        }
+      }
       else if (kind === 'deliver') { var r2 = act(function () { return GM.deliverSO(db, id, qtys); }); if (r2 && r2.ok) toast('تسليم ' + r2.ok.no); }
       else {
         /* فاتورة ضريبية نظامية = بيانات الضريبة كاملة. ساعتها رقم المشتري الضريبي إلزامي.
@@ -1604,7 +1611,8 @@ var GM_XLSX = (function () {
           }
         } catch (eL) { }
         if (r3 && r3.ok) {
-          toast('فاتورة ' + r3.ok.no + ' — ' + GM.money(GM.docTotal(r3.ok)));
+          var iw = r3.ok.settleError ? (' — تنبيه: التحصيل التلقائي مرفوض: ' + r3.ok.settleError) : (r3.ok.settleNote ? (' — ' + r3.ok.settleNote) : '');
+          toast('فاتورة ' + r3.ok.no + ' — ' + GM.money(GM.docTotal(r3.ok)) + iw, !!r3.ok.settleError);
           waQueue('invoice', r3.ok.partnerId, { name: partner(r3.ok.partnerId).name, no: r3.ok.no, date: r3.ok.date, total: GM.money(GM.docTotal(r3.ok)) });
         }
       }
@@ -6319,7 +6327,7 @@ var GM_XLSX = (function () {
       var addBtns = [['[data-act="expense"]', 'expense'], ['[data-act="receipt"]', 'collection'], ['[data-act="payment"]', 'supplierPayment'],
         ['[data-act="newItem"]', 'item'], ['[data-act="newItemC"]', 'item'], ['[data-act="newPartner"]', 'partner'],
         ['[data-act="newQuote"]', 'salesOrder'], ['[data-act="newReturn"]', 'return'], ['[data-act="newTransfer"]', 'item'],
-        ['[data-act="newStocktake"]', 'item'], ['[data-act="newDamage"]', 'item'], ['[data-collect]', 'collection'],
+        ['[data-act="newStocktake"]', 'item'], ['[data-act="newDamage"]', 'damage'], ['[data-collect]', 'collection'],
         ['[data-act="newAcc"]', 'collection'], ['[data-act="newWh"]', 'item'], ['[data-act="newAsset"]', 'expense'],
         ['[data-edit-item]', 'item'], ['[data-edit-partner]', 'partner']];
       addBtns.forEach(function (pr) {

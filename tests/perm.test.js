@@ -11,7 +11,7 @@ console.log('1) تحويل أدوار البرنامج للثلاثة');
 {
   ok(PERM.canon('admin') === 'admin', 'المدير → admin');
   ok(PERM.canon('accountant') === 'accountant', 'المحاسب → accountant');
-  ok(PERM.canon('store') === 'employee', 'المخزن → employee');
+  ok(PERM.canon('store') === 'store', 'المخزن → أمين مخزن');
   ok(PERM.canon('dataentry') === 'employee', 'إدخال بيانات → employee');
   ok(PERM.canon('viewer') === 'viewer', 'قراءة فقط → viewer', PERM.canon('viewer'));
   ok(PERM.canon('partner') === 'viewer', 'الشريك → viewer', PERM.canon('partner'));
@@ -91,7 +91,7 @@ console.log('3د) ممنوع أي دور قديم غير admin/accountant يتح
   const legacy = Object.keys(PERM.ROLE_MAP).filter(k => full.indexOf(k) < 0);
   const bad = legacy.filter(k => full.indexOf(PERM.canon(k)) >= 0);
   ok(bad.length === 0, 'مفيش دور قديم بيتحول لمدير أو محاسب', bad.join(','));
-  ok(PERM.canon('store') === 'employee' && PERM.canon('sales') === 'employee' && PERM.canon('dataentry') === 'employee', 'المخزن/المبيعات/الإدخال → موظف');
+  ok(PERM.canon('store') === 'store' && PERM.canon('sales') === 'employee' && PERM.canon('dataentry') === 'employee', 'المخزن دور لوحده، المبيعات/الإدخال → موظف');
 }
 
 console.log('4) شاشات الأرباح');

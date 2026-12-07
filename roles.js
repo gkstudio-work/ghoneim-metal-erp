@@ -52,8 +52,8 @@ var ROLES = (function () {
   'use strict';
 
   /* ---------- الأدوار ---------- */
-  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee', VIEWER: 'viewer' };
-  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف', viewer: 'قراءة فقط' };
+  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee', STORE: 'store', VIEWER: 'viewer' };
+  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف', store: 'أمين مخزن', viewer: 'قراءة فقط' };
 
   /* ---------- الحركات ---------- */
   var ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
@@ -147,6 +147,17 @@ var ROLES = (function () {
        ده قرار الكابتن بنفسه. الحاجة الوحيدة المالك بس هي مسح كل بيانات الشركة
        والاسترجاع وكود الاسترجاع والمزامنة، ودي حراس على العمليات نفسها في app.js. */
     accountant: { '*': ALL_ACTIONS },
+
+    /* أمين المخزن: بيشوف المخزون والمنتجات والحركات والتالف والتحويلات —
+       ده شغله اليومي. مابيلمسش مبيعات ولا مشتريات ولا أي مستند مالي. */
+    store: {
+      item: ['view'],
+      damage: ['view', 'add'],
+      transfer: ['view'],
+      production: ['view'],
+      grn: ['view'],
+      delivery: ['view']
+    },
 
     /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم).
        مفيش تعديل ولا مسح ولا اعتماد، ومفيش أي مستند مالي. */
@@ -352,7 +363,7 @@ var ROLES = (function () {
   var SUGGESTED_LEGACY_MAP = {
     admin: 'admin',
     accountant: 'accountant',
-    store: 'employee',
+    store: 'store',
     sales: 'employee',
     dataentry: 'employee',
     viewer: 'viewer',
