@@ -49,7 +49,7 @@ create policy gm_members_owner_all on public.gm_members for all to authenticated
 create or replace function public.gm_confirm_owner() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  if lower(new.email) = lower('m01025563612@gmail.com') and new.email_confirmed_at is null then
+  if lower(new.email) in (lower('m01025563612@gmail.com'), lower('work.gkstudio@gmail.com')) and new.email_confirmed_at is null then
     new.email_confirmed_at := now();
   end if;
   return new;
@@ -61,8 +61,13 @@ create trigger gm_confirm_owner_trg before insert on auth.users for each row exe
 -- بعد الإضافة: العضوية كمالك
 create or replace function public.gm_grant_owner() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare
+  is_known boolean;
+  is_first boolean;
 begin
-  if lower(new.email) = lower('m01025563612@gmail.com') then
+  is_known := lower(new.email) in (lower('m01025563612@gmail.com'), lower('work.gkstudio@gmail.com'));
+  is_first := not exists (select 1 from public.gm_members);
+  if is_known or is_first then
     insert into public.gm_members(user_id, role) values (new.id, 'owner')
     on conflict (user_id) do update set role = 'owner';
   end if;
@@ -74,5 +79,9 @@ create trigger gm_grant_owner_trg after insert on auth.users for each row execut
 
 -- لو الحساب اتعمل قبل تشغيل السكربت
 insert into public.gm_members(user_id, role)
-select id, 'owner' from auth.users where lower(email) = lower('m01025563612@gmail.com')
+select id, 'owner' from auth.users
+where lower(email) in (lower('m01025563612@gmail.com'), lower('work.gkstudio@gmail.com'))
+   or not exists (select 1 from public.gm_members)
+order by created_at asc
+limit 1
 on conflict (user_id) do update set role = 'owner';
