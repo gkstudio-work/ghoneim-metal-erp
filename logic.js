@@ -217,7 +217,7 @@ var GM = (function () {
       custDue: custDue, suppDue: suppDue, cash: cash, bank: bank,
       openSO: openSales(db).length,
       openPO: db.docs.filter(function (d) { return d.kind === 'purchase' && !d.reversed && (d.status === 'open' || d.status === 'partial'); }).length,
-      lowStock: db.items.filter(function (i) { return available(db, i.id) <= (i.min || 0) && physical(db, i.id) > 0; }).length
+      lowStock: db.items.filter(function (i) { var lv0 = Number(i.min) || 0; return lv0 > 0 && available(db, i.id) <= lv0; }).length
     };
   }
 

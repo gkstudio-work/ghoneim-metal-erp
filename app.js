@@ -304,6 +304,30 @@ var GM_XLSX = (function () {
     (c.assets || []).forEach(function (a) { a.cost = 0; });
     return c;
   }
+  /* نسخة حساب من غير أسعار بتتولد من دفتر الشركة نفسه كل مرة الدفتر بيتحفظ، وكل مرة
+     الموظف بيدخل. الأرقام (الرصيد والمتاح) بتبقى لحظة الحفظ، والأسعار منزوعة.
+     شغله هو اللي لسه ماوصلش لدفتر الشركة بيتحفظ: مستنداته بتتضم على النسخة الجديدة. */
+  function refreshNoPriceCopies(src) {
+    if (!src) return;
+    var us = usersEnsure() || [];
+    us.forEach(function (u) {
+      if (!noPriceUser(u)) return;
+      var k = baseKey() + ':np:' + u.id, own = null;
+      try { var raw = localStorage.getItem(k); if (raw) { var d = JSON.parse(raw); if (d && d.v === 1) own = d; } } catch (e) { own = null; }
+      var copy = sanitize(src);
+      if (own) {
+        var have = {};
+        (src.docs || []).forEach(function (x) { have[x.id] = 1; });
+        (own.docs || []).forEach(function (x) {
+          if (!have[x.id]) {
+            var one = sanitize({ items: [], docs: [x], assets: [] });
+            copy.docs.push(one.docs[0]);
+          }
+        });
+      }
+      try { localStorage.setItem(k, JSON.stringify(copy)); } catch (e) { }
+    });
+  }
   /* الدور الحقيقي للمستخدم في الشركة المفتوحة. SESSION مالوش role، فبنقراه من سجل المستخدمين.
      ده كان سبب إن حساب بدون أسعار كان بيكتب نسخته المنزوعة على دفتر الشركة نفسه. */
   function roleKeyOf(u) {
@@ -333,6 +357,7 @@ var GM_XLSX = (function () {
         return;
       }
       localStorage.setItem(baseKey(), JSON.stringify(db));
+      refreshNoPriceCopies(db);
     } catch (e) { toast('تعذر الحفظ على الجهاز'); }
   }
   function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); }
@@ -1258,7 +1283,7 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>البيانات</h3></div>' +
       '<p class="muted">البيانات محفوظة على هذا الجهاز في هذا المتصفح، وكل شركة ليها نسخة لوحدها. اعمل نسخة احتياطية بانتظام.</p>' +
       '<div class="kv"><span>الشركة المفتوحة</span><b>' + esc(coName(coActive()) || '—') + '</b></div>' +
-      '<div class="qa wrap" style="margin-bottom:6px"><button class="btn" data-go="#/companies">الشركات</button></div>' +
+      '<div class="qa wrap" style="margin-bottom:6px"><button class="btn" data-go="#/group">المجموعة</button><button class="btn" data-go="#/companies">الشركات</button></div>' +
       '<div class="qa wrap"><button class="btn primary" data-act="backup">تنزيل نسخة احتياطية</button>' +
       '<button class="btn" data-act="wbExport">تنزيل ملف إكسل (نسخة من البرنامج)</button>' +
       '<label class="btn">استرجاع نسخة<input type="file" id="restoreFile" accept="application/json" hidden></label>' +
@@ -1594,6 +1619,7 @@ var GM_XLSX = (function () {
   var ROUTE_ROLES = {
     '#/': ['admin', 'accountant', 'store', 'sales', 'viewer', 'dataentry'],
     '#/companies': ['admin'],
+    '#/group': ['admin'],
     '#/items': ['admin', 'store', 'sales', 'accountant', 'dataentry'],
     '#/consumables': ['admin', 'store', 'dataentry'],
     '#/stock': ['admin', 'store'],
@@ -1637,7 +1663,7 @@ var GM_XLSX = (function () {
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies','#/group'];
   var ROLES_KEY = 'gm_roles';
   function makeDefaultRoles() {
     var base = {
@@ -1692,6 +1718,7 @@ var GM_XLSX = (function () {
     if (isOwner()) return 3;
     if (OWNER_ONLY[h]) return 0;
     if (h === '#/companies') return myCompanies().length > 1 ? 1 : 0;
+    if (h === '#/group') return myCompanies().length > 1 ? 1 : 0;
     var c = ensureRoles(db)[role()];
     return Number(roleLevels(c)[h] || 0);
   }
@@ -1737,6 +1764,7 @@ var GM_XLSX = (function () {
         db = load();
       }
       if (hidePrices()) {
+        refreshNoPriceCopies(db);
         var ownKey = localKeyFor(u), own = null, okOwn = false;
         try { own = localStorage.getItem(ownKey); } catch (e) { own = null; }
         if (own) { try { var dd0 = JSON.parse(own); if (dd0 && dd0.v === 1) { db = dd0; okOwn = true; } } catch (e) { } }
@@ -1751,7 +1779,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -2304,9 +2332,88 @@ var GM_XLSX = (function () {
       '<input id="grpName" value="' + esc((db.meta && db.meta.group) || '') + '" placeholder="اكتب اسم المجموعة"></label>' +
       '<button class="btn primary sm" data-act="saveGroup">حفظ اسم المجموعة</button></div></div>' +
       '<div class="page-head"><div><h1>الشركات</h1><p class="muted">كل شركة دفترها لوحده: خزنتها ومخزنها وأصنافها وعملاءها وتقاريرها. الأرقام تحت كل شركة بتاعتها لوحدها، ومفيش جمع بين شركتين.</p></div>' +
-      '<div class="qa">' + (isOwner() ? '<button class="btn primary" data-act="coNew">+ شركة جديدة</button>' : '') + '</div></div>' +
+      '<div class="qa">' + (myCompanies().length > 1 ? '<button class="btn" data-go="#/group">شاشة المجموعة</button>' : '') + (isOwner() ? '<button class="btn primary" data-act="coNew">+ شركة جديدة</button>' : '') + '</div></div>' +
       cards +
       '<div class="card"><div class="card-h"><h3>ملاحظة</h3></div><div style="padding:4px 16px 14px"><p class="muted">الشركة المفتوحة بس هي اللي بتتسجل عليها أي حركة. لو عايز تشتغل في التانية، دوس «افتح» جنبها. الاسم اللي فوق في كل شاشة وفي كل طباعة هو اسم الشركة المفتوحة.</p></div></div>';
+  };
+
+  /* ---------- شاشة المجموعة: فوق كل الشركات ---------- */
+  R.group = function () {
+    var a = myCompanies(), act = coActive(), hp = hidePrices();
+    var rows = a.map(function (c) {
+      var live = c.id === act;
+      var b = live ? db : readBook(c.id);
+      if (!b) return { c: c, live: live, bad: true };
+      var k = GM.kpis(b, (b.meta && b.meta.startDate) || GM.today(), '9999-12-31');
+      var pr = GM.coProfit(b);
+      var rev = pr.revenue || 0;
+      return { c: c, live: live, sales: k.sales, profit: pr.profit, rev: rev, cogs: pr.cogs || 0, exp: pr.expenses || 0,
+        margin: rev > 0 ? (pr.profit / rev * 100) : null, cash: k.cash + k.bank, due: k.custDue, stock: k.stock, docs: (b.docs || []).length };
+    });
+    var good = rows.filter(function (r) { return !r.bad && !hp; });
+    var ranked = good.slice().sort(function (x, y) { return y.profit - x.profit; });
+    var best = ranked[0], worst = ranked[ranked.length - 1];
+    var winners = ranked.filter(function (r) { return r.profit > 0; });
+    var losers = ranked.filter(function (r) { return r.profit < 0; });
+    var tot = good.reduce(function (s, r) { return { sales: s.sales + r.sales, profit: s.profit + r.profit, cash: s.cash + r.cash, due: s.due + r.due, stock: s.stock + r.stock }; }, { sales: 0, profit: 0, cash: 0, due: 0, stock: 0 });
+
+    var verdict = '';
+    if (hp) verdict = '<p class="muted">الأرقام مخفية لحسابك.</p>';
+    else if (!ranked.length) verdict = '<p class="muted">مفيش شركة فيها أرقام لسه، فمفيش مين كسبان ومين خسران.</p>';
+    else if (ranked.length === 1) verdict = '<p class="muted">فيه شركة واحدة بس مسجّلة: <b>' + esc(best.c.name) + '</b> — ربحها حتى الآن ' + GM.fmt(best.profit) + ' ج.م. مفيش مقارنة لسه.</p>';
+    else {
+      var lines = [];
+      if (winners.length) {
+        lines.push('اللي بيكسب: ' + winners.map(function (r) { return '<b>' + esc(r.c.name) + '</b> ' + GM.fmt(r.profit) + ' ج.م'; }).join('، '));
+      }
+      if (losers.length) {
+        lines.push('اللي خسران: ' + losers.map(function (r) { return '<b>' + esc(r.c.name) + '</b> ' + GM.fmt(r.profit) + ' ج.م'; }).join('، '));
+      }
+      if (!winners.length && !losers.length) lines.push('كل الشركات على الصفر لحد الآن: مفيش ربح ولا خسارة.');
+      else if (!winners.length) lines.push('مفيش شركة رابحة لحد الآن.');
+      else if (!losers.length) lines.push('مفيش شركة خسرانة.');
+      if (winners.length > 1) lines.push('الأعلى ربحًا: <b>' + esc(best.c.name) + '</b>' + (best.margin == null ? '' : ' (هامش ' + GM.fmt(best.margin) + '%)'));
+      verdict = lines.map(function (t) { return '<p style="margin:0 0 6px">' + t + '</p>'; }).join('');
+    }
+
+    var kpi = function (label, val, cls, unit) {
+      return '<div class="kpi ' + (cls || '') + '"><span>' + label + '</span><b>' + val + '</b><i>' + (unit == null ? 'ج.م' : unit) + '</i></div>';
+    };
+    var cards = rows.map(function (r) {
+      var head = '<div class="card-h"><h3>' + esc(r.c.name) +
+        (r.live ? ' <span class="pill">مفتوحة</span>' : '') +
+        (ranked.length > 1 && !hp && r.profit > 0 && r.profit === best.profit ? ' <span class="pill ok">الأعلى ربحًا</span>' : '') +
+        (ranked.length > 1 && !hp && r.profit < 0 ? ' <span class="pill bad">خسرانة</span>' : '') + '</h3>' +
+        '<div class="qa">' + (r.live ? '' : '<button class="btn primary sm" data-co-open="' + r.c.id + '">افتح</button>') + '</div></div>';
+      if (r.bad) return '<div class="card">' + head + '<div style="padding:12px 16px"><p class="muted" style="color:#c0392b">مقدرتش أقرا دفتر الشركة دي على الجهاز. متلمسش حاجة وقول للمحاسب.</p></div></div>';
+      if (hp) return '<div class="card">' + head + '<div style="padding:12px 16px"><p class="muted">الأرقام مخفية لحسابك.</p></div></div>';
+      return '<div class="card">' + head + '<div style="padding:12px 16px">' +
+        '<div class="kpis small" style="margin:0">' +
+        kpi('المبيعات', GM.fmt(r.sales), 'blue') +
+        kpi('الربح حتى الآن', GM.fmt(r.profit), r.profit < 0 ? 'red' : 'green') +
+        kpi('الهامش', r.margin == null ? '—' : GM.fmt(r.margin), '', '%') +
+        kpi('كاش وبنوك', GM.fmt(r.cash), 'green') +
+        kpi('مستحق على العملاء', GM.fmt(r.due), '') +
+        kpi('قيمة المخزون (FIFO)', GM.fmt(r.stock), '') +
+        '</div>' +
+        '<p class="muted" style="font-size:11.5px;margin:10px 0 0;line-height:1.7">الربح = المبيعات المفوترة ' + GM.fmt(r.rev) + ' − تكلفة البضاعة المبيعة ' + GM.fmt(r.cogs) + ' − المصروفات ' + GM.fmt(r.exp) + '<br>مستندات الشركة: ' + r.docs + '</p>' +
+        '</div></div>';
+    }).join('');
+
+    return '<div class="page-head"><div><h1>' + esc((db.meta && db.meta.group) || 'المجموعة') + '</h1>' +
+      '<p class="muted">شاشة واحدة فوق كل الشركات: كل شركة بأرقامها لوحدها، ومين كسبان ومين خسران. الجمع اللي تحت موجود هنا بس — جوه أي شركة مش هتلاقي جمع بين شركتين.</p></div>' +
+      '<div class="qa"><button class="btn" data-go="#/companies">إدارة الشركات</button></div></div>' +
+      '<div class="card"><div class="card-h"><h3>مين كسبان ومين خسران</h3></div><div style="padding:4px 16px 14px">' + verdict + '</div></div>' +
+      cards +
+      (hp || !good.length ? '' : '<div class="card" style="border:2px solid #cfd6df"><div class="card-h"><h3>إجمالي المجموعة</h3><span class="muted" style="font-size:12px">جمع بين الشركات — هنا بس</span></div>' +
+        '<div style="padding:12px 16px"><div class="kpis small" style="margin:0">' +
+        kpi('المبيعات', GM.fmt(tot.sales), 'blue') +
+        kpi('الربح', GM.fmt(tot.profit), tot.profit < 0 ? 'red' : 'green') +
+        kpi('كاش وبنوك', GM.fmt(tot.cash), 'green') +
+        kpi('مستحق على العملاء', GM.fmt(tot.due), '') +
+        kpi('قيمة المخزون (FIFO)', GM.fmt(tot.stock), '') +
+        '</div></div></div>') +
+      '<div class="card"><div class="card-h"><h3>ملاحظة</h3></div><div style="padding:4px 16px 14px"><p class="muted">دوس «افتح» جنب أي شركة تفتحها على طول. اللي بتفتحه هو اللي بيتسجل عليه أي حركة، واسمه هو اللي بيطلع في كل شاشة وكل طباعة. الأرقام هنا بتتحسب من دفاتر الشركات وقت فتح الشاشة، مش من صورة قديمة.</p></div></div>';
   };
 
   /* ---------- router ---------- */
@@ -2321,7 +2428,7 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies };
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -2334,13 +2441,13 @@ var GM_XLSX = (function () {
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
     { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
-    { g: 'النظام', items: [{ h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
+    { g: 'النظام', items: [{ h: '#/group', t: 'المجموعة' }, { h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
   ];
   function drawNav() {
     var cur = location.hash || '#/';
     var sb = $('#navSide');
     sb.innerHTML = NAV.map(function (grp) {
-      var items = grp.items.filter(function (i) { if (i.h === '#/companies' && myCompanies().length < 2 && !isOwner()) return false; return allowed(i.h); });
+      var items = grp.items.filter(function (i) { if ((i.h === '#/companies' || i.h === '#/group') && myCompanies().length < 2 && !isOwner()) return false; return allowed(i.h); });
       if (!items.length) return '';
       return '<div class="ng"><span>' + grp.g + '</span>' + items.map(function (i) {
         return '<a href="' + i.h + '" class="' + (cur === i.h ? 'on' : '') + '">' + i.t + '</a>';
@@ -2380,7 +2487,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/roles': 'الصلاحيات' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
@@ -3501,7 +3608,11 @@ var GM_XLSX = (function () {
         confirmBox('خروج', 'هترجع لشاشة الدخول. مفيش أي بيانات بتتمسح.', 'خروج', function () {
           SESSION = null;
           try { localStorage.removeItem('gm_session'); } catch (e) { }
-          location.reload();
+          GM.setActor('');
+          db = load();
+          PC = null; GS = null; PA = null;
+          syncOutBtn();
+          if (!document.querySelector('.login')) loginScreen();
         });
       };
     } else { outBtn.style.display = 'none'; }
