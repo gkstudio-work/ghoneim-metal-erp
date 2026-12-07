@@ -739,6 +739,99 @@ var GM = (function () {
       pct: pct, base: base, autoBase: autoBase, manual: manual, amount: amount, loss: d.gross < 0, steps: steps };
   }
 
+  /* ---------- حساب الشريك: رأس المال والربح المستحق والمسحوب — بره حسابات الشركة ---------- */
+  function accBalances(acc) {
+    var b = { capital: 0, profit: 0, withdrawn: 0 };
+    (acc.entries || []).forEach(function (e) {
+      b.capital = r2(b.capital + (Number(e.capitalDelta) || 0));
+      b.profit = r2(b.profit + (Number(e.profitDelta) || 0));
+      b.withdrawn = r2(b.withdrawn + (Number(e.withdrawnDelta) || 0));
+    });
+    b.remaining = r2(b.capital + b.profit);
+    return b;
+  }
+  function accAddEntry(acc, e) {
+    var b = accBalances(acc);
+    var capD = r2(Number(e.capitalDelta) || 0), proD = r2(Number(e.profitDelta) || 0), wdD = r2(Number(e.withdrawnDelta) || 0);
+    var entry = { id: uid('pe'), ts: new Date().toISOString(), date: e.date || today(), type: e.type,
+      label: e.label || '', amount: r2(Number(e.amount) || 0),
+      capitalDelta: capD, profitDelta: proD, withdrawnDelta: wdD,
+      capitalAfter: r2(b.capital + capD), profitAfter: r2(b.profit + proD), withdrawnAfter: r2(b.withdrawn + wdD),
+      dealId: e.dealId || '', dealNo: e.dealNo || '', note: e.note || '', reversed: false };
+    acc.entries = acc.entries || [];
+    acc.entries.push(entry);
+    return entry;
+  }
+  function partnerAccCreate(db, data) {
+    db.partnerAccs = db.partnerAccs || [];
+    var acc = { id: uid('pa'), name: (data.name || 'شريك').trim(), phone: data.phone || '', note: data.note || '',
+      status: 'open', createdAt: new Date().toISOString(), entries: [], deals: [] };
+    db.partnerAccs.push(acc);
+    var cap = Number(data.capital) || 0;
+    if (cap > 0) accAddEntry(acc, { date: data.date, type: 'capital-in', label: 'رأس مال داخل', amount: cap, capitalDelta: cap, note: data.note || 'رأس المال' });
+    log(db, 'حساب شريك', acc.name + (cap ? ' — ' + money(cap) : ''));
+    return acc;
+  }
+  function partnerAcc(db, accId) { return (db.partnerAccs || []).find(function (a) { return a.id === accId; }) || null; }
+  function recordPartnerDeal(db, accId, input) {
+    var acc = partnerAcc(db, accId);
+    if (!acc) return { error: 'حساب الشريك مش موجود' };
+    var b = accBalances(acc);
+    if (!(b.capital > 0)) return { error: 'مفيش رأس مال في الحساب — لازم يكون فيه فلوس شغالة الأول' };
+    var i = input || {};
+    var sp = partnerSplit(db, { capital: b.capital, buyPer: i.buyPer, allInPer: i.allInPer, sellPer: i.sellPer,
+      capitalCoversLabour: i.capitalCoversLabour === true, sharePct: i.sharePct, lossPct: i.lossPct });
+    if (!(sp.deal.units > 0)) return { error: 'المبلغ مش كافي يشتري ولا وحدة' };
+    var no = 'PD-' + String((acc.deals || []).length + 1).padStart(5, '0');
+    var deal = { id: uid('pd'), no: no, date: i.date || today(), accId: acc.id,
+      capital: sp.deal.capital, buyPer: sp.deal.buyPer, allInPer: sp.deal.allInPer, sellPer: sp.deal.sellPer,
+      capitalCoversLabour: sp.deal.capitalCoversLabour, sharePct: sp.sharePct, lossPct: sp.lossPct,
+      units: sp.deal.units, purchase: sp.deal.purchase, allIn: sp.deal.allIn, leftover: sp.deal.leftover,
+      revenue: sp.deal.revenue, profit: sp.profit, partnerShare: sp.partnerShare, partnerLoss: sp.partnerLoss };
+    acc.deals = acc.deals || [];
+    acc.deals.push(deal);
+    accAddEntry(acc, { date: deal.date, type: 'deal', label: 'ربح صفقة ' + no, amount: sp.partnerShare,
+      profitDelta: sp.partnerShare, dealId: deal.id, dealNo: no, note: sp.deal.units + ' وحدة × ' + fmt(sp.deal.sellPer) });
+    log(db, 'صفقة شريك', no + ' — نصيبه ' + money(sp.partnerShare));
+    return { ok: deal, entry: acc.entries[acc.entries.length - 1] };
+  }
+  function partnerWithdraw(db, accId, kind, data) {
+    var acc = partnerAcc(db, accId);
+    if (!acc) return { error: 'حساب الشريك مش موجود' };
+    var b = accBalances(acc);
+    var d = (data && data.date) || today();
+    if (kind === 'profit') {
+      if (!(b.profit > 0)) return { error: 'مفيش ربح مستحق يتسحب' };
+      var e1 = accAddEntry(acc, { date: d, type: 'withdraw-profit', label: 'سحب الأرباح', amount: b.profit,
+        profitDelta: -b.profit, withdrawnDelta: b.profit, note: (data && data.note) || 'سحب الربح ورأس المال فاضل' });
+      log(db, 'سحب ربح شريك', acc.name + ' — ' + money(b.profit));
+      return { ok: e1 };
+    }
+    if (kind === 'all') {
+      if (!(b.remaining > 0)) return { error: 'مفيش حاجة تتسحب' };
+      var e2 = accAddEntry(acc, { date: d, type: 'withdraw-all', label: 'سحب كل حاجة', amount: b.remaining,
+        capitalDelta: -b.capital, profitDelta: -b.profit, withdrawnDelta: b.remaining, note: (data && data.note) || 'رأس المال + الربح — الصفقة اتقفلت' });
+      if (!(b.capital - b.capital > 0)) acc.status = 'closed';
+      log(db, 'سحب كل حاجة', acc.name + ' — ' + money(b.remaining));
+      return { ok: e2 };
+    }
+    return { error: 'نوع سحب غير معروف' };
+  }
+  function reverseAccEntry(db, accId, entryId, reason) {
+    var acc = partnerAcc(db, accId);
+    if (!acc) return { error: 'حساب الشريك مش موجود' };
+    var e = (acc.entries || []).find(function (x) { return x.id === entryId; });
+    if (!e) return { error: 'الحركة مش موجودة' };
+    if (e.reversed) return { error: 'معكوسة بالفعل' };
+    e.reversed = true; e.reversedAt = new Date().toISOString();
+    var rev = accAddEntry(acc, { date: today(), type: 'reversal', label: 'عكس: ' + e.label, amount: -e.amount,
+      capitalDelta: -e.capitalDelta, profitDelta: -e.profitDelta, withdrawnDelta: -e.withdrawnDelta,
+      dealId: e.dealId, dealNo: e.dealNo, note: reason || ('عكس حركة ' + e.date) });
+    if (acc.status === 'closed' && accBalances(acc).remaining > 0) acc.status = 'open';
+    log(db, 'عكس حركة شريك', acc.name + ' — ' + e.label);
+    return { ok: rev };
+  }
+
   /* إيراد للشركة: مستند عادي زي أي حركة مالية، بيتعكس ولا بيتمسح */
   function addIncome(db, data) {
     var amt = Number(data.amount) || 0;
@@ -769,7 +862,7 @@ var GM = (function () {
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
-    partnerDeal: partnerDeal, partnerSplit: partnerSplit, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
+    partnerDeal: partnerDeal, partnerSplit: partnerSplit, accBalances: accBalances, partnerAccCreate: partnerAccCreate, partnerAcc: partnerAcc, recordPartnerDeal: recordPartnerDeal, partnerWithdraw: partnerWithdraw, reverseAccEntry: reverseAccEntry, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
     settingsOf: settingsOf, autoSettle: autoSettle, autoDocFor: autoDocFor, collectedFor: collectedFor
   };
 })();

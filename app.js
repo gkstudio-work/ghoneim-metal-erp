@@ -730,6 +730,65 @@
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>التقرير</h3></div><div id="gsOut">' + gsReport() + '</div></div>';
   };
+  /* ---------- حساب الشريك ---------- */
+  var PA = null;
+  function paState() {
+    var st = GM.settingsOf(db);
+    var list = db.partnerAccs || [];
+    if (PA && list.some(function (a) { return a.id === PA; })) return PA;
+    if (st.pa && list.some(function (a) { return a.id === st.pa; })) { PA = st.pa; return PA; }
+    PA = list.length ? list[list.length - 1].id : '';
+    return PA;
+  }
+  function paSet(id) { PA = id; GM.settingsOf(db).pa = id; save(); render(); }
+  function paCur() { var id = paState(); return (db.partnerAccs || []).find(function (a) { return a.id === id; }) || null; }
+  function paTypeLabel(t) {
+    return t === 'capital-in' ? 'رأس مال دخل' : t === 'deal' ? 'ربح صفقة' : t === 'withdraw-profit' ? 'سحب أرباح'
+      : t === 'withdraw-all' ? 'سحب كل حاجة' : t === 'reversal' ? 'عكس حركة' : t;
+  }
+  function paHistory(acc) {
+    var rows = (acc.entries || []).slice().reverse().map(function (e) {
+      return '<tr' + (e.reversed ? ' style="opacity:.55"' : '') + '><td class="mono">' + e.date + '</td>' +
+        '<td>' + paTypeLabel(e.type) + (e.dealNo ? '<div class="muted" style="font-size:10.5px">' + esc(e.dealNo) + '</div>' : '') + (e.reversed ? ' <span class="pill rev">معكوسة</span>' : '') + '</td>' +
+        '<td><b>' + GM.fmt(e.amount) + '</b></td>' +
+        '<td>' + GM.fmt(e.capitalAfter) + '</td><td>' + GM.fmt(e.profitAfter) + '</td><td>' + GM.fmt(e.withdrawnAfter) + '</td>' +
+        '<td class="row-act">' + (e.reversed ? '' : '<button class="btn sm ghost" data-pa-rev="' + e.id + '">عكس</button>') + '</td></tr>';
+    }).join('');
+    return rows ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>التاريخ</th><th>الحركة</th><th>المبلغ</th><th>رأس المال</th><th>الربح</th><th>المسحوب</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<p class="empty">مفيش حركات لسه.</p>';
+  }
+  R.partnerAcc = function () {
+    if (hidePrices()) return '<div class="page-head"><div><h1>حساب الشريك</h1></div></div><div class="card"><p class="empty">الشاشة دي فيها أرقام — للمالك أو المحاسب بس.</p></div>';
+    var list = db.partnerAccs || [];
+    var acc = paCur();
+    var head = '<div class="page-head"><div><h1>حساب الشريك</h1><p class="muted">رأس مال الشريك وأرباحه — بره حسابات الشركة خالص.</p></div>' +
+      '<div class="qa"><button class="btn primary" data-act="paNew">+ شريك</button></div></div>';
+    if (!list.length) return head + '<div class="card"><p class="empty">مفيش حسابات شركاء. اضغط «+ شريك» وتكتب اسمه والمبلغ اللي داخل بيه.</p></div>';
+    var sel = '<div class="card"><div style="padding:12px 16px"><label class="fld" style="margin:0"><span>الشريك</span><select id="paPick">' +
+      list.map(function (a) { return '<option value="' + a.id + '"' + (acc && acc.id === a.id ? ' selected' : '') + '>' + esc(a.name) + (a.status === 'closed' ? ' — مقفول' : '') + '</option>'; }).join('') +
+      '</select></label></div></div>';
+    if (!acc) return head + sel;
+    var b = GM.accBalances(acc);
+    var lastDeal = (acc.deals || [])[(acc.deals || []).length - 1];
+    return head + sel +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 0 10px">' +
+        '<div class="kpi"><span>رأس المال</span><b>' + GM.fmt(b.capital) + '</b></div>' +
+        '<div class="kpi"><span>الربح المستحق</span><b>' + GM.fmt(b.profit) + '</b></div>' +
+        '<div class="kpi"><span>المسحوب</span><b>' + GM.fmt(b.withdrawn) + '</b></div>' +
+        '<div class="kpi"><span>المتبقي</span><b>' + GM.fmt(b.remaining) + '</b></div>' +
+      '</div>' +
+      '<div class="card"><div class="card-h"><h3>الحركة الجديدة</h3></div><div style="padding:0 16px 14px">' +
+        '<div class="qa wrap">' +
+          '<button class="btn primary" data-act="paDeal">سجّل صفقة (يكمّل بفلوسه)</button>' +
+          '<button class="btn" data-act="paProfit">اسحب الأرباح ورأس المال فاضل</button>' +
+          '<button class="btn ghost" data-act="paAll">اسحب كل حاجة واقفل</button>' +
+        '</div>' +
+        '<p class="muted" style="font-size:11.5px;line-height:1.6;margin:8px 0 0">الصفقة بتتحسب بأرقام حاسبة الشريك (سعر الشراء والتكليف الكلي وسعر البيع ونسبته)، وبرأس المال اللي في الحساب' + (lastDeal ? ' — آخر صفقة ' + esc(lastDeal.no) : '') + '.</p>' +
+      '</div></div>' +
+      '<div class="card"><div class="card-h"><h3>الحركات — الأحدث الأول</h3></div>' + paHistory(acc) +
+        '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="paPrint">طباعة كشف الحساب</button>' +
+        '<button class="btn" data-go="#/partnerCalc">‹ حاسبة الشريك</button></div></div>';
+  };
   R.settings = function () {
     return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
       '<div class="card"><div class="card-h"><h3>البيانات</h3></div>' +
@@ -1060,9 +1119,10 @@
     '#/users': ['admin'],
     '#/roles': ['admin'],
     '#/partnerCalc': ['admin', 'accountant'],
-    '#/ghoneimShare': ['admin', 'accountant']
+    '#/ghoneimShare': ['admin', 'accountant'],
+    '#/partnerAcc': ['admin', 'accountant']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc'];
   function ensureRoles(d) {
     if (!d.rolesCfg || typeof d.rolesCfg !== 'object' || !Object.keys(d.rolesCfg).length) {
       var base = {
@@ -1119,7 +1179,7 @@
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -1183,7 +1243,7 @@
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare };
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -1195,7 +1255,7 @@
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }] },
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
-    { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }] },
+    { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
     { g: 'النظام', items: [{ h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
   ];
   function drawNav() {
@@ -1484,6 +1544,38 @@
     var out = $('#pcOut');
     if (out) out.innerHTML = pcReport();
   }
+  function paPrintAcc() {
+    var acc = paCur();
+    if (!acc) { toast('اختار شريك الأول', true); return; }
+    var b = GM.accBalances(acc);
+    var rows = (acc.entries || []).map(function (e) {
+      return '<tr><td>' + e.date + '</td><td>' + paTypeLabel(e.type) + (e.dealNo ? ' (' + esc(e.dealNo) + ')' : '') + (e.reversed ? ' — معكوسة' : '') + '</td><td>' + GM.fmt(e.amount) + '</td><td>' + GM.fmt(e.capitalAfter) + '</td><td>' + GM.fmt(e.profitAfter) + '</td><td>' + GM.fmt(e.withdrawnAfter) + '</td></tr>';
+    }).join('');
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>كشف حساب الشريك — ' + esc(acc.name) + '</p></div><div class="p-meta"><b>' + GM.today() + '</b></div></div>' +
+      '<table class="p-tbl"><thead><tr><th>التاريخ</th><th>الحركة</th><th>المبلغ</th><th>رأس المال</th><th>الربح</th><th>المسحوب</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<div class="p-tot">رأس المال: ' + GM.money(b.capital) + ' — الربح المستحق: ' + GM.money(b.profit) + ' — المسحوب: ' + GM.money(b.withdrawn) + ' — المتبقي: ' + GM.money(b.remaining) + '</div>' +
+      '<p style="font-size:11px;color:#666;margin-top:8px">حساب الشريك بره حسابات الشركة: رأس ماله وأرباحه مش داخلة في الخزنة ولا المخزون ولا تقارير الشركة.</p>';
+    document.body.classList.add('printing');
+    setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
+  }
+  function paDealFlow() {
+    var acc = paCur();
+    if (!acc) { toast('اختار شريك الأول', true); return; }
+    var b = GM.accBalances(acc);
+    if (!(b.capital > 0)) { toast('مفيش رأس مال في الحساب — اسحب أو ضيف الأول', true); return; }
+    var p = pcState();
+    var sp = GM.partnerSplit(db, { capital: b.capital, buyPer: p.buyPer, allInPer: p.allInPer, sellPer: p.sellPer,
+      capitalCoversLabour: p.capitalCoversLabour === true, sharePct: p.sharePct, lossPct: p.lossPct });
+    if (!(sp.deal.units > 0)) { toast('المبلغ مش كافي يشتري ولا وحدة — راجع أسعار حاسبة الشريك', true); return; }
+    var msg = sp.deal.units + ' وحدة × ' + GM.fmt(sp.deal.sellPer) + ' — شراء ' + GM.fmt(sp.deal.purchase) + '، تكليف ' + GM.fmt(sp.deal.allIn) +
+      '، بيع ' + GM.fmt(sp.deal.revenue) + '، ربح ' + GM.fmt(sp.profit) + '، نصيبه ' + GM.fmt(sp.partnerShare) + '. هيتضاف للربح المستحق ورأس المال بيفضل زي ما هو.';
+    confirmBox('تسجيل صفقة للشريك', msg, 'سجّل', function () {
+      var r = GM.recordPartnerDeal(db, acc.id, { buyPer: p.buyPer, allInPer: p.allInPer, sellPer: p.sellPer,
+        capitalCoversLabour: p.capitalCoversLabour === true, sharePct: p.sharePct, lossPct: p.lossPct });
+      if (r.error) { toast(r.error, true); return; }
+      save(); render(); toast('اتسجلت ' + r.ok.no + ' — نصيبه ' + GM.money(r.ok.partnerShare));
+    });
+  }
   function printPartnerCalc() {
     var r = GM.partnerSplit(db, pcState());
     var rows = r.steps.map(function (st, n) {
@@ -1527,6 +1619,7 @@
     if (x && e.target.tagName !== 'SELECT') { pcSetExtra(x, e.target.value, false); }
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'paPick') { paSet(e.target.value); return; }
     var gsKey = e.target.getAttribute && e.target.getAttribute('data-gs');
     if (gsKey) { gsSet(gsKey, e.target.value, true); return; }
     var pcKey = e.target.getAttribute && e.target.getAttribute('data-pc');
@@ -1578,6 +1671,46 @@
     }
     if (e.target.closest('[data-act="pcPrint"]')) { printPartnerCalc(); return; }
     if (e.target.closest('[data-act="gsPrint"]')) { printGhoneimShare(); return; }
+    if (e.target.closest('[data-act="paNew"]')) {
+      formModal('شريك جديد', [{ name: 'name', label: 'اسم الشريك' }, { name: 'phone', label: 'التليفون' }, { name: 'capital', label: 'المبلغ اللي داخل بيه', type: 'number' }], 'حفظ', function (d) {
+        if (!d.name.trim()) { toast('الاسم مطلوب', true); return; }
+        var acc = GM.partnerAccCreate(db, { name: d.name, phone: d.phone, capital: d.capital });
+        save(); PA = acc.id; GM.settingsOf(db).pa = acc.id; save(); render(); toast('اتعمل حساب ' + acc.name);
+      });
+      return;
+    }
+    if (e.target.closest('[data-act="paDeal"]')) { paDealFlow(); return; }
+    if (e.target.closest('[data-act="paProfit"]')) {
+      var accP = paCur(); if (!accP) { toast('اختار شريك الأول', true); return; }
+      var bP = GM.accBalances(accP);
+      if (!(bP.profit > 0)) { toast('مفيش ربح مستحق يتسحب', true); return; }
+      confirmBox('سحب الأرباح', 'هيتسحب ' + GM.money(bP.profit) + ' أرباح، ورأس المال (' + GM.fmt(bP.capital) + ') بيفضل شغال. متأكد؟', 'اسحب', function () {
+        var r = GM.partnerWithdraw(db, accP.id, 'profit', {}); if (r.error) { toast(r.error, true); return; }
+        save(); render(); toast('اتسحب ' + GM.money(bP.profit));
+      });
+      return;
+    }
+    if (e.target.closest('[data-act="paAll"]')) {
+      var accA = paCur(); if (!accA) { toast('اختار شريك الأول', true); return; }
+      var bA = GM.accBalances(accA);
+      if (!(bA.remaining > 0)) { toast('مفيش حاجة تتسحب', true); return; }
+      confirmBox('سحب كل حاجة', 'هيتسحب ' + GM.money(bA.remaining) + ' (رأس مال ' + GM.fmt(bA.capital) + ' + ربح ' + GM.fmt(bA.profit) + ') والحساب يتقفل. متأكد؟', 'اسحب واقفل', function () {
+        var r = GM.partnerWithdraw(db, accA.id, 'all', {}); if (r.error) { toast(r.error, true); return; }
+        save(); render(); toast('اتسحب ' + GM.money(bA.remaining) + ' — الحساب اتقفل');
+      }, true);
+      return;
+    }
+    if (e.target.closest('[data-act="paPrint"]')) { paPrintAcc(); return; }
+    var paRevBtn = e.target.closest('[data-pa-rev]');
+    if (paRevBtn) {
+      var accR = paCur(); if (!accR) return;
+      var eId = paRevBtn.getAttribute('data-pa-rev');
+      confirmBox('عكس حركة', 'الحركة هتتعكس بحركة عكسية والاتنين هيفضلوا في الكشف. متأكد؟', 'اعكس', function (reason) {
+        var r = GM.reverseAccEntry(db, accR.id, eId, reason); if (r.error) { toast(r.error, true); return; }
+        save(); render(); toast('اتعكست');
+      }, true);
+      return;
+    }
     if (e.target.closest('[data-act="gsPost"]')) {
       var gsR = GM.companyShare(db, gsArgs());
       var gsAcc = gsAccount();
