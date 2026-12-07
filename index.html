@@ -2199,7 +2199,7 @@ var GM_XLSX = (function () {
   var SYNC_CFG = { url: 'https://waxggskhblwpkvezeoxk.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndheGdnc2toYmx3cGt2ZXplb3hrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzAyMTAsImV4cCI6MjExMjE0NjIxMH0.LYjIk18LYylwemP-0Ae0Xnywok_CKPdmcfYaskSdpd4' };
   var SYNC_STATE = { ready: false, last: '', applied: 0 };
   function syncStart() {
-    if (!syncOn() || typeof GM_SYNC === 'undefined' || !coActive()) return;
+    if (!syncOn() || typeof GM_SYNC === 'undefined' || !coActive() || hidePrices()) return;
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
     var auth = (saved && saved.token) ? Promise.resolve(saved)
@@ -2220,12 +2220,17 @@ var GM_XLSX = (function () {
       return SYNCX.push().then(function (r1) {
         return SYNCX.pull(db).then(function (r2) {
           SYNC_STATE.applied = r2.applied || 0;
+          SYNC_STATE.last = '';
+          if (location.hash === '#/settings') render();
           if (r2.applied) render();
           return { pushed: r1.pushed || 0, applied: r2.applied || 0 };
         });
       });
       });
-    }).catch(function (e) { SYNC_STATE.last = String((e && e.message) || e); });
+    }).catch(function (e) {
+      SYNC_STATE.last = String((e && e.message) || e);
+      if (location.hash === '#/settings') render();
+    });
   }
   window.addEventListener('online', function () { syncStart(); });
   /* مُعرّف الشركة في قاعدة البيانات: بنقراه من الخريطة المحفوظة، فيشتغل حتى قبل أول اتصال */
@@ -2233,13 +2238,24 @@ var GM_XLSX = (function () {
     try { var m = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); return m[localId] || localId; } catch (e) { return localId; }
   }
   function syncOn() { try { return localStorage.getItem('gm_sync_on') === '1'; } catch (e) { return false; } }
+  function syncSet(on) { try { localStorage.setItem('gm_sync_on', on ? '1' : '0'); } catch (e) { } }
+  var pushTimer = null;
+  function syncPushSoon() {
+    if (!syncOn() || !SYNCX) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(function () {
+      try { SYNCX.push().then(function (r) { if (r && r.ok && location.hash === '#/settings') render(); }, function () { }); } catch (e) { }
+    }, 3000);
+  }
   function syncCapture() {
-    if (!syncOn() || typeof GM_SYNC === 'undefined' || !coActive()) return;
+    /* حساب من غير أسعار مابيرفعش حاجة للسحابة: دفتره هو مش دفتر الشركة */
+    if (!syncOn() || typeof GM_SYNC === 'undefined' || !coActive() || hidePrices()) return;
     try {
       /* نفس مُعرّف الشركة اللي في قاعدة البيانات، مش الـid النصي المحلي */
       var cid = SYNC_STATE.companyId || mappedCoId(coActive());
       if (!SYNCX) SYNCX = GM_SYNC.create({ storage: localStorage, companyId: cid });
       SYNCX.capture(db);
+      syncPushSoon();
     } catch (e) { }
   }
   function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); syncCapture(); }
@@ -2461,6 +2477,21 @@ var GM_XLSX = (function () {
       login: login, signup: signup, sync: sync, queue: queue, boot: boot, markDirty: function () { queue(); } };
   })();
 
+  /* النسخة الاحتياطية السحابية: مفتاح واحد بيشغّلها ويطفّيها. الدفتر الأساسي على الجهاز دايمًا. */
+  function syncCard() {
+    var on = syncOn(), pend = 0;
+    try { pend = JSON.parse(localStorage.getItem('gm_sync_queue:' + (SYNC_STATE.companyId || mappedCoId(coActive()))) || '[]').length; } catch (e) { }
+    var line;
+    if (!on) line = 'البيانات على الجهاز بس. مفيش أي حاجة بتطلع للسحابة.';
+    else if (SYNC_STATE.last) line = 'آخر محاولة فيها مشكلة: ' + esc(SYNC_STATE.last);
+    else if (pend) line = 'مستني يترفع: ' + pend + ' تعديل.';
+    else line = SYNC_STATE.ready ? 'كل التعديلات اترفعت.' : 'جاري التشغيل…';
+    return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3></div>' +
+      '<p class="muted"><span class="pill ' + (on ? (SYNC_STATE.last ? 'rev' : 'ok') : 'warn') + '">' + (on ? 'شغالة' : 'مطفية') + '</span> ' + line + '</p>' +
+      '<p class="muted">السحابة مرآة للاحتياطي بس. الدفتر الأساسي هو اللي على الجهاز، ومفيش رقم بيتحسب من السحابة.</p>' +
+      '<div class="qa wrap"><button class="btn ' + (on ? 'ghost' : 'primary') + '" data-act="syncToggle">' + (on ? 'إيقاف النسخة السحابية' : 'تشغيل النسخة السحابية') + '</button>' +
+      (on ? '<button class="btn" data-act="syncNow">مزامنة دلوقتي</button>' : '') + '</div></div>';
+  }
   function cloudCard() {
     var c = CLOUD.cfg(), st = CLOUD.status(), s = CLOUD.ses();
     var tone = st.s === 'on' ? 'ok' : (st.s === 'err' ? 'rev' : 'warn');
@@ -3180,7 +3211,10 @@ var GM_XLSX = (function () {
       '</div>' +
       payCard() +
       taxCard() +
-      cloudCard() +
+      syncCard() +
+      /* الكارت القديم (قاعدة البيانات الأونلاين) مخفي: بقى ملخبط جنب الكارت الجديد، وطريقة قديمة اتستبدلت.
+         بيتفتح بالكود gmcloud=1 لو احتجناه يوم من الأيام. */
+      (location.search.indexOf('gmcloud=1') >= 0 ? cloudCard() : '') +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
       db.whs.map(function (w) {
         var v = GM.whValue(db, w.id);
@@ -4720,6 +4754,20 @@ var GM_XLSX = (function () {
       setTimeout(function () { URL.revokeObjectURL(u2); }, 2000);
       toast('تم تنزيل ملف الشغل (بدون أي أسعار)');
     }
+    if (a === 'syncToggle') {
+      if (syncOn()) {
+        syncSet(false); render();
+        return toast('اتقفلت. مفيش حاجة بتطلع للسحابة دلوقتي، وبياناتك على الجهاز زي ما هي');
+      }
+      syncSet(true); toast('بنشغّل المزامنة…'); syncStart();
+      setTimeout(function () { if (location.hash === '#/settings') render(); }, 3000);
+      render(); return;
+    }
+    if (a === 'syncNow') {
+      toast('بنجرّب المزامنة…'); syncStart();
+      setTimeout(function () { if (location.hash === '#/settings') render(); }, 3000);
+      return;
+    }
     if (a === 'demo') {
       if (db.items.length || db.docs.length) return toast('البيانات مش فاضية. امسح الأول.', true);
       seedDemo(); save(); render(); toast('تم تحميل بيانات تجريبية');
@@ -5915,8 +5963,12 @@ var GM_XLSX = (function () {
   ensureAllowedRoute();
   /* بيانات تجريبية للتجربة بس: مش بتشتغل غير بالكود الصريح ده، عشان أي لينك متبعتش يفتحها على دفاتر حقيقية */
   if (location.search.indexOf('gmseed=1') >= 0 && !db.items.length && !db.docs.length) { seedDemo(); save(); }
+  /* مفتاح المزامنة من اللينك: gmsync=1 يشغّلها، gmsync=0 يطفّيها في ثانية */
+  if (location.search.indexOf('gmsync=0') >= 0) syncSet(false);
+  if (location.search.indexOf('gmsync=1') >= 0) syncSet(true);
   render();
   CLOUD.boot();
+  if (syncOn()) syncStart();
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('gmseed=1') >= 0 && location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
