@@ -277,6 +277,43 @@ var GM = (function () {
     });
     return b;
   }
+  /* ---------- رصيد افتتاحي ---------- */
+  function openingFor(db, accId) {
+    var found = null;
+    db.docs.forEach(function (d) {
+      if (found || d.reversed || d.kind !== 'opening') return;
+      if ((d.pay || []).some(function (p) { return p.accountId === accId; })) found = d;
+    });
+    return found;
+  }
+  function addOpening(db, data) {
+    var acc = db.accounts.find(function (a) { return a.id === data.accountId; });
+    if (!acc) return { error: 'الحساب مش موجود' };
+    var amt = Number(data.amount) || 0;
+    if (!(amt > 0)) return { error: 'اكتب مبلغ أكبر من صفر' };
+    var ex = openingFor(db, acc.id);
+    if (ex) return { error: 'فيه رصيد افتتاحي مسجل على ' + acc.name + ' (' + ex.no + ') — اعكسه الأول لو عايز تغيّره' };
+    var d = { id: uid('d'), kind: 'opening', no: nextNo(db, 'OB'), date: data.date || today(),
+      pay: [{ accountId: acc.id, amount: amt }], note: data.note || '', status: 'posted' };
+    db.docs.push(d);
+    log(db, 'رصيد افتتاحي', d.no + ' — ' + acc.name + ' ' + amt);
+    return { ok: d };
+  }
+  /* حركات حساب واحد بترتيب التاريخ + الرصيد الجاري */
+  function accountLedger(db, accId) {
+    var rows = [];
+    db.docs.forEach(function (d) {
+      if (d.reversed) return;
+      (d.pay || []).forEach(function (p) {
+        if (p.accountId !== accId) return;
+        rows.push({ date: d.date, no: d.no, kind: d.kind, label: d.note || '', amount: p.amount, docId: d.id });
+      });
+    });
+    rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.no < b.no ? -1 : 1); });
+    var run = 0;
+    rows.forEach(function (r) { run += r.amount; r.balance = run; });
+    return rows;
+  }
   function partnerBalance(db, partnerId) {
     var b = 0;
     db.docs.forEach(function (d) {
@@ -592,6 +629,7 @@ var GM = (function () {
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
     accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis,
+    addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
     addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, reverseDoc: reverseDoc, addMove: addMove,
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
@@ -847,7 +885,7 @@ if (typeof module !== 'undefined') module.exports = GM;
     quotation: { label: 'عرض سعر' }, ret: { label: 'مرتجع' },
     transfer: { label: 'تحويل مخزون' }, stocktake: { label: 'جرد' }, damage: { label: 'تالف' },
     production: { label: 'أمر تشغيل' }, prodorder: { label: 'أمر إنتاج' },
-    acctransfer: { label: 'تحويل بين الحسابات' }
+    acctransfer: { label: 'تحويل بين الحسابات' }, opening: { label: 'رصيد افتتاحي' }
   };
   function statusLabel(d) {
     if (d.reversed) return '<span class="pill rev">معكوس</span>';
@@ -1069,14 +1107,14 @@ if (typeof module !== 'undefined') module.exports = GM;
     }, null);
   };
   R.finance = function () {
-    var moves = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense'].indexOf(d.kind) >= 0; }).slice().reverse();
+    var moves = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'opening'].indexOf(d.kind) >= 0; }).slice().reverse();
     return '<div class="page-head"><div><h1>الخزنة والبنوك</h1></div><div class="qa"><button class="btn primary" data-act="receipt">+ تحصيل</button><button class="btn" data-act="payment">+ دفع</button><button class="btn" data-act="expense">+ مصروف</button></div></div>' +
       '<div class="kpis">' + db.accounts.map(function (a) {
         return '<div class="kpi ' + (a.kind === 'cash' ? 'green' : 'slate') + '"><span>' + esc(a.name) + '</span><b>' + GM.fmt(GM.accountBalance(db, a.id)) + '</b><i>ج.م</i></div>';
       }).join('') + '<div class="kpi"><span>+ حساب</span><b><button class="btn sm" data-act="newAcc">إضافة</button></b></div></div>' +
       '<div class="card"><div class="card-h"><h3>الحركات المالية</h3></div>' + (moves.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>النوع</th><th>التاريخ</th><th>الطرف</th><th>المبلغ</th><th></th></tr></thead><tbody>' +
         moves.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + KIND[d.kind].label + '</td><td>' + d.date + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : (d.note || '—')) + '</td><td><b>' + GM.fmt(GM.docTotal(d)) + '</b></td>' +
+          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + KIND[d.kind].label + '</td><td>' + d.date + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : (d.note || (d.kind === 'opening' ? 'رصيد افتتاحي' : '—'))) + '</td><td><b>' + GM.fmt(docAmount(d)) + '</b></td>' +
             '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش حركات.</p>') + '</div>';
   };
@@ -1085,7 +1123,7 @@ if (typeof module !== 'undefined') module.exports = GM;
     return '<div class="page-head"><div><h1>كل المستندات</h1><p class="muted">' + docs.length + ' مستند</p></div></div>' +
       '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>النوع</th><th>التاريخ</th><th>الطرف</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead><tbody>' +
         docs.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + d.date + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</td><td>' + money2(GM.docTotal(d)) + '</td><td>' + statusLabel(d) + '</td><td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
+          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + d.date + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</td><td>' + money2(docAmount(d)) + '</td><td>' + statusLabel(d) + '</td><td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
             '<button class="btn sm ghost" data-print="' + d.id + '">طباعة</button>' +
             (docEditable(d) ? '<button class="btn sm ghost" data-edit-doc="' + d.id + '">تعديل</button><button class="btn sm ghost" data-del-doc="' + d.id + '">حذف</button>' : '') +
             (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
@@ -1137,6 +1175,17 @@ if (typeof module !== 'undefined') module.exports = GM;
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d) return;
     var hpV = hidePrices();
+    if (d.kind === 'opening') {
+      var accN = (d.pay && d.pay[0]) ? acc(d.pay[0].accountId).name : '—';
+      var obBody = '<div class="doc-meta"><div><span>النوع</span><b>رصيد افتتاحي</b></div><div><span>التاريخ</span><b>' + d.date + '</b></div>' +
+        '<div><span>الحساب</span><b>' + esc(accN) + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div></div>' +
+        '<div class="tot">المبلغ: <b>' + money2(docAmount(d)) + '</b></div>' +
+        (d.note ? '<p class="muted">' + esc(d.note) + '</p>' : '') +
+        '<p class="muted">مستند افتتاحي — بيتعكس زي أي مستند، ومش بيتمسح.</p>';
+      openModal(d.no, obBody, '<button class="btn ghost" data-close>إغلاق</button>' + (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>'), true);
+      if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
+      return;
+    }
     var lines = (d.lines || []).map(function (l) {
       return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.price)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.qty * l.price)) + '</td></tr>';
     }).join('');
@@ -1375,6 +1424,10 @@ if (typeof module !== 'undefined') module.exports = GM;
   function readOnly() { return role() === 'viewer'; }
   function hidePrices() { return role() === 'dataentry'; }
   function money2(n) { return hidePrices() ? '•••' : GM.money(n); }
+  function docAmount(d) {
+    if (d && d.kind === 'opening') return (d.pay || []).reduce(function (s2, p) { return s2 + p.amount; }, 0);
+    return GM.docTotal(d);
+  }
   function loginScreen() {
     var html = '<div class="login"><div class="login-card"><div class="brand" style="border:0;padding-bottom:8px"><div class="logo">GM</div><div><b>غنيم ميتل</b><span>نظام الإدارة</span></div></div>' +
       '<label class="fld"><span>المستخدم</span><select id="lgUser">' + db.users.map(function (u) { return '<option value="' + u.id + '">' + esc(u.name) + ' — ' + esc(db.roles[u.role] || u.role) + '</option>'; }).join('') + '</select></label>' +
@@ -1475,10 +1528,10 @@ if (typeof module !== 'undefined') module.exports = GM;
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset]');
+    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
-    if (readOnly() && (t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
+    if (readOnly() && (t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
     if (t.dataset.startPr) {
@@ -1509,6 +1562,8 @@ if (typeof module !== 'undefined') module.exports = GM;
     if (t.dataset.dlv) { deliverDoc(t.dataset.dlv); return; }
     if (t.dataset.inv) { invoiceDoc(t.dataset.inv); return; }
     if (t.dataset.rev) { reverseAsk(t.dataset.rev); return; }
+    if (t.dataset.opening) { openingForm(t.dataset.opening); return; }
+    if (t.dataset.ledger) { ledgerModal(t.dataset.ledger); return; }
     if (t.dataset.editItem) { editItem(t.dataset.editItem); return; }
     if (t.dataset.conv) { var r2 = act(function () { return GM.quoteToSale(db, t.dataset.conv); }); if (r2 && r2.ok) toast('أمر بيع ' + r2.ok.no); return; }
     if (t.dataset.print) { var pd = db.docs.find(function (x) { return x.id === t.dataset.print; }); printDoc(pd); return; }
@@ -1582,7 +1637,9 @@ if (typeof module !== 'undefined') module.exports = GM;
       }); return;
     }
     if (a === 'newAcc') formModal('حساب جديد', [{ name: 'name', label: 'الاسم' }, { name: 'kind', label: 'النوع', type: 'select', options: [{ value: 'cash', label: 'خزنة' }, { value: 'bank', label: 'بنك' }] }, { name: 'opening', label: 'رصيد افتتاحي', type: 'number', value: 0 }], 'حفظ', function (d) {
-      db.accounts.push({ id: GM.uid('a'), name: d.name.trim() || 'حساب', kind: d.kind, opening: Number(d.opening) || 0 });
+      var newAccId = GM.uid('a');
+      db.accounts.push({ id: newAccId, name: d.name.trim() || 'حساب', kind: d.kind, opening: 0 });
+      if (Number(d.opening) > 0) GM.addOpening(db, { accountId: newAccId, amount: d.opening });
       GM.log(db, 'إضافة حساب', d.name); save(); render(); toast('تمت الإضافة');
     });
     if (t.dataset.delUser) {
@@ -1664,6 +1721,34 @@ if (typeof module !== 'undefined') module.exports = GM;
       else { patch.id = GM.uid('i'); patch.cost = 0; patch.price = patch.price || 0; patch.buy = patch.buy || 0; db.items.push(patch); GM.log(db, 'إضافة صنف', d.name); }
       save(); render(); toast('تم الحفظ');
     });
+  }
+  function openingForm(accId) {
+    if (!db.accounts.length) return toast('أضف حساب أول', true);
+    var fields = [];
+    if (!accId) fields.push({ name: 'accountId', label: 'الحساب', type: 'select', options: accOptions() });
+    else fields.push({ name: 'accountId', label: 'الحساب', type: 'select', options: accOptions(), value: accId });
+    fields.push({ name: 'amount', label: 'المبلغ', type: 'number', step: '0.01' });
+    fields.push({ name: 'date', label: 'التاريخ', type: 'date', value: GM.today() });
+    fields.push({ name: 'note', label: 'ملاحظة (اختياري)' });
+    formModal('رصيد افتتاحي', fields, 'تسجيل', function (d) {
+      var r = act(function () { return GM.addOpening(db, d); });
+      if (r && r.ok) toast('رصيد افتتاحي ' + r.ok.no);
+    });
+  }
+  function ledgerModal(accId) {
+    var a = acc(accId), rows = GM.accountLedger(db, accId), bal = GM.accountBalance(db, accId);
+    var body = '<div class="tot" style="position:static;margin:0 0 10px">الرصيد الحالي: <b>' + money2(bal) + '</b></div>' +
+      (rows.length ? '<table class="tbl"><thead><tr><th>التاريخ</th><th>المستند</th><th>البيان</th><th>المبلغ</th><th>الرصيد</th></tr></thead><tbody>' +
+        rows.map(function (r) {
+          var lbl = KIND[r.kind] ? KIND[r.kind].label : r.kind;
+          var desc = r.kind === 'opening' ? 'رصيد افتتاحي' : (r.label || lbl);
+          return '<tr><td>' + r.date + '</td><td class="mono">' + esc(r.no) + '</td><td>' + esc(desc) + '</td><td><b>' + money2(r.amount) + '</b></td><td>' + money2(r.balance) + '</td></tr>';
+        }).join('') + '</tbody></table>' : '<p class="empty">مفيش حركات على الحساب.</p>');
+    var ob = GM.openingFor(db, accId);
+    var foot = '<button class="btn ghost" data-close>إغلاق</button>' + (ob ? '<button class="btn danger" id="lgRev">عكس الرصيد الافتتاحي</button>' : '') + '<button class="btn" id="lgOpen">رصيد افتتاحي</button>';
+    openModal('كشف حساب ' + a.name, body, foot);
+    if ($('#lgOpen')) $('#lgOpen').onclick = function () { closeModal(); openingForm(accId); };
+    if ($('#lgRev')) $('#lgRev').onclick = function () { closeModal(); reverseAsk(ob.id); };
   }
   function collectForm(partnerId, suggested, ref) {
     if (!db.partners.some(function (p) { return p.kind === 'customer'; })) return toast('أضف عميل أول', true);
@@ -1869,11 +1954,15 @@ if (typeof module !== 'undefined') module.exports = GM;
   R.suppliers = function () { return partnerScreen('supplier', 'الموردون والمسبكات'); };
   R.accounts = function () {
     var rows = db.accounts.map(function (a) {
-      return '<tr><td><b>' + esc(a.name) + '</b></td><td>' + (a.kind === 'cash' ? 'خزنة' : 'بنك') + '</td><td><b>' + GM.fmt(GM.accountBalance(db, a.id)) + '</b></td></tr>';
+      var ob = GM.openingFor(db, a.id);
+      return '<tr><td><b>' + esc(a.name) + '</b><div class="muted" style="font-size:11px">' + (ob ? 'رصيد افتتاحي: ' + esc(ob.no) : 'من غير رصيد افتتاحي') + '</div></td>' +
+        '<td>' + (a.kind === 'cash' ? 'خزنة' : 'بنك') + '</td><td><b>' + GM.fmt(GM.accountBalance(db, a.id)) + '</b></td>' +
+        '<td class="row-act"><button class="btn sm" data-opening="' + a.id + '">رصيد افتتاحي</button>' +
+        '<button class="btn sm ghost" data-ledger="' + a.id + '">كشف الحساب</button></td></tr>';
     });
     var total = db.accounts.reduce(function (s, a) { return s + GM.accountBalance(db, a.id); }, 0);
     return pageHead('الحسابات والأرصدة', 'إجمالي ' + GM.money(total), '<button class="btn primary" data-act="newAcc">+ حساب</button>') +
-      cardTable(['الحساب', 'النوع', 'الرصيد'], rows, 'مفيش حسابات.');
+      cardTable(['الحساب', 'النوع', 'الرصيد', ''], rows, 'مفيش حسابات.');
   };
   R.collect = function () {
     return pageHead('تحصيل من عميل', '', '<button class="btn primary" data-act="receipt">+ تحصيل</button>') +
@@ -1903,10 +1992,10 @@ if (typeof module !== 'undefined') module.exports = GM;
       }, 'مفيش مصروفات.');
   };
   R.moves = function () {
-    var docs = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'acctransfer'].indexOf(d.kind) >= 0; });
+    var docs = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'acctransfer', 'opening'].indexOf(d.kind) >= 0; });
     var rows = docs.slice().reverse().map(function (d) {
       return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + d.date + '</td>' +
-        '<td>' + esc(d.partnerId ? pname(d.partnerId) : (d.note || '—')) + '</td><td><b>' + GM.fmt(GM.docTotal(d)) + '</b></td>' +
+        '<td>' + esc(d.partnerId ? pname(d.partnerId) : (d.note || (d.kind === 'opening' ? 'رصيد افتتاحي' : '—'))) + '</td><td><b>' + GM.fmt(docAmount(d)) + '</b></td>' +
         '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
     });
     return pageHead('الحركات المالية', docs.length + ' حركة') +

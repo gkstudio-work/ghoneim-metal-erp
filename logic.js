@@ -74,6 +74,43 @@ var GM = (function () {
     });
     return b;
   }
+  /* ---------- رصيد افتتاحي ---------- */
+  function openingFor(db, accId) {
+    var found = null;
+    db.docs.forEach(function (d) {
+      if (found || d.reversed || d.kind !== 'opening') return;
+      if ((d.pay || []).some(function (p) { return p.accountId === accId; })) found = d;
+    });
+    return found;
+  }
+  function addOpening(db, data) {
+    var acc = db.accounts.find(function (a) { return a.id === data.accountId; });
+    if (!acc) return { error: 'الحساب مش موجود' };
+    var amt = Number(data.amount) || 0;
+    if (!(amt > 0)) return { error: 'اكتب مبلغ أكبر من صفر' };
+    var ex = openingFor(db, acc.id);
+    if (ex) return { error: 'فيه رصيد افتتاحي مسجل على ' + acc.name + ' (' + ex.no + ') — اعكسه الأول لو عايز تغيّره' };
+    var d = { id: uid('d'), kind: 'opening', no: nextNo(db, 'OB'), date: data.date || today(),
+      pay: [{ accountId: acc.id, amount: amt }], note: data.note || '', status: 'posted' };
+    db.docs.push(d);
+    log(db, 'رصيد افتتاحي', d.no + ' — ' + acc.name + ' ' + amt);
+    return { ok: d };
+  }
+  /* حركات حساب واحد بترتيب التاريخ + الرصيد الجاري */
+  function accountLedger(db, accId) {
+    var rows = [];
+    db.docs.forEach(function (d) {
+      if (d.reversed) return;
+      (d.pay || []).forEach(function (p) {
+        if (p.accountId !== accId) return;
+        rows.push({ date: d.date, no: d.no, kind: d.kind, label: d.note || '', amount: p.amount, docId: d.id });
+      });
+    });
+    rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.no < b.no ? -1 : 1); });
+    var run = 0;
+    rows.forEach(function (r) { run += r.amount; r.balance = run; });
+    return rows;
+  }
   function partnerBalance(db, partnerId) {
     var b = 0;
     db.docs.forEach(function (d) {
@@ -389,6 +426,7 @@ var GM = (function () {
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
     accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis,
+    addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
     addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, reverseDoc: reverseDoc, addMove: addMove,
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
