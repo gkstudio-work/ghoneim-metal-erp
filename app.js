@@ -5591,6 +5591,7 @@ var GM_XLSX = (function () {
 
   function seedDemo() {
     db = GM.emptyDB();
+    if (db.accounts && db.accounts[0]) db.accounts[0].opening = 60000;
     db.items.push({ id: 'i1', code: 'DEMO-1', name: 'منتج تجريبي ١', unit: 'قطعة', price: 300, min: 20, cost: 0 });
     db.items.push({ id: 'i2', code: 'DEMO-2', name: 'منتج تجريبي ٢', unit: 'قطعة', price: 250, min: 20, cost: 0 });
     db.partners.push({ id: 'p1', kind: 'supplier', name: 'مورد تجريبي', phone: '' });

@@ -1204,8 +1204,11 @@ var GM = (function () {
     /* أنواع الحركة اللي كانت بتطلع إنجليزي على جدول الأرصدة والحركات */
     in: 'إدخال مخزن', out: 'إخراج مخزن', adjust: 'تسوية مخزون', waste: 'هالك', consume: 'استهلاك',
     damage: 'تالف', otherstock: 'مخزون آخر', reversal: 'عكس حركة', income: 'إيراد', cheque: 'شيك',
-    asset: 'أصل', salary: 'راتب', purchase_return: 'مرتجع مشتريات', sale_return: 'مرتجع مبيعات' };
-  function kindAr(k) { return KIND_AR[k] || k; }
+    asset: 'أصل', salary: 'راتب', purchase_return: 'مرتجع مشتريات', sale_return: 'مرتجع مبيعات',
+    'transfer-in': 'تحويل داخل', 'transfer-out': 'تحويل خارج',
+    'return-in': 'مرتجع داخل', 'return-out': 'مرتجع خارج',
+    'sale-return': 'مرتجع مبيعات', 'purchase-return': 'مرتجع مشتريات' };
+  function kindAr(k) { return KIND_AR[k] || 'حركة مخزون'; }
   /* كل رقم هنا بيتحسب من نفس الدوال اللي التقارير وشاشة الأرباح بتقرأ منها */
   function dayReport(db, date) {
     var d = date || today();
@@ -12892,6 +12895,7 @@ var GM_XLSX = (function () {
 
   function seedDemo() {
     db = GM.emptyDB();
+    if (db.accounts && db.accounts[0]) db.accounts[0].opening = 60000;
     db.items.push({ id: 'i1', code: 'DEMO-1', name: 'منتج تجريبي ١', unit: 'قطعة', price: 300, min: 20, cost: 0 });
     db.items.push({ id: 'i2', code: 'DEMO-2', name: 'منتج تجريبي ٢', unit: 'قطعة', price: 250, min: 20, cost: 0 });
     db.partners.push({ id: 'p1', kind: 'supplier', name: 'مورد تجريبي', phone: '' });
