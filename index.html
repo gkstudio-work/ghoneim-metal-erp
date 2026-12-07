@@ -3636,8 +3636,8 @@ var GM_XLSX = (function () {
       var pr = Number(i.price) || 0, c = GM.avgCost(db, i.id);
       return { i: i, pr: pr, c: c, pct: (pr - c) / pr * 100 };
     }).sort(function (a, b) { return a.pct - b.pct; });
-    box('هامش كل صنف', 'الهامش = (سعر البيع − متوسط التكلفة) ÷ سعر البيع. الأضعف الأول. ' + nowNote,
-      marg.map(function (m) { return { t: esc(m.i.name) + ' — هامش ' + GM.fmt(m.pct) + '% (' + GM.fmt(m.pr) + ' − ' + GM.fmt(m.c) + ')', s: 'سعر البيع ' + GM.fmt(m.pr) + '، التكلفة ' + GM.fmt(m.c) + ' من حركات المخزون' }; }),
+    box('هامش كل صنف — على المتوسط الحالي', 'الهامش = (سعر البيع − متوسط تكلفة المخزون الحالي) ÷ سعر البيع. ده مش التكلفة اللي اتسجلت وقت البيع. الأضعف الأول. ' + nowNote,
+      marg.map(function (m) { return { t: esc(m.i.name) + ' — هامش ' + GM.fmt(m.pct) + '% (على المتوسط الحالي: ' + GM.fmt(m.pr) + ' − ' + GM.fmt(m.c) + ')', s: 'سعر البيع ' + GM.fmt(m.pr) + '، ومتوسط التكلفة الحالي ' + GM.fmt(m.c) + ' — مش التكلفة الفعلية اللي اتسجلت وقت البيع' }; }),
       'مفيش صنف عنده سعر وتكلفة معروفين.');
 
     /* 8) قراءة الشهر */
@@ -3675,7 +3675,7 @@ var GM_XLSX = (function () {
           return { t: 'أكتر قسم بياكل مصروفات: ' + esc(topCat.name) + ' — ' + GM.money(topCat.total), s: topCat.count + ' مستند، من إجمالي ' + GM.money(es.total) + ' في الفترة (' + monthStart + ' لحد ' + today + ')' };
         })(),
         { t: 'ربح الشركة لحد النهارده: ' + GM.money(cp.profit), s: 'مبيعات − تكلفة البضاعة المبيعة − مصروفات، على كل الفترة مش الشهر بس' },
-        { t: top.length ? 'أكتر أصناف بتجيب ربح في الفترة: ' + top.map(function (x) { return esc(x.name) + ' ' + GM.money(x.gp); }).join(' — ') : 'مفيش فواتير في الشهر ده لسه', s: 'ربح كل صنف = الكمية × (سعر البيع − تكلفتها وقت التسليم)' }
+        { t: top.length ? 'أكتر أصناف بتجيب ربح في الفترة — بالفعلي المحقق: ' + top.map(function (x) { return esc(x.name) + ' ' + GM.money(x.gp); }).join(' — ') : 'مفيش فواتير في الشهر ده لسه', s: 'ربح كل صنف = الكمية × (سعر البيع − التكلفة الفعلية المحققة اللي اتسجلت وقت التسليم)' }
       ], '');
 
     return sec;
