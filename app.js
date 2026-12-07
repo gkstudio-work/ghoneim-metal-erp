@@ -580,7 +580,7 @@
   /* ---------- حاسبة ربح الشريك ---------- */
   var PC = null;
   function pcDefaults() {
-    return { capital: 0, itemId: '', buyPer: 0, labourPer: 0, sellPer: 0, capitalCoversLabour: false,
+    return { capital: 0, itemId: '', buyPer: 0, allInPer: 0, sellPer: 0, capitalCoversLabour: false,
       managerPct: '', managerBasis: 'revenue', partnerPct: '', extras: [] };
   }
   function pcState() {
@@ -589,6 +589,7 @@
       var st = GM.settingsOf(db);
       if (st.pc && typeof st.pc === 'object') {
         Object.keys(PC).forEach(function (k) { if (st.pc[k] != null) PC[k] = st.pc[k]; });
+        if (st.pc.labourPer != null && st.pc.allInPer == null) PC.allInPer = st.pc.labourPer;
       }
       if (!(PC.extras instanceof Array)) PC.extras = [];
     }
@@ -605,7 +606,6 @@
     if (!it) return;
     PC.buyPer = GM.isSet(it) ? GM.setRecipeBuy(db, it.id) : (Number(it.buy) || GM.avgCost(db, it.id) || 0);
     PC.sellPer = GM.priceFor(db, it.id, '', 'sale') || Number(it.price) || 0;
-    PC.labourPer = pcLabourFor(it.id);
   }
   function pcBasisLine(r) {
     return 'الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها';
@@ -652,7 +652,7 @@
         '</select></label>' +
         '<p class="muted" style="font-size:11.5px;margin:-2px 0 8px">لو اخترت صنف أو طقم، سعره وتكليفه بييجوا لوحدهم وتقدر تغيرهم.</p>' +
         num('buyPer', 'سعر شراء الوحدة', '480') +
-        num('labourPer', 'التكليف للوحدة', '80') +
+        num('allInPer', 'التكليف الكلي للوحدة (كل حاجة غير الشراء)', '100') +
         num('sellPer', 'سعر بيع الوحدة', '750') +
         '<label class="chk"><input type="checkbox" data-pc="capitalCoversLabour"' + (pc.capitalCoversLabour === true ? ' checked' : '') + '><span>المبلغ بيغطي التكليف كمان (لو مش متعلم، التكليف بيتحسب بره المبلغ)</span></label>' +
       '</div></div>' +
@@ -674,7 +674,7 @@
     var g = gsState(), p = pcState();
     return { basis: g.basis, pct: g.pct, base: g.base,
       companyPct: g.companyPct, companyBasis: g.companyBasis, companyBase: g.companyBase,
-      capital: p.capital, buyPer: p.buyPer, labourPer: p.labourPer,
+      capital: p.capital, buyPer: p.buyPer, allInPer: p.allInPer,
       sellPer: p.sellPer, capitalCoversLabour: p.capitalCoversLabour === true };
   }
   function gsAccount() {

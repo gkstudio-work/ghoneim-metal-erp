@@ -880,36 +880,36 @@ var GM = (function () {
     var i = input || {};
     var capital = Math.max(0, Number(i.capital) || 0);
     var buyPer = Math.max(0, Number(i.buyPer) || 0);
-    var labourPer = Math.max(0, Number(i.labourPer) || 0);
+    var allInPer = Math.max(0, Number(i.allInPer != null ? i.allInPer : i.labourPer) || 0);
     var sellPer = Math.max(0, Number(i.sellPer) || 0);
     var capLabour = i.capitalCoversLabour === true;
-    var perUnit = r2(buyPer + (capLabour ? labourPer : 0));
+    var perUnit = r2(buyPer + (capLabour ? allInPer : 0));
     var units = perUnit > 0 ? Math.floor(capital / perUnit + 1e-9) : 0;
     var purchase = r2(units * buyPer);
-    var labour = r2(units * labourPer);
-    var used = r2(purchase + (capLabour ? labour : 0));
+    var allIn = r2(units * allInPer);
+    var used = r2(purchase + (capLabour ? allIn : 0));
     var leftover = r2(capital - used);
     var revenue = r2(units * sellPer);
-    var gross = r2(revenue - purchase - labour);
-    var unitProfit = r2(sellPer - buyPer - labourPer);
+    var gross = r2(revenue - purchase - allIn);
+    var unitProfit = r2(sellPer - buyPer - allInPer);
     var partnerTotal = r2(capital + gross);
     var returnPct = capital > 0 ? r2(gross / capital * 100) : 0;
     var steps = [];
     steps.push({ label: 'المبلغ اللي داخل معاك', formula: 'رأس مال الشريك', value: capital });
     steps.push({ label: 'سعر شراء الوحدة', formula: 'من التطبيق أو بإيدك', value: buyPer });
-    steps.push({ label: 'التكليف للوحدة', formula: 'نفس تكليف شغلك', value: labourPer });
+    steps.push({ label: 'التكليف الكلي للوحدة (كل حاجة غير الشراء)', formula: 'بيغطي العمالة وأي مصروف تاني', value: allInPer });
     steps.push({ label: 'سعر البيع للوحدة', formula: 'نفس سعر بيعك', value: sellPer });
-    steps.push({ label: 'ربح الوحدة قبل أي نسبة', formula: fmt(sellPer) + ' − ' + fmt(buyPer) + ' − ' + fmt(labourPer), value: unitProfit });
+    steps.push({ label: 'ربح الوحدة قبل أي نسبة', formula: fmt(sellPer) + ' − ' + fmt(buyPer) + ' − ' + fmt(allInPer), value: unitProfit });
     steps.push({ label: 'عدد الوحدات اللي المبلغ يشتريها', formula: fmt(capital) + ' ÷ ' + fmt(perUnit) + ' للوحدة (بناخد الصحيح)', value: units });
     steps.push({ label: 'تكلفة الشراء', formula: fmt(units) + ' × ' + fmt(buyPer), value: purchase });
-    steps.push({ label: 'التكليف الكلي', formula: fmt(units) + ' × ' + fmt(labourPer), value: labour });
+    steps.push({ label: 'التكليف الكلي', formula: fmt(units) + ' × ' + fmt(allInPer), value: allIn });
     steps.push({ label: capLabour ? 'فلوس فاضلة من المبلغ (مش هتشتغل)' : 'فلوس فاضلة من المبلغ (التكليف مدفوع من بره)', formula: fmt(capital) + ' − ' + fmt(used), value: leftover });
     steps.push({ label: 'قيمة البيع (الإيراد)', formula: fmt(units) + ' × ' + fmt(sellPer), value: revenue, kind: 'total' });
-    steps.push({ label: 'ربح الشريك', formula: fmt(revenue) + ' − ' + fmt(purchase) + ' − ' + fmt(labour), value: gross, kind: 'total' });
+    steps.push({ label: 'ربح الشريك', formula: fmt(revenue) + ' − ' + fmt(purchase) + ' − ' + fmt(allIn), value: gross, kind: 'total' });
     steps.push({ label: 'اللي يرجعله قبل أي نسبة (رأس المال + الربح)', formula: fmt(capital) + ' + ' + fmt(gross), value: partnerTotal, kind: 'total' });
     steps.push({ label: 'ربحه كنسبة من رأس المال', formula: fmt(gross) + ' ÷ ' + fmt(capital) + ' × 100', value: returnPct, text: fmt(returnPct) + '%' });
-    return { capital: capital, buyPer: buyPer, labourPer: labourPer, sellPer: sellPer, capitalCoversLabour: capLabour,
-      perUnit: perUnit, units: units, purchase: purchase, labour: labour, used: used, leftover: leftover,
+    return { capital: capital, buyPer: buyPer, allInPer: allInPer, sellPer: sellPer, capitalCoversLabour: capLabour,
+      perUnit: perUnit, units: units, purchase: purchase, allIn: allIn, used: used, leftover: leftover,
       revenue: revenue, gross: gross, unitProfit: unitProfit, partnerTotal: partnerTotal, returnPct: returnPct, steps: steps };
   }
   /* النسب: نصيب غنيم ميتل لوحده + حصة الشركة (اللي بتتسجل في الخزنة) + صافي الشريك */
@@ -1559,7 +1559,7 @@ if (typeof module !== 'undefined') module.exports = GM;
   /* ---------- حاسبة ربح الشريك ---------- */
   var PC = null;
   function pcDefaults() {
-    return { capital: 0, itemId: '', buyPer: 0, labourPer: 0, sellPer: 0, capitalCoversLabour: false,
+    return { capital: 0, itemId: '', buyPer: 0, allInPer: 0, sellPer: 0, capitalCoversLabour: false,
       managerPct: '', managerBasis: 'revenue', partnerPct: '', extras: [] };
   }
   function pcState() {
@@ -1568,6 +1568,7 @@ if (typeof module !== 'undefined') module.exports = GM;
       var st = GM.settingsOf(db);
       if (st.pc && typeof st.pc === 'object') {
         Object.keys(PC).forEach(function (k) { if (st.pc[k] != null) PC[k] = st.pc[k]; });
+        if (st.pc.labourPer != null && st.pc.allInPer == null) PC.allInPer = st.pc.labourPer;
       }
       if (!(PC.extras instanceof Array)) PC.extras = [];
     }
@@ -1584,7 +1585,6 @@ if (typeof module !== 'undefined') module.exports = GM;
     if (!it) return;
     PC.buyPer = GM.isSet(it) ? GM.setRecipeBuy(db, it.id) : (Number(it.buy) || GM.avgCost(db, it.id) || 0);
     PC.sellPer = GM.priceFor(db, it.id, '', 'sale') || Number(it.price) || 0;
-    PC.labourPer = pcLabourFor(it.id);
   }
   function pcBasisLine(r) {
     return 'الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها';
@@ -1631,7 +1631,7 @@ if (typeof module !== 'undefined') module.exports = GM;
         '</select></label>' +
         '<p class="muted" style="font-size:11.5px;margin:-2px 0 8px">لو اخترت صنف أو طقم، سعره وتكليفه بييجوا لوحدهم وتقدر تغيرهم.</p>' +
         num('buyPer', 'سعر شراء الوحدة', '480') +
-        num('labourPer', 'التكليف للوحدة', '80') +
+        num('allInPer', 'التكليف الكلي للوحدة (كل حاجة غير الشراء)', '100') +
         num('sellPer', 'سعر بيع الوحدة', '750') +
         '<label class="chk"><input type="checkbox" data-pc="capitalCoversLabour"' + (pc.capitalCoversLabour === true ? ' checked' : '') + '><span>المبلغ بيغطي التكليف كمان (لو مش متعلم، التكليف بيتحسب بره المبلغ)</span></label>' +
       '</div></div>' +
@@ -1653,7 +1653,7 @@ if (typeof module !== 'undefined') module.exports = GM;
     var g = gsState(), p = pcState();
     return { basis: g.basis, pct: g.pct, base: g.base,
       companyPct: g.companyPct, companyBasis: g.companyBasis, companyBase: g.companyBase,
-      capital: p.capital, buyPer: p.buyPer, labourPer: p.labourPer,
+      capital: p.capital, buyPer: p.buyPer, allInPer: p.allInPer,
       sellPer: p.sellPer, capitalCoversLabour: p.capitalCoversLabour === true };
   }
   function gsAccount() {

@@ -668,36 +668,36 @@ var GM = (function () {
     var i = input || {};
     var capital = Math.max(0, Number(i.capital) || 0);
     var buyPer = Math.max(0, Number(i.buyPer) || 0);
-    var labourPer = Math.max(0, Number(i.labourPer) || 0);
+    var allInPer = Math.max(0, Number(i.allInPer != null ? i.allInPer : i.labourPer) || 0);
     var sellPer = Math.max(0, Number(i.sellPer) || 0);
     var capLabour = i.capitalCoversLabour === true;
-    var perUnit = r2(buyPer + (capLabour ? labourPer : 0));
+    var perUnit = r2(buyPer + (capLabour ? allInPer : 0));
     var units = perUnit > 0 ? Math.floor(capital / perUnit + 1e-9) : 0;
     var purchase = r2(units * buyPer);
-    var labour = r2(units * labourPer);
-    var used = r2(purchase + (capLabour ? labour : 0));
+    var allIn = r2(units * allInPer);
+    var used = r2(purchase + (capLabour ? allIn : 0));
     var leftover = r2(capital - used);
     var revenue = r2(units * sellPer);
-    var gross = r2(revenue - purchase - labour);
-    var unitProfit = r2(sellPer - buyPer - labourPer);
+    var gross = r2(revenue - purchase - allIn);
+    var unitProfit = r2(sellPer - buyPer - allInPer);
     var partnerTotal = r2(capital + gross);
     var returnPct = capital > 0 ? r2(gross / capital * 100) : 0;
     var steps = [];
     steps.push({ label: 'المبلغ اللي داخل معاك', formula: 'رأس مال الشريك', value: capital });
     steps.push({ label: 'سعر شراء الوحدة', formula: 'من التطبيق أو بإيدك', value: buyPer });
-    steps.push({ label: 'التكليف للوحدة', formula: 'نفس تكليف شغلك', value: labourPer });
+    steps.push({ label: 'التكليف الكلي للوحدة (كل حاجة غير الشراء)', formula: 'بيغطي العمالة وأي مصروف تاني', value: allInPer });
     steps.push({ label: 'سعر البيع للوحدة', formula: 'نفس سعر بيعك', value: sellPer });
-    steps.push({ label: 'ربح الوحدة قبل أي نسبة', formula: fmt(sellPer) + ' − ' + fmt(buyPer) + ' − ' + fmt(labourPer), value: unitProfit });
+    steps.push({ label: 'ربح الوحدة قبل أي نسبة', formula: fmt(sellPer) + ' − ' + fmt(buyPer) + ' − ' + fmt(allInPer), value: unitProfit });
     steps.push({ label: 'عدد الوحدات اللي المبلغ يشتريها', formula: fmt(capital) + ' ÷ ' + fmt(perUnit) + ' للوحدة (بناخد الصحيح)', value: units });
     steps.push({ label: 'تكلفة الشراء', formula: fmt(units) + ' × ' + fmt(buyPer), value: purchase });
-    steps.push({ label: 'التكليف الكلي', formula: fmt(units) + ' × ' + fmt(labourPer), value: labour });
+    steps.push({ label: 'التكليف الكلي', formula: fmt(units) + ' × ' + fmt(allInPer), value: allIn });
     steps.push({ label: capLabour ? 'فلوس فاضلة من المبلغ (مش هتشتغل)' : 'فلوس فاضلة من المبلغ (التكليف مدفوع من بره)', formula: fmt(capital) + ' − ' + fmt(used), value: leftover });
     steps.push({ label: 'قيمة البيع (الإيراد)', formula: fmt(units) + ' × ' + fmt(sellPer), value: revenue, kind: 'total' });
-    steps.push({ label: 'ربح الشريك', formula: fmt(revenue) + ' − ' + fmt(purchase) + ' − ' + fmt(labour), value: gross, kind: 'total' });
+    steps.push({ label: 'ربح الشريك', formula: fmt(revenue) + ' − ' + fmt(purchase) + ' − ' + fmt(allIn), value: gross, kind: 'total' });
     steps.push({ label: 'اللي يرجعله قبل أي نسبة (رأس المال + الربح)', formula: fmt(capital) + ' + ' + fmt(gross), value: partnerTotal, kind: 'total' });
     steps.push({ label: 'ربحه كنسبة من رأس المال', formula: fmt(gross) + ' ÷ ' + fmt(capital) + ' × 100', value: returnPct, text: fmt(returnPct) + '%' });
-    return { capital: capital, buyPer: buyPer, labourPer: labourPer, sellPer: sellPer, capitalCoversLabour: capLabour,
-      perUnit: perUnit, units: units, purchase: purchase, labour: labour, used: used, leftover: leftover,
+    return { capital: capital, buyPer: buyPer, allInPer: allInPer, sellPer: sellPer, capitalCoversLabour: capLabour,
+      perUnit: perUnit, units: units, purchase: purchase, allIn: allIn, used: used, leftover: leftover,
       revenue: revenue, gross: gross, unitProfit: unitProfit, partnerTotal: partnerTotal, returnPct: returnPct, steps: steps };
   }
   /* النسب: نصيب غنيم ميتل لوحده + حصة الشركة (اللي بتتسجل في الخزنة) + صافي الشريك */
