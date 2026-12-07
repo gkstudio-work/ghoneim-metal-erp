@@ -298,6 +298,7 @@ var GM_XLSX = (function () {
     return np ? (baseKey() + ':np:' + u.id) : baseKey();
   }
   function saveLocal() {
+    try { localStorage.setItem(ROLES_KEY, JSON.stringify(ensureRoles(db))); } catch (e0) { }
     try {
       if (hidePrices() && SESSION) {
         localStorage.setItem(localKeyFor(SESSION), JSON.stringify(sanitize(db)));
@@ -618,6 +619,10 @@ var GM_XLSX = (function () {
   /* ---------- document builder ---------- */
   var TYPES = ['وسط', 'جانبي'];
   function docBuilder(kind, partnerKind, dir, existing) {
+    if (!existing) {
+      var hh0 = kind === 'sale' ? '#/sales' : (kind === 'purchase' ? '#/purchases' : '#/quotations');
+      if (!canEdit(hh0)) return toast('دورك مابيسمحش بالتسجيل في الشاشة دي', true);
+    }
     var opts = partnerKind === 'supplier' ? suppOptions() : custOptions();
     if (!opts.length) { toast('أضف ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' أول', true); return; }
     if (!db.items.length) { toast('أضف صنف أول', true); return; }
@@ -731,9 +736,9 @@ var GM_XLSX = (function () {
       }
     });
   }
-  function receiveDoc(id) { qtyForm('receive', id); }
-  function deliverDoc(id) { qtyForm('deliver', id); }
-  function invoiceDoc(id) { qtyForm('invoice', id); }
+  function receiveDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); qtyForm('receive', id); }
+  function deliverDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); qtyForm('deliver', id); }
+  function invoiceDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); qtyForm('invoice', id); }
   function docEditable(d) {
     if (!d || d.reversed) return false;
     if (['purchase', 'sale', 'quotation'].indexOf(d.kind) < 0) return false;
@@ -749,6 +754,7 @@ var GM_XLSX = (function () {
     docBuilder(d.kind, d.kind === 'purchase' ? 'supplier' : 'customer', null, d);
   }
   function deleteDoc(id) {
+    if (!canFull()) return toast('دورك مابيسمحش بالحذف', true);
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d) return;
     if (!docEditable(d)) { toast('مينفعش يتحذف — عليه حركة مخزون أو فلوس. اعمل «عكس».', true); return; }
@@ -759,6 +765,7 @@ var GM_XLSX = (function () {
     }, true);
   }
   function reverseAsk(id) {
+    if (!canFull()) return toast('دورك مابيسمحش بالعكس', true);
     var d = db.docs.find(function (x) { return x.id === id; });
     confirmBox('عكس ' + d.no, 'هيتعمل قيد عكسي ويُحفظ المستند الأصلي. مفيش مسح.', 'تأكيد العكس', function (reason) {
       var r = act(function () { return GM.reverseDoc(db, id, reason); }); if (r) toast('تم العكس');
@@ -1437,26 +1444,40 @@ var GM_XLSX = (function () {
     '#/partnerAcc': ['admin', 'accountant']
   };
   var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/companies'];
+  var ROLES_KEY = 'gm_roles';
+  function makeDefaultRoles() {
+    var base = {
+      admin: { name: 'المالك', screens: '*', noPrices: false, readOnly: false },
+      accountant: { name: 'محاسب', screens: [], noPrices: false, readOnly: false },
+      store: { name: 'مخزن', screens: [], noPrices: true, readOnly: false },
+      sales: { name: 'مبيعات', screens: [], noPrices: false, readOnly: false },
+      dataentry: { name: 'إدخال بيانات', screens: [], noPrices: true, readOnly: false },
+      partner: { name: 'شريك', screens: ['#/', '#/reports'], noPrices: false, readOnly: true },
+      viewer: { name: 'قراءة فقط', screens: '*', noPrices: false, readOnly: true }
+    };
+    Object.keys(base).forEach(function (k) {
+      if (base[k].screens === '*' || (base[k].screens || []).length) return;
+      base[k].screens = ALL_ROUTES.filter(function (h) { var rr = ROUTE_ROLES[h]; return !rr || rr.indexOf(k) >= 0; });
+    });
+    var lvOf = function (sc, n) { var m = {}; if (sc === '*') ALL_ROUTES.forEach(function (h) { m[h] = n; }); else (sc || []).forEach(function (h) { m[h] = n; }); return m; };
+    base.admin.levels = lvOf('*', 3);
+    ['accountant', 'store', 'sales', 'dataentry'].forEach(function (k) { base[k].levels = lvOf(base[k].screens, 2); });
+    ['partner', 'viewer'].forEach(function (k) { base[k].levels = lvOf(base[k].screens, 1); });
+    return base;
+  }
+  /* الأدوار واحدة لكل الشركات: الشخص له دور مختلف في كل شركة، بس الدور نفسه معرّف مرة واحدة */
+  var _rolesCache = null;
   function ensureRoles(d) {
-    if (!d.rolesCfg || typeof d.rolesCfg !== 'object' || !Object.keys(d.rolesCfg).length) {
-      var base = {
-        admin: { name: 'المالك', screens: '*', noPrices: false, readOnly: false },
-        accountant: { name: 'محاسب', screens: [], noPrices: false, readOnly: false },
-        store: { name: 'مخزن', screens: [], noPrices: true, readOnly: false },
-        sales: { name: 'مبيعات', screens: [], noPrices: false, readOnly: false },
-        dataentry: { name: 'إدخال بيانات', screens: [], noPrices: true, readOnly: false },
-        partner: { name: 'شريك', screens: ['#/', '#/reports'], noPrices: false, readOnly: true },
-        viewer: { name: 'قراءة فقط', screens: '*', noPrices: false, readOnly: true }
-      };
-      Object.keys(base).forEach(function (k) {
-        if (base[k].screens === '*' || (base[k].screens || []).length) return;
-        base[k].screens = ALL_ROUTES.filter(function (h) { var rr = ROUTE_ROLES[h]; return !rr || rr.indexOf(k) >= 0; });
-      });
-      d.rolesCfg = base;
-      d.roles = d.roles || {};
-      Object.keys(base).forEach(function (k) { d.roles[k] = base[k].name; });
+    if (!_rolesCache) {
+      try { _rolesCache = JSON.parse(localStorage.getItem(ROLES_KEY) || 'null'); } catch (e) { _rolesCache = null; }
+      if (!_rolesCache || typeof _rolesCache !== 'object' || !Object.keys(_rolesCache).length) {
+        _rolesCache = (d && d.rolesCfg && typeof d.rolesCfg === 'object' && Object.keys(d.rolesCfg).length)
+          ? JSON.parse(JSON.stringify(d.rolesCfg)) : makeDefaultRoles();
+        try { localStorage.setItem(ROLES_KEY, JSON.stringify(_rolesCache)); } catch (e2) { }
+      }
     }
-    return d.rolesCfg;
+    if (d) d.rolesCfg = _rolesCache;
+    return _rolesCache;
   }
   function role() { if (!SESSION) return 'admin'; var k = myRoleKey(); return k || 'viewer'; }
   function roleCfg() { var c = ensureRoles(db)[role()]; return c || { name: 'بدون صلاحية', levels: {}, noPrices: true, readOnly: true }; }
@@ -1466,8 +1487,8 @@ var GM_XLSX = (function () {
     if (!c) return {};
     if (c.levels && typeof c.levels === 'object' && Object.keys(c.levels).length) return c.levels;
     var m = {};
-    if (c.screens === '*') { ALL_ROUTES.forEach(function (h) { m[h] = 3; }); return m; }
-    (c.screens || []).forEach(function (h) { m[h] = c.readOnly ? 1 : 3; });
+    if (c.screens === '*') { ALL_ROUTES.forEach(function (h) { m[h] = c.readOnly ? 1 : 3; }); return m; }
+    (c.screens || []).forEach(function (h) { m[h] = c.readOnly ? 1 : 2; });
     return m;
   }
   var OWNER_ONLY = { '#/users': 1, '#/roles': 1 };
@@ -1564,7 +1585,7 @@ var GM_XLSX = (function () {
         (k !== 'admin' ? '<button class="btn danger sm" data-del-role="' + k + '">حذف الصلاحية</button>' : '') + '</div>' +
         '</div></div>';
     }).join('');
-    return '<div class="page-head"><div><h1>الصلاحيات والأدوار</h1><p class="muted">كل دور: اسمه، واللي مسموح له بيه في كل شاشة. الأدوار دي بتاعة شركة ' + esc(coName(coActive()) || '') + ' لوحدها.</p></div>' +
+    return '<div class="page-head"><div><h1>الصلاحيات والأدوار</h1><p class="muted">كل دور: اسمه، واللي مسموح له بيه في كل شاشة. الأدوار واحدة لكل الشركات — وكل مستخدم بتحدد له دوره في كل شركة لوحدها.</p></div>' +
       '<div class="qa"><button class="btn primary" data-act="newRole">+ دور جديد</button></div></div>' +
       '<div class="card"><div class="card-h"><h3>المستويات</h3></div><div style="padding:6px 16px 14px"><p class="muted">مخفي = الشاشة مش موجودة له خالص. عرض = يشوف بس. إضافة وتعديل = يسجل ويعدّل من غير حذف ولا ترحيل. كامل = كل حاجة.</p></div></div>' +
       cards;
@@ -1892,6 +1913,7 @@ var GM_XLSX = (function () {
     }
     $('#view').innerHTML = v();
     wrapTables($('#view'));
+    trimActions(lvl(hh));
     var h = location.hash;
     var titles = { '#/items': 'المنتجات', '#/consumables': 'المستهلكات', '#/customers': 'العملاء', '#/suppliers': 'الموردون والمسبكات',
       '#/grn': 'إذن استلام البضاعة', '#/deliveries': 'التسليمات', '#/movements': 'الأرصدة والحركات', '#/warehouses': 'المخازن',
@@ -1900,7 +1922,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
@@ -2076,8 +2098,8 @@ var GM_XLSX = (function () {
       }, true);
       return;
     }
-    if (t.dataset.lvlAll) {
-      var pa0 = t.dataset.lvlAll.split('|'), ck0 = ensureRoles(db)[pa0[0]];
+    if (t.dataset.lvlall) {
+      var pa0 = t.dataset.lvlall.split('|'), ck0 = ensureRoles(db)[pa0[0]];
       if (ck0) { ck0.levels = {}; ALL_ROUTES.forEach(function (h) { ck0.levels[h] = Number(pa0[1]); }); save(); render(); toast('اتظبطت — اضغط حفظ'); }
       return;
     }
@@ -2862,6 +2884,26 @@ var GM_XLSX = (function () {
   $('#navBack').onclick = function () { document.body.classList.remove('nav-open'); };
   $('#navSide').addEventListener('click', function (e) { if (e.target.closest('a')) document.body.classList.remove('nav-open'); });
   if (usersEnsure().length && !SESSION) loginScreen();
+  /* نخفي الأزرار اللي الدور مابيسمحش بيها في الشاشة المفتوحة */
+  var FULL_ONLY = ['[data-del-doc]', '[data-rev]', '[data-recv]', '[data-dlv]', '[data-inv]', '[data-finish]', '[data-conv]',
+    '[data-start-pr]', '[data-del-stage]', '[data-del-asset]', '[data-opening]', '[data-del-user]', '[data-del-role]', '[data-gsPost]', '[data-lvlall]'];
+  var EDIT_ONLY = ['[data-edit-item]', '[data-edit-doc]', '[data-act="newItem"]', '[data-act="newItemC"]', '[data-act="newSet"]',
+    '[data-act="newPartner"]', '[data-act="newAcc"]', '[data-act="newWh"]', '[data-act="newStage"]', '[data-act="newPR"]',
+    '[data-act="newProdOrder"]', '[data-act="newQuote"]', '[data-act="newReturn"]', '[data-act="newDamage"]',
+    '[data-act="newTransfer"]', '[data-act="newStocktake"]', '[data-act="newAsset"]', '[data-act="receipt"]',
+    '[data-act="payment"]', '[data-act="expense"]', '[data-act="newUser"]', '[data-act="newRole"]', '[data-act="coNew"]',
+    '[data-act="paNew"]', '[data-act="paDeal"]', '[data-act="pcAddExtra"]', '[data-save-role]'];
+  function trimActions(lvNow) {
+    var v = $('#view'); if (!v) return;
+    if (lvNow < 3) FULL_ONLY.forEach(function (q) { v.querySelectorAll(q).forEach(function (b) { b.remove(); }); });
+    if (lvNow < 2) EDIT_ONLY.forEach(function (q) {
+      v.querySelectorAll(q).forEach(function (b) {
+        if (b.tagName === 'BUTTON' || b.tagName === 'A') { b.remove(); return; }
+        /* خلية فيها اسم الصنف مثلاً: بنشيل زرار التعديل بس، والاسم بيفضل ظاهر */
+        b.removeAttribute('data-edit-item'); b.removeAttribute('data-edit-doc'); b.style.cursor = '';
+      });
+    });
+  }
   /* لو الصلاحية مش مسموح لها بالشاشة المفتوحة، نوديه أول شاشة مسموحة */
   function ensureAllowedRoute() {
     var h = location.hash || '#/';
@@ -2870,7 +2912,6 @@ var GM_XLSX = (function () {
     if (SESSION) toast('الشاشة دي مش متاحة لحسابك', true);
     location.hash = first;
   }
-  window.addEventListener('hashchange', ensureAllowedRoute);
   ensureAllowedRoute();
   if (location.search.indexOf('demo') >= 0 && !db.items.length && !db.docs.length) { seedDemo(); save(); }
   render();
