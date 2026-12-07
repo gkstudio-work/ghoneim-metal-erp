@@ -445,6 +445,181 @@ test('الحركات المخزنة نفسها متسقة: قبل + التأثي
   eq(st.summary.balance, 0, 'الرصيد بعد الإغلاق صفر');
 });
 
+/* 27 */
+test('عكس سحب أرباح: بيرجع الأرباح المتاحة، والحركة الأصلية بتتعلم معكوسة', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  b = closeDeal(b, 'D-1', 18000, 12000, 1000).book;          // أرباح 2,500
+  var wd = ok(FP.withdrawProfit(b, w.id, { amount: 1000, date: '2026-12-06' }));
+  b = wd.book;
+  eq(FP.partnerBalances(b, w.id).availableProfit, 1500, 'المتاح بعد السحب');
+  var rv = ok(FP.reverseMove(b, w.id, wd.ok.id, { date: '2026-12-07', reason: 'سحب بالغلط' }));
+  b = rv.book;
+  eq(rv.ok.reversal.kind, 'reversal', 'نوع حركة العكس');
+  eq(rv.ok.reversal.delta, 1000, 'تأثير العكس');
+  eq(FP.partnerBalances(b, w.id).availableProfit, 2500, 'المتاح رجع');
+  eq(FP.partnerBalances(b, w.id).profitWithdrawn, 0, 'المسحوب رجع صفر');
+  var orig = FP.findMove(b, w.id, wd.ok.id);
+  eq(orig.reversed, true, 'الأصل اتعلم معكوس');
+  eq(FP.partnerStatement(b, w.id).ok.moves.length, 4, 'العكس اتسجل كحركة جديدة (مفيش مسح)');
+});
+
+/* 28 */
+test('مينفعش تعكس نفس الحركة مرتين ولا تعكس حركة عكس', function () {
+  var w = withPartner(10000);
+  var b = ok(FP.withdrawCapital(w.book, w.id, { amount: 500, date: '2026-12-02' })).book;
+  var m = b.fastMoves[b.fastMoves.length - 1];
+  var r = ok(FP.reverseMove(b, w.id, m.id, { date: '2026-12-03' }));
+  err(FP.reverseMove(r.book, w.id, m.id, { date: '2026-12-04' }), 'معكوسة بالفعل');
+  err(FP.reverseMove(r.book, w.id, r.ok.reversal.id, { date: '2026-12-04' }), 'حركة العكس');
+  err(FP.reverseMove(r.book, w.id, 'نوب', { date: '2026-12-04' }), 'مش موجودة');
+});
+
+/* 29 */
+test('عكس ربح صفقة مابيتعملش من reverseMove — لازم reverseDeal', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  var r = closeDeal(b, 'D-1', 18000, 12000, 1000);
+  var mv = r.book.fastMoves.filter(function (m) { return m.kind === 'deal_profit'; })[0];
+  err(FP.reverseMove(r.book, w.id, mv.id, { date: '2026-12-06' }), 'reverseDeal');
+});
+
+/* 30 */
+test('عكس إيداع رأس مال وهو محجوز في صفقة مفتوحة بيترفض', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 4000);
+  var mv = b.fastMoves.filter(function (m) { return m.kind === 'capital_in'; })[0];
+  err(FP.reverseMove(b, w.id, mv.id, { date: '2026-12-06' }), 'محجوز');
+  var closed = closeDeal(b, 'D-1', 6000, 4000, 500).book;
+  ok(FP.reverseMove(closed, w.id, mv.id, { date: '2026-12-07' }), 'بعد إغلاق الصفقة بينفع');
+});
+
+/* 31 */
+test('عكس التراكم وعكس سحب رأس المال بيرجّعوا الأرقام زي ما كانت', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  b = closeDeal(b, 'D-1', 18000, 12000, 1000).book;          // أرباح 2,500
+  var cp = ok(FP.compoundProfit(b, w.id, { amount: 2000, date: '2026-12-07' }));
+  var b2 = ok(FP.reverseMove(cp.book, w.id, cp.ok.id, { date: '2026-12-08' })).book;
+  var bal = FP.partnerBalances(b2, w.id);
+  eq(bal.capital, 10000, 'رأس المال رجع');
+  eq(bal.profitCompounded, 0, 'المتراكم رجع صفر');
+  eq(bal.availableProfit, 2500, 'المتاح رجع');
+  eq(bal.balance, 12500, 'الرصيد زي ما هو');
+  var wc = ok(FP.withdrawCapital(b2, w.id, { amount: 3000, date: '2026-12-09' }));
+  var b3 = ok(FP.reverseMove(wc.book, w.id, wc.ok.id, { date: '2026-12-10' })).book;
+  eq(FP.partnerBalances(b3, w.id).capital, 10000, 'رأس المال بعد عكس السحب');
+  eq(FP.partnerBalances(b3, w.id).balance, 12500, 'الرصيد بعد عكس السحب');
+});
+
+/* 32 */
+test('عكس إغلاق الصفقة: بيرجّع الربح، بيعكس مستند الشركة، والصفقة ترجع مفتوحة وتتقفل تاني', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  var r1 = closeDeal(b, 'D-1', 18000, 12000, 1000);          // ربح 5,000 → 2,500
+  var docId = r1.ok.doc.id;
+  var rv = ok(FP.reverseDeal(r1.book, 'D-1', { date: '2026-12-08', reason: 'الإيراد غلط' }));
+  var b2 = rv.book;
+  eq(rv.ok.deal.status, 'open', 'الصفقة رجعت مفتوحة');
+  eq(rv.ok.deal.net, 0, 'الربح اتصفّر');
+  eq(FP.partnerBalances(b2, w.id).profitEarned, 0, 'أرباح الشريك رجعت صفر');
+  eq(FP.partnerBalances(b2, w.id).captainEarned, 0, 'نصيب الكابتن رجع صفر');
+  eq(FP.partnerBalances(b2, w.id).allocated, 10000, 'رأس المال رجع محجوز للصفقة');
+  var doc = b2.docs.filter(function (d) { return d.id === docId; })[0];
+  eq(doc.reversed, true, 'مستند الشركة اتعكس وماتمسحش');
+  err(FP.toCompanyIncome(b2, 'D-1'), 'لسه مفتوحة');
+  eq(FP.partnerStatement(b2, w.id).ok.moves.filter(function (m) { return m.kind === 'reversal'; }).length, 1, 'حركة عكس للربح');
+  var r2 = closeDeal(b2, 'D-1', 18000, 12500, 1000, '2026-12-09');
+  eq(r2.ok.shares.net, 4500, 'اتقفلت تاني بأرقام جديدة');
+  eq(FP.partnerBalances(r2.book, w.id).profitEarned, 2250, 'الربح الجديد');
+  eq(r2.book.docs.filter(function (d) { return d.kind === 'income' && !d.reversed; }).length, 1, 'مستند واحد قائم بس');
+});
+
+/* 33 */
+test('عكس الصفقة بيترفض لو الأرباح اتصرفت أو الحساب مقفول', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  b = closeDeal(b, 'D-1', 18000, 12000, 1000).book;
+  var b2 = ok(FP.withdrawProfit(b, w.id, { amount: 2000, date: '2026-12-06' })).book;
+  err(FP.reverseDeal(b2, 'D-1', { date: '2026-12-07' }), 'اتصرفت');
+  var ok2 = ok(FP.reverseDeal(b, 'D-1', { date: '2026-12-07' }));
+  eq(ok2.ok.deal.status, 'open', 'من غير سحب بينفع');
+  err(FP.reverseDeal(ok2.book, 'D-1', { date: '2026-12-07' }), 'لسه مفتوحة');
+});
+
+/* 34 */
+test('عكس الإغلاق ثم إرجاع رأس المال بيرجّع الحساب نشط برصيده الكامل', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  b = closeDeal(b, 'D-1', 18000, 12000, 1000).book;          // أرباح 2,500
+  var cl = ok(FP.closePartner(b, w.id, { date: '2026-12-20' }));
+  var b2 = cl.book;
+  eq(FP.partnerBalances(b2, w.id).balance, 0, 'الرصيد صفر بعد الإغلاق');
+  var mClose = b2.fastMoves.filter(function (m) { return m.kind === 'close'; })[0];
+  var mCap = b2.fastMoves.filter(function (m) { return m.kind === 'capital_return'; })[0];
+  err(FP.reverseMove(b2, w.id, mCap.id, { date: '2026-12-21' }), 'اعكس حركة الإغلاق');
+  var r1 = ok(FP.reverseMove(b2, w.id, mClose.id, { date: '2026-12-21' }));
+  eq(FP.partnerBalances(r1.book, w.id).status, 'active', 'الحساب رجع نشط');
+  var r2 = ok(FP.reverseMove(r1.book, w.id, mCap.id, { date: '2026-12-21' }));
+  var bal2 = FP.partnerBalances(r2.book, w.id);
+  eq(bal2.capital, 10000, 'رأس المال رجع');
+  eq(bal2.availableProfit, 0, 'الأرباح لسه مصروفة (حركة الصرف لسه قايمة)');
+  var mPay = r2.book.fastMoves.filter(function (m) { return m.kind === 'profit_payout'; })[0];
+  var r3 = ok(FP.reverseMove(r2.book, w.id, mPay.id, { date: '2026-12-21' }));
+  var bal = FP.partnerBalances(r3.book, w.id);
+  eq(bal.availableProfit, 2500, 'الأرباح رجعت متاحة');
+  eq(bal.balance, 12500, 'الرصيد كامل');
+});
+
+/* 35 */
+test('تصدير كشف الحساب بنفس شكل تصدير البرنامج: خلايا {v,t} وأعمدة وأرقام', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  b = closeDeal(b, 'D-1', 18000, 12000, 1000, '2026-12-05').book;
+  b = ok(FP.withdrawProfit(b, w.id, { amount: 1000, date: '2026-12-06' })).book;
+  var sh = ok(FP.statementSheet(b, w.id));
+  eq(sh.name, 'كشف حساب الشريك — عمرو السيد', 'اسم الشيت');
+  eq(sh.widths.length, 7, 'عدد الأعمدة');
+  eq(sh.freeze, 0, 'freeze');
+  eq(sh.filter, null, 'filter');
+  eq(sh.rows[0][0].t, 'ttl', 'صف العنوان');
+  var head = sh.rows[3].map(function (c) { return c.v; }).join('|');
+  eq(head, 'التاريخ|الحركة|المرجع|داخل|خارج|الرصيد|ملاحظات', 'صف العناوين');
+  sh.rows.forEach(function (row) {
+    if (!row.length) return;
+    row.forEach(function (c) {
+      if (c === '') return;
+      if (!c) throw new Error('خلية فاضية في الصفوف');
+      if (typeof c.v === 'undefined') throw new Error('خلية من غير v');
+      if (['h', 's', 'd', 'n', 'nb', 'ttl', 'tb', 'hn'].indexOf(c.t) < 0) throw new Error('نوع خلية مش معروف: ' + c.t);
+    });
+  });
+  var tot = sh.rows.filter(function (r) { return r[0] && r[0].t === 'hn'; })[0];
+  eq(tot[3].v, 12500, 'إجمالي الداخل');
+  eq(tot[4].v, 1000, 'إجمالي الخارج');
+  eq(tot[5].v, 11500, 'الرصيد في الإجمالي');
+  var hasDeals = sh.rows.filter(function (r) { return r[0] && r[0].v === 'الصفقات'; }).length;
+  eq(hasDeals, 1, 'قسم الصفقات موجود');
+  var dealRow = sh.rows[sh.rows.length - 1];
+  eq(dealRow[0].v, 'D-1', 'صف الصفقة');
+  eq(dealRow[2].v, 'مقفولة', 'حالة الصفقة');
+  eq(dealRow[4].v, 5000, 'ربح الصفقة في التصدير');
+  eq(dealRow[5].v, 2500, 'نصيب الشريك في التصدير');
+});
+
+/* 36 */
+test('كشف الحساب النصي للطباعة فيه كل حركة والملخص', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  b = closeDeal(b, 'D-1', 18000, 12000, 1000, '2026-12-05').book;
+  var t = ok(FP.statementText(b, w.id)).ok;
+  if (t.text.indexOf('عمرو السيد') < 0) throw new Error('اسم الشريك مش في النص');
+  if (t.text.indexOf('2026-12-05') < 0) throw new Error('التاريخ مش في النص');
+  if (t.text.indexOf('الرصيد:') < 0) throw new Error('الملخص مش في النص');
+  eq(t.lines.length, 10, 'عدد السطور');
+  err(FP.statementText(b, 'مش موجود'), 'مش موجود');
+});
+
 console.log('\n' + pass + ' نجح، ' + fail + ' فشل، الإجمالي ' + (pass + fail));
 if (fail) {
   failures.forEach(function (f) { console.log('  - ' + f.name + ': ' + f.msg); });

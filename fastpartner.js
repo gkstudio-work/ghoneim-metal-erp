@@ -60,7 +60,8 @@ var FASTPARTNER = (function () {
     withdrawCapital: 'withdraw_capital',
     capitalReturn: 'capital_return',
     profitPayout: 'profit_payout',
-    close: 'close'
+    close: 'close',
+    reversal: 'reversal'
   };
   var MOVE_AR = {
     capital_in: 'إيداع رأس مال',
@@ -70,7 +71,8 @@ var FASTPARTNER = (function () {
     withdraw_capital: 'سحب من رأس المال',
     capital_return: 'إرجاع رأس المال',
     profit_payout: 'صرف أرباح عند الإغلاق',
-    close: 'إغلاق الحساب'
+    close: 'إغلاق الحساب',
+    reversal: 'عكس حركة'
   };
 
   /* ---------- أدوات صغيرة ---------- */
@@ -573,7 +575,10 @@ var FASTPARTNER = (function () {
         delta: r2(m.delta),
         balance: running,
         ref: m.ref,
-        note: m.note
+        note: m.note,
+        reversed: !!m.reversed,
+        reverses: m.reverses || '',
+        imported: !!m.imported
       };
     });
     var bal = partnerBalances(book, p.id);
@@ -657,6 +662,218 @@ var FASTPARTNER = (function () {
     return { ok: clone(doc) };
   }
 
+  /* ================================================================
+     11) عكس حركة — بنفس منطق البرنامج: الحركة الأصلية مابتتمسحش،
+     بتتعلم «معكوسة» وبيتسجل جنبها حركة عكسية، والاتنين بيفضلوا في الكشف.
+     ================================================================ */
+  function findMove(book, partnerId, moveId) {
+    return ((book && book.fastMoves) || []).filter(function (m) {
+      return m.id === moveId && m.partnerId === partnerId;
+    })[0] || null;
+  }
+  function markReversed(nb, p, m, date, reason, kindAr) {
+    var rev = pushMove(nb, p, {
+      date: date, kind: MOVE.reversal, amount: m.amount, delta: r2(-num(m.delta)),
+      ref: m.ref, note: (kindAr ? 'عكس ' + kindAr : 'عكس حركة') + ' بتاريخ ' + m.date + (reason ? ' — ' + reason : '')
+    });
+    rev.reverses = m.id;
+    m.reversed = true;
+    m.reversedAt = nowISO();
+    m.reversedBy = rev.id;
+    return rev;
+  }
+
+  function reverseMove(book, partnerId, moveId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerById(book, partnerId);
+    if (!p) return { error: 'الشريك السريع مش موجود' };
+    var m = findMove(book, p.id, moveId);
+    if (!m) return { error: 'الحركة مش موجودة في كشف حساب ' + p.name };
+    if (m.reversed) return { error: 'الحركة دي معكوسة بالفعل' };
+    if (m.kind === MOVE.reversal) return { error: 'حركة العكس نفسها مابتتعكش — اعكس الحركة الأصلية بس' };
+    if (m.kind === MOVE.dealProfit) {
+      return { error: 'ده ربح صفقة — اعكس الصفقة نفسها (reverseDeal) عشان ترجع مفتوحة وتتقفل بالأرقام الصح' };
+    }
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ العكس لازم يكون بصيغة YYYY-MM-DD' };
+    var reason = str(i.reason);
+    var amount = r2(m.amount);
+
+    var nb = bookWithFast(book);
+    var np = partnerById(nb, p.id);
+    var nm = findMove(nb, p.id, moveId);
+
+    if (nm.kind === MOVE.capitalIn) {
+      var alloc = allocatedCapital(nb, np.id);
+      if (r2(num(np.capital) - amount) < alloc) {
+        return { error: 'رأس المال ده محجوز في صفقات مفتوحة (' + money(alloc) + ') — اقفل الصفقات الأول وبعدين اعكس الإيداع' };
+      }
+      np.capital = r2(num(np.capital) - amount);
+    } else if (nm.kind === MOVE.withdrawProfit) {
+      if (r2(num(np.profitWithdrawn) - amount) < 0) {
+        return { error: 'المسحوبات المسجلة أقل من كده — راجع الكشف' };
+      }
+      np.profitWithdrawn = r2(num(np.profitWithdrawn) - amount);
+    } else if (nm.kind === MOVE.compound) {
+      var alloc2 = allocatedCapital(nb, np.id);
+      if (r2(num(np.capital) - amount) < alloc2 || r2(num(np.profitCompounded) - amount) < 0) {
+        return { error: 'الأرباح المتراكمة دي بقت في رأس المال وشغالة في صفقات — اقفل الصفقات الأول' };
+      }
+      np.capital = r2(num(np.capital) - amount);
+      np.profitCompounded = r2(num(np.profitCompounded) - amount);
+    } else if (nm.kind === MOVE.withdrawCapital) {
+      np.capital = r2(num(np.capital) + amount);
+    } else if (nm.kind === MOVE.capitalReturn || nm.kind === MOVE.profitPayout) {
+      if (np.status === P_STATUS.closed) {
+        return { error: 'حساب ' + np.name + ' مقفول — اعكس حركة الإغلاق الأول وبعدين اعكس ' + (nm.kindAr || 'الحركة') };
+      }
+      if (nm.kind === MOVE.capitalReturn) np.capital = r2(num(np.capital) + amount);
+      else np.profitWithdrawn = r2(num(np.profitWithdrawn) - amount);
+    } else if (nm.kind === MOVE.close) {
+      np.status = P_STATUS.active;
+      np.closedAt = '';
+    } else {
+      return { error: 'نوع الحركة ده مابيتعكش من هنا: ' + (nm.kindAr || nm.kind) };
+    }
+
+    if (partnerBalance(np) < 0) {
+      return { error: 'العكس ده هيخلّي رصيد ' + np.name + ' بالسالب — العملية مرفوضة' };
+    }
+    var rev = markReversed(nb, np, nm, date, reason);
+    return { ok: { reversal: rev, reversed: nm, partner: np }, book: nb };
+  }
+
+  /* عكس إغلاق صفقة: بيرجّع الربح، بيعكس مستند إيراد الشركة، وبيفتح الصفقة تاني */
+  function reverseDeal(book, dealId, data) {
+    if (!isBook(book)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var deal = dealById(book, dealId);
+    if (!deal) return { error: 'الصفقة ' + str(dealId) + ' مش موجودة' };
+    if (deal.status !== DEAL_STATUS.closed) return { error: 'الصفقة ' + deal.id + ' لسه مفتوحة — مفيش إغلاق يتعكس' };
+    var p = partnerById(book, deal.partnerId);
+    if (!p) return { error: 'شريك الصفقة مش موجود في الدفتر' };
+    if (p.status === P_STATUS.closed) return { error: 'حساب ' + p.name + ' مقفول — اعكس الإغلاق الأول' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ العكس لازم يكون بصيغة YYYY-MM-DD' };
+    var reason = str(i.reason);
+    var share = r2((deal.shares && deal.shares.partner) || 0);
+    if (availableProfit(p) < share) {
+      return { error: 'أرباح الصفقة دي اتصرفت أو اتراكمت (' + money(share) + ') — اعكس السحب أو التراكم الأول وبعدين اعكس الصفقة' };
+    }
+
+    var nb = bookWithFast(book);
+    var nd = dealById(nb, deal.id);
+    var np = partnerById(nb, deal.partnerId);
+    var shares = nd.shares || { partner: 0, captain: 0, company: 0 };
+
+    np.profitEarned = r2(num(np.profitEarned) - num(shares.partner));
+    np.captainEarned = r2(num(np.captainEarned) - num(shares.captain));
+    np.companyEarned = r2(num(np.companyEarned) - num(shares.company));
+
+    var mv = (nb.fastMoves || []).filter(function (m) {
+      return m.partnerId === np.id && m.kind === MOVE.dealProfit && m.ref === nd.id && !m.reversed;
+    })[0] || null;
+    var rev = mv ? markReversed(nb, np, mv, date, reason, 'ربح صفقة ' + nd.id) : null;
+
+    var doc = (nb.docs || []).filter(function (d) {
+      return d.kind === 'income' && d.dealId === nd.id && !d.reversed;
+    })[0] || null;
+    if (doc) {
+      doc.reversed = true;
+      doc.reversedAt = nowISO();
+      doc.reason = 'عكس حصة الشركة من الصفقة ' + nd.id + (reason ? ' — ' + reason : '');
+    }
+
+    nd.reversals = nd.reversals || [];
+    nd.reversals.push({
+      at: nowISO(), date: date, reason: reason,
+      net: r2(nd.net), shares: { partner: r2(shares.partner), captain: r2(shares.captain), company: r2(shares.company) },
+      docNo: nd.docNo || ''
+    });
+    nd.status = DEAL_STATUS.open;
+    nd.closedDate = '';
+    nd.revenue = 0; nd.cogs = 0; nd.expenses = 0; nd.net = 0;
+    nd.shares = { partner: 0, captain: 0, company: 0 };
+    nd.docId = ''; nd.docNo = '';
+
+    return { ok: { deal: nd, reversal: rev, reversedDoc: doc, partner: np }, book: nb };
+  }
+
+  /* ================================================================
+     12) التصدير والطباعة — بنفس شكل تصدير باقي البرنامج
+     (sheet: {name, widths, rows, freeze, filter} وخلايا {v, t})
+     ================================================================ */
+  function H(a) { return a.map(function (t) { return { v: t, t: 'h' }; }); }
+  function X(v) { return { v: v == null ? '' : v, t: 's' }; }
+  function Dc(d) { return { v: d, t: 'd' }; }
+  function Nc(n) { return { v: Number(n) || 0, t: 'n' }; }
+  function Bc(n) { return { v: Number(n) || 0, t: 'nb' }; }
+
+  function statementSheet(book, partnerId) {
+    var st = partnerStatement(book, partnerId);
+    if (st.error) return st;
+    var s = st.ok;
+    var rows = [];
+    rows.push([{ v: 'كشف حساب شريك — ' + s.partner.name, t: 'ttl' }]);
+    rows.push([{ v: 'رقم ' + s.partner.no + ' — ' + (s.partner.statusAr || '') +
+      (s.partner.phone ? ' — ' + s.partner.phone : ''), t: 'tb' }]);
+    rows.push([]);
+    rows.push(H(['التاريخ', 'الحركة', 'المرجع', 'داخل', 'خارج', 'الرصيد', 'ملاحظات']));
+    var totalIn = 0, totalOut = 0;
+    s.moves.forEach(function (m) {
+      var din = m.delta > 0 ? m.delta : 0;
+      var dout = m.delta < 0 ? -m.delta : 0;
+      totalIn = r2(totalIn + din);
+      totalOut = r2(totalOut + dout);
+      rows.push([Dc(m.date), X(m.kindAr + (m.reversed ? ' (معكوسة)' : '')), X(m.ref || ''),
+        din ? Nc(din) : '', dout ? Nc(dout) : '', Nc(m.balance), X(m.note || '')]);
+    });
+    rows.push([{ v: 'الإجمالي', t: 'hn' }, '', '', Bc(totalIn), Bc(totalOut), Bc(s.summary.balance), '']);
+    rows.push([]);
+    rows.push([{ v: 'الملخص', t: 'tb' }]);
+    var sum = s.summary;
+    var pairs = [
+      ['رأس المال', sum.capital], ['محجوز في صفقات مفتوحة', sum.allocated], ['الرصيد الحر', sum.free],
+      ['إجمالي الأرباح', sum.profitEarned], ['المسحوب', sum.profitWithdrawn], ['أرباح متراكمة في رأس المال', sum.profitCompounded],
+      ['الأرباح المتاحة', sum.availableProfit], ['الرصيد', sum.balance],
+      ['نصيب الكابتن من صفقاته', sum.captainEarned], ['حصة الشركة من صفقاته', sum.companyEarned]
+    ];
+    pairs.forEach(function (pr) {
+      rows.push([X(pr[0]), Nc(pr[1]), '', '', '', '', '']);
+    });
+    rows.push([]);
+    rows.push([{ v: 'الصفقات', t: 'tb' }]);
+    rows.push(H(['الصفقة', 'التاريخ', 'الحالة', 'رأس المال المخصص', 'الربح الصافي', 'نصيب الشريك', 'مستند الشركة']));
+    s.deals.forEach(function (d) {
+      rows.push([X(d.id), Dc(d.closedDate || d.date), X(d.statusAr || ''), Nc(d.capital),
+        Nc(d.net), Nc((d.shares && d.shares.partner) || 0), X(d.docNo || '')]);
+    });
+    return { name: 'كشف حساب الشريك — ' + s.partner.name, widths: [12, 24, 12, 13, 13, 13, 34], rows: rows, freeze: 0, filter: null };
+  }
+
+  /* نسخة نصية للطباعة أو النسخ — سطر لكل حركة */
+  function statementText(book, partnerId) {
+    var st = partnerStatement(book, partnerId);
+    if (st.error) return st;
+    var s = st.ok, sum = s.summary;
+    var lines = [];
+    lines.push('كشف حساب شريك — ' + s.partner.name + ' (' + s.partner.no + ')');
+    lines.push('الحالة: ' + (s.partner.statusAr || '') + (s.partner.closedAt ? ' — اتقفل في ' + s.partner.closedAt : ''));
+    lines.push('');
+    lines.push('التاريخ | الحركة | المرجع | داخل | خارج | الرصيد');
+    s.moves.forEach(function (m) {
+      lines.push(m.date + ' | ' + m.kindAr + (m.reversed ? ' (معكوسة)' : '') + ' | ' + (m.ref || '-') +
+        ' | ' + (m.delta > 0 ? fmt(m.delta) : '-') + ' | ' + (m.delta < 0 ? fmt(-m.delta) : '-') + ' | ' + fmt(m.balance));
+    });
+    lines.push('');
+    lines.push('رأس المال: ' + money(sum.capital) + ' — محجوز: ' + money(sum.allocated) + ' — حر: ' + money(sum.free));
+    lines.push('إجمالي الأرباح: ' + money(sum.profitEarned) + ' — المسحوب: ' + money(sum.profitWithdrawn) +
+      ' — المتراكم: ' + money(sum.profitCompounded) + ' — المتاح: ' + money(sum.availableProfit));
+    lines.push('الرصيد: ' + money(sum.balance));
+    return { ok: { name: s.partner.name, text: lines.join('\n'), lines: lines } };
+  }
+
   /* ---------- قراءة مساعدة للشاشات ---------- */
   function listDeals(book, filter) {
     var f = filter || {};
@@ -683,6 +900,11 @@ var FASTPARTNER = (function () {
     partnerStatement: partnerStatement,
     partnersSummary: partnersSummary,
     toCompanyIncome: toCompanyIncome,
+    reverseMove: reverseMove,
+    reverseDeal: reverseDeal,
+    statementSheet: statementSheet,
+    statementText: statementText,
+    findMove: findMove,
     listDeals: listDeals,
     partnerById: partnerById,
     dealById: dealById,
