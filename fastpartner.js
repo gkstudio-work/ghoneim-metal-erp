@@ -23,9 +23,12 @@
    1) التقريب: كل مبلغ بيتقرّب لقرشين (r2)، والفرق اللي بيفضل من التقريب بيتحمّل على حصة
       الشركة — يعني حصة الشريك وحصة الكابتن بيتحسبوا الأول بالتقريب، وحصة الشركة =
       الربح الصافي − الاتنين. كده مجموع الأنصبة الأربعة = الربح الصافي بالظبط، ومافيش قرش بيضيع.
-   2) الصفقة الخسرانة (ربح صافي سالب) بتترفض: الوحدة دي مابتوزعش خسارة على الشريك ولا
-      بتعمل رصيد سالب، والقرار فيها للكابتن (يتسجلLoss بطريقة تانية أو تعديل الأرقام).
-      الصفقة اللي ربحها صفر بتتقفل عادي ومن غير أي أنصبة.
+   2) الصفقة الخسرانة (ربح صافي سالب) مسموحة، وبالقاعدة اللي الكابتن حددها بنفسه:
+      «الشريك السريع عشان أجيبه وأكسبه ليا، أنا اللي هبقى متحمل خسارته».
+      يعني: نصيب الشريك = صفر ومابيتحملش أي خسارة ورأس ماله بيفضل زي ما هو ويرجع له كامل،
+      والخسارة كلها على الكابتن (نصيبه = الربح الصافي السالب)، وحصة الشركة = صفر ومن غير
+      مستند إيراد. كشف حساب الشريك بيوري الخسارة كسطر «خسارة على الكابتن» بتأثير صفر على
+      رصيده — مش خصم من فلوسه. الصفقة اللي ربحها صفر بتتقفل عادي ومن غير أي أنصبة.
    3) إغلاق حساب الشريك بيرجّع له أصل رأس ماله + أي أرباح متبقية لسه ما سحبهاش، وبعدها
       الرصيد = صفر والحساب مقفول. مفيش أرباح بتتبلع ولا رصيد بيعلّق.
    4) مستند إيراد الشركة بيتسجل من غير أي حركة خزنة (pay فاضية): فلوس الصفقة نفسها مش
@@ -61,7 +64,8 @@ var FASTPARTNER = (function () {
     capitalReturn: 'capital_return',
     profitPayout: 'profit_payout',
     close: 'close',
-    reversal: 'reversal'
+    reversal: 'reversal',
+    captainLoss: 'captain_loss'
   };
   var MOVE_AR = {
     capital_in: 'إيداع رأس مال',
@@ -72,7 +76,8 @@ var FASTPARTNER = (function () {
     capital_return: 'إرجاع رأس المال',
     profit_payout: 'صرف أرباح عند الإغلاق',
     close: 'إغلاق الحساب',
-    reversal: 'عكس حركة'
+    reversal: 'عكس حركة',
+    captain_loss: 'خسارة على الكابتن'
   };
 
   /* ---------- أدوات صغيرة ---------- */
@@ -179,6 +184,7 @@ var FASTPARTNER = (function () {
       balance: partnerBalance(p),
       captainEarned: r2(p.captainEarned),
       companyEarned: r2(p.companyEarned),
+      captainLoss: r2(p.lossOnCaptain),
       openDeals: openDealsOf(book, p.id).length,
       status: p.status
     };
@@ -245,6 +251,7 @@ var FASTPARTNER = (function () {
       profitCompounded: 0,
       captainEarned: 0,
       companyEarned: 0,
+      lossOnCaptain: 0,
       note: str(i.note),
       createdAt: nowISO(),
       closedAt: ''
@@ -321,11 +328,14 @@ var FASTPARTNER = (function () {
      ================================================================ */
   function splitProfit(net) {
     var total = r2(net);
+    /* صفقة خسرانة: الشريك مابيتحملش خسارة (صفر)، والخسارة كلها على الكابتن، والشركة صفر.
+       المجموع بيساوي الربح الصافي بالظبط (0 + السالب + 0). */
+    if (total < 0) return { net: total, partner: 0, captain: total, company: 0, loss: true };
     var partnerShare = r2(total * SPLIT.partner);
     var captainShare = r2(total * SPLIT.captain);
     /* فرق التقريب كله على الشركة — كده المجموع بيساوي الربح الصافي بالظبط */
     var companyShare = r2(total - partnerShare - captainShare);
-    return { net: total, partner: partnerShare, captain: captainShare, company: companyShare };
+    return { net: total, partner: partnerShare, captain: captainShare, company: companyShare, loss: false };
   }
 
   function closeDeal(book, dealId, data) {
@@ -349,10 +359,6 @@ var FASTPARTNER = (function () {
     if (!(expenses >= 0)) return { error: 'مصاريف الصفقة لازم تكون رقم صفر أو أكبر' };
 
     var net = r2(revenue - cogs - expenses);
-    if (net < 0) {
-      return { error: 'الصفقة خسرانة ' + money(Math.abs(net)) + ' — الوحدة مابتوزعش خسارة على الشريك. ' +
-        'راجع الأرقام، أو سجّل الخسارة في دفتر الشركة بطريقة تانية قبل الإغلاق' };
-    }
     var sh = splitProfit(net);
     if (r2(sh.partner + sh.captain + sh.company) !== sh.net) {
       return { error: 'خطأ داخلي في تقريب الأنصبة — العملية اتلغت' };
@@ -368,6 +374,7 @@ var FASTPARTNER = (function () {
     nd.expenses = expenses;
     nd.net = sh.net;
     nd.shares = { partner: sh.partner, captain: sh.captain, company: sh.company };
+    nd.loss = !!sh.loss;
 
     if (sh.partner > 0) {
       np.profitEarned = r2(num(np.profitEarned) + sh.partner);
@@ -378,6 +385,14 @@ var FASTPARTNER = (function () {
     }
     np.captainEarned = r2(num(np.captainEarned) + sh.captain);
     np.companyEarned = r2(num(np.companyEarned) + sh.company);
+    /* خسارة: بتتسجل في كشف الشريك كسطر بيوري الخسارة، بتأثير صفر على رصيده */
+    if (sh.loss) {
+      np.lossOnCaptain = r2(num(np.lossOnCaptain) + Math.abs(sh.net));
+      pushMove(nb, np, {
+        date: date, kind: MOVE.captainLoss, amount: r2(Math.abs(sh.net)), delta: 0, ref: nd.id,
+        note: 'الصفقة خسرت ' + money(Math.abs(sh.net)) + ' — الخسارة على الكابتن، والشريك مابيتحملش حاجة'
+      });
+    }
 
     /* حصة الشركة: مستند إيراد حقيقي في نفس دفتر logic.js */
     var doc = null;
@@ -404,7 +419,7 @@ var FASTPARTNER = (function () {
     return {
       ok: {
         deal: nd,
-        shares: { net: sh.net, partner: sh.partner, captain: sh.captain, company: sh.company },
+        shares: { net: sh.net, partner: sh.partner, captain: sh.captain, company: sh.company, loss: !!sh.loss },
         doc: doc,
         partner: np
       },
@@ -606,6 +621,7 @@ var FASTPARTNER = (function () {
           balance: bal.balance,
           captainEarned: bal.captainEarned,
           companyEarned: bal.companyEarned,
+          captainLoss: bal.captainLoss,
           openDeals: bal.openDeals,
           status: bal.status
         }
@@ -626,7 +642,7 @@ var FASTPARTNER = (function () {
         profitEarned: b.profitEarned, profitWithdrawn: b.profitWithdrawn,
         profitCompounded: b.profitCompounded, availableProfit: b.availableProfit,
         balance: b.balance, captainEarned: b.captainEarned, companyEarned: b.companyEarned,
-        openDeals: b.openDeals
+        captainLoss: b.captainLoss, openDeals: b.openDeals
       };
     });
     var totals = list.reduce(function (t, r) {
@@ -640,9 +656,10 @@ var FASTPARTNER = (function () {
       t.balance = r2(t.balance + r.balance);
       t.captainEarned = r2(t.captainEarned + r.captainEarned);
       t.companyEarned = r2(t.companyEarned + r.companyEarned);
+      t.captainLoss = r2(t.captainLoss + r.captainLoss);
       return t;
     }, { capital: 0, allocated: 0, free: 0, profitEarned: 0, profitWithdrawn: 0,
-      profitCompounded: 0, availableProfit: 0, balance: 0, captainEarned: 0, companyEarned: 0 });
+      profitCompounded: 0, availableProfit: 0, balance: 0, captainEarned: 0, companyEarned: 0, captainLoss: 0 });
     totals.partners = list.length;
     totals.active = list.filter(function (r) { return r.status === P_STATUS.active; }).length;
     return { ok: { partners: list, totals: totals } };
@@ -771,10 +788,17 @@ var FASTPARTNER = (function () {
     np.captainEarned = r2(num(np.captainEarned) - num(shares.captain));
     np.companyEarned = r2(num(np.companyEarned) - num(shares.company));
 
-    var mv = (nb.fastMoves || []).filter(function (m) {
-      return m.partnerId === np.id && m.kind === MOVE.dealProfit && m.ref === nd.id && !m.reversed;
-    })[0] || null;
-    var rev = mv ? markReversed(nb, np, mv, date, reason, 'ربح صفقة ' + nd.id) : null;
+    var revs = [];
+    (nb.fastMoves || []).filter(function (m) {
+      return m.partnerId === np.id && m.ref === nd.id && !m.reversed &&
+        (m.kind === MOVE.dealProfit || m.kind === MOVE.captainLoss);
+    }).forEach(function (m) {
+      revs.push(markReversed(nb, np, m, date, reason, (m.kind === MOVE.captainLoss ? 'خسارة صفقة ' : 'ربح صفقة ') + nd.id));
+    });
+    var rev = revs[0] || null;
+    if (num(shares.captain) < 0) {
+      np.lossOnCaptain = r2(num(np.lossOnCaptain) - Math.abs(num(shares.captain)));
+    }
 
     var doc = (nb.docs || []).filter(function (d) {
       return d.kind === 'income' && d.dealId === nd.id && !d.reversed;
@@ -797,7 +821,7 @@ var FASTPARTNER = (function () {
     nd.shares = { partner: 0, captain: 0, company: 0 };
     nd.docId = ''; nd.docNo = '';
 
-    return { ok: { deal: nd, reversal: rev, reversedDoc: doc, partner: np }, book: nb };
+    return { ok: { deal: nd, reversal: rev, reversals: revs, reversedDoc: doc, partner: np }, book: nb };
   }
 
   /* ================================================================
@@ -837,7 +861,8 @@ var FASTPARTNER = (function () {
       ['رأس المال', sum.capital], ['محجوز في صفقات مفتوحة', sum.allocated], ['الرصيد الحر', sum.free],
       ['إجمالي الأرباح', sum.profitEarned], ['المسحوب', sum.profitWithdrawn], ['أرباح متراكمة في رأس المال', sum.profitCompounded],
       ['الأرباح المتاحة', sum.availableProfit], ['الرصيد', sum.balance],
-      ['نصيب الكابتن من صفقاته', sum.captainEarned], ['حصة الشركة من صفقاته', sum.companyEarned]
+      ['نصيب الكابتن من صفقاته', sum.captainEarned], ['حصة الشركة من صفقاته', sum.companyEarned],
+      ['خسائر على الكابتن', sum.captainLoss || 0]
     ];
     pairs.forEach(function (pr) {
       rows.push([X(pr[0]), Nc(pr[1]), '', '', '', '', '']);

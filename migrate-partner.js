@@ -82,7 +82,8 @@ function migratePartner(book, opts) {
     });
     var withdrawn = r2(earned - profitBalance);
     if (withdrawn < 0) warnings.push(name + ': المسحوبات المحسوبة سالبة (' + withdrawn + ') — راجع كشف الحساب القديم');
-    if (earned < 0) warnings.push(name + ': أرباح متراكمة سالبة (' + earned + ') — الحساب ده فيه خسائر في النموذج القديم');
+    if (earned < 0) warnings.push(name + ': أرباح متراكمة سالبة (' + earned + ') — النموذج القديم كان بيخصم الخسارة من الشريك؛ ' +
+      'الأرقام المستوردة اتحفظت زي ما هي (مش بنعيد كتابة تاريخ)، بس من هنا ورايح الخسارة على الكابتن لوحده');
 
     nb.seq.FP = (nb.seq.FP || 0) + 1;
     var p = {

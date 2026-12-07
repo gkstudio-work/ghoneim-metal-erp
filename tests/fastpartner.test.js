@@ -172,10 +172,9 @@ test('حصة الشركة بتتسجل مستند إيراد kind=income ref=PAR
 });
 
 /* 11 */
-test('الصفقة الخسرانة بتترفض، والصفقة اللي ربحها صفر بتتقفل من غير أنصبة', function () {
+test('الصفقة اللي ربحها صفر بتتقفل من غير أنصبة ومن غير مستند', function () {
   var w = withPartner(10000);
   var b = alloc(w.book, w.id, 'D-1', 5000);
-  err(FP.closeDeal(b, 'D-1', { revenue: 100, cogs: 150, expenses: 0, date: '2026-12-05' }), 'خسرانة');
   var r = closeDeal(b, 'D-1', 1000, 800, 200);
   eq(r.ok.shares.net, 0, 'ربح صفر');
   eq(r.ok.doc, null, 'مفيش مستند إيراد بمبلغ صفر');
@@ -618,6 +617,121 @@ test('كشف الحساب النصي للطباعة فيه كل حركة وال�
   if (t.text.indexOf('الرصيد:') < 0) throw new Error('الملخص مش في النص');
   eq(t.lines.length, 10, 'عدد السطور');
   err(FP.statementText(b, 'مش موجود'), 'مش موجود');
+});
+
+/* 37 */
+test('صفقة خاسرة: الشريك صفر ورأسماله كامل، والخسارة كلها على الكابتن، والشركة صفر', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  var docsBefore = b.docs.length;
+  var r = closeDeal(b, 'D-1', 100, 150, 0, '2026-12-05');          // خسارة 50
+  eq(r.ok.shares.net, -50, 'الربح الصافي سالب');
+  eq(r.ok.shares.partner, 0, 'نصيب الشريك صفر');
+  eq(r.ok.shares.captain, -50, 'الخسارة على الكابتن');
+  eq(r.ok.shares.company, 0, 'حصة الشركة صفر');
+  eq(r.ok.shares.loss, true, 'معلم كخسارة');
+  eq(r.ok.doc, null, 'مفيش مستند إيراد');
+  eq(r.book.docs.length, docsBefore, 'مفيش أي مستند اتسجل');
+  var bal = FP.partnerBalances(r.book, w.id);
+  eq(bal.profitEarned, 0, 'الشريك مكسبش حاجة');
+  eq(bal.balance, 10000, 'رصيد الشريك زي ما هو');
+  eq(bal.capital, 10000, 'رأس المال كامل');
+  eq(bal.free, 10000, 'رأس المال رجع حر كامل');
+  eq(bal.captainEarned, -50, 'نصيب الكابتن بالسالب');
+  eq(bal.captainLoss, 50, 'خسارة الكابتن');
+  err(FP.toCompanyIncome(r.book, 'D-1'), 'مفيش مستند');
+});
+
+/* 38 */
+test('كشف حساب الشريك بيوري الخسارة كسطر «خسارة على الكابتن» مش خصم من الشريك', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  b = closeDeal(b, 'D-1', 100, 150, 0, '2026-12-05').book;
+  var st = ok(FP.partnerStatement(b, w.id)).ok;
+  var lossRow = st.moves.filter(function (m) { return m.kind === 'captain_loss'; })[0];
+  if (!lossRow) throw new Error('مفيش سطر خسارة في الكشف');
+  eq(lossRow.kindAr, 'خسارة على الكابتن', 'اسم السطر');
+  eq(lossRow.amount, 50, 'قيمة الخسارة');
+  eq(lossRow.delta, 0, 'تأثيرها على رصيد الشريك صفر');
+  eq(lossRow.balance, 10000, 'الرصيد بعد السطر زي ما هو');
+  eq(lossRow.ref, 'D-1', 'مرتبط بالصفقة');
+  eq(st.summary.balance, 10000, 'رصيد الشريك في الملخص');
+  eq(st.summary.captainLoss, 50, 'خسائر الكابتن في الملخص');
+  eq(st.summary.captainEarned, -50, 'نصيب الكابتن');
+  st.moves.forEach(function (m) { if (m.balance < 0) throw new Error('رصيد سالب في الكشف: ' + m.kind); });
+  var sh = ok(FP.statementSheet(b, w.id));
+  var hasLossLine = sh.rows.filter(function (r) { return r[0] && r[0].v === 'خسائر على الكابتن'; }).length;
+  eq(hasLossLine, 1, 'سطر الخسارة في التصدير');
+});
+
+/* 39 */
+test('دقة تقسيم الخسارة: مجموع الأنصبة = الربح الصافي السالب بالظبط', function () {
+  [-50, -0.01, -333.33, -1000.5, -7.77, -99999.99].forEach(function (net) {
+    var s = FP.splitProfit(net);
+    eq(s.partner, 0, 'نصيب الشريك في الخسارة ' + net);
+    eq(s.company, 0, 'حصة الشركة في الخسارة ' + net);
+    eq(s.captain, FP.r2(net), 'نصيب الكابتن في الخسارة ' + net);
+    eq(FP.r2(s.partner + s.captain + s.company), FP.r2(net), 'المجموع = الصافي ' + net);
+    eq(s.loss, true, 'معلم كخسارة ' + net);
+  });
+  eq(FP.splitProfit(0).partner, 0, 'صفر: نصيب الشريك');
+  eq(FP.splitProfit(0).captain, 0, 'صفر: نصيب الكابتن');
+  eq(FP.splitProfit(0).company, 0, 'صفر: حصة الشركة');
+});
+
+/* 40 */
+test('سلسلة خسارة ورا خسارة: مفيش رصيد سالب ورأس مال الشريك بيرجع كامل', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 6000);
+  b = closeDeal(b, 'D-1', 100, 400, 0, '2026-12-05').book;          // خسارة 300
+  b = alloc(b, w.id, 'D-2', 4000, '2026-12-06');
+  b = closeDeal(b, 'D-2', 500, 900, 100, '2026-12-09').book;        // خسارة 500
+  var bal = FP.partnerBalances(b, w.id);
+  eq(bal.captainLoss, 800, 'إجمالي خسائر الكابتن');
+  eq(bal.captainEarned, -800, 'نصيب الكابتن تراكمي');
+  eq(bal.balance, 10000, 'رصيد الشريك ما اتغيّرش');
+  eq(bal.profitEarned, 0, 'مفيش أرباح');
+  var st = ok(FP.partnerStatement(b, w.id)).ok;
+  eq(st.moves.filter(function (m) { return m.kind === 'captain_loss'; }).length, 2, 'سطرين خسارة');
+  st.moves.forEach(function (m) { if (m.balance < 0) throw new Error('رصيد سالب: ' + m.kind); });
+  var wc = ok(FP.withdrawCapital(b, w.id, { amount: 10000, date: '2026-12-10' }));
+  eq(FP.partnerBalances(wc.book, w.id).balance, 0, 'سحب رأس المال كله بعد الخسائر');
+  var close = ok(FP.closePartner(wc.book, w.id, { date: '2026-12-20' }));
+  eq(close.ok.totalPaid, 0, 'مفيش حاجة متبقية');
+});
+
+/* 41 */
+test('عكس صفقة خاسرة: الخسارة بتتشال عن الكابتن والصفقة ترجع مفتوحة', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 10000);
+  var r1 = closeDeal(b, 'D-1', 100, 150, 0, '2026-12-05');          // خسارة 50
+  var rv = ok(FP.reverseDeal(r1.book, 'D-1', { date: '2026-12-06', reason: 'الفاتورة غلط' }));
+  var bal = FP.partnerBalances(rv.book, w.id);
+  eq(rv.ok.deal.status, 'open', 'الصفقة رجعت مفتوحة');
+  eq(bal.captainEarned, 0, 'نصيب الكابتن رجع صفر');
+  eq(bal.captainLoss, 0, 'خسارة الكابتن اترجعت');
+  eq(bal.balance, 10000, 'رصيد الشريك زي ما هو');
+  eq(bal.allocated, 10000, 'رأس المال محجوز للصفقة تاني');
+  eq(rv.ok.reversals.length, 1, 'حركة عكس واحدة (سطر الخسارة)');
+  var r2 = closeDeal(rv.book, 'D-1', 18000, 12000, 1000, '2026-12-09');
+  eq(r2.ok.shares.partner, 2500, 'اتقفلت تاني بربح والقسمة العادية');
+  eq(r2.ok.shares.captain, 1250, 'نصيب الكابتن بعد التصحيح');
+  eq(FP.partnerBalances(r2.book, w.id).captainLoss, 0, 'مفيش خسائر متبقية');
+});
+
+/* 42 */
+test('الخسارة بعد الربح: الأرباح القديمة مابتتلمسش والرصيد بيفضل صحيح', function () {
+  var w = withPartner(10000);
+  var b = alloc(w.book, w.id, 'D-1', 5000);
+  b = closeDeal(b, 'D-1', 8000, 5000, 500, '2026-12-05').book;      // ربح 2,500 → 1,250
+  b = alloc(b, w.id, 'D-2', 3000, '2026-12-06');
+  b = closeDeal(b, 'D-2', 1000, 2000, 0, '2026-12-09').book;        // خسارة 1,000
+  var bal = FP.partnerBalances(b, w.id);
+  eq(bal.profitEarned, 1250, 'أرباح الشريك زي ما هي');
+  eq(bal.balance, 11250, 'الرصيد');
+  eq(bal.captainEarned, 625 - 1000, 'نصيب الكابتن = 625 من الربح − 1,000 خسارة');
+  eq(bal.captainLoss, 1000, 'خسارة مسجلة');
+  eq(bal.free, 10000, 'رأس المال حر بالكامل');
 });
 
 console.log('\n' + pass + ' نجح، ' + fail + ' فشل، الإجمالي ' + (pass + fail));
