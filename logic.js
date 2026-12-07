@@ -712,6 +712,60 @@ var GM = (function () {
     });
     log(db, 'تحويل مخزون', d.no); return { ok: d };
   }
+  /* ---------- نقل بضاعة بين شركتين بتكلفتها ----------
+     البضاعة بتطلع من شركة بتكلفتها الفعلية من لوطات المخزون (FIFO)، وبتدخل الشركة التانية
+     بنفس التكلفة بالظبط. مفيش ربح ولا خسارة، ومجموع قيمة المخزون للشركتين بيفضل زي ما هو. */
+  function fifoPortions(db, itemId, qty) {
+    var L = lots(db, itemId), need = qty, out = [], total = 0;
+    for (var i = 0; i < L.length && need > 1e-9; i++) {
+      var take = Math.min(need, L[i].qty);
+      if (take > 1e-9) { out.push({ qty: r2(take), cost: Number(L[i].cost) || 0 }); total += take * (Number(L[i].cost) || 0); need -= take; }
+    }
+    return { portions: out, total: r2(total), short: r2(need) };
+  }
+  function crossTransfer(srcDb, dstDb, data) {
+    var qty = Number(data.qty) || 0;
+    if (!(qty > 0)) return { error: 'الكمية لازم أكبر من صفر' };
+    var srcItem = (srcDb.items || []).filter(function (i) { return i.id === data.itemId; })[0];
+    if (!srcItem) return { error: 'الصنف مش موجود في الشركة اللي بيطلع منها' };
+    var have = physical(srcDb, srcItem.id);
+    if (have < qty - 1e-9) return { error: 'الرصيد غير كافي: ' + srcItem.name + ' — على الشركة ' + fmt(have) + '، المطلوب ' + fmt(qty) };
+    var fp = fifoPortions(srcDb, srcItem.id, qty);
+    if (fp.short > 1e-9) return { error: 'لوطات المخزون مش مكفية للكمية دي' };
+    var totalCost = fp.total;
+    var unitCost = qty > 0 ? r2(totalCost / qty) : 0;
+    var date = data.date || today();
+    var ref = uid('cx');
+    var dstItem = (dstDb.items || []).filter(function (i) { return i.name === srcItem.name; })[0];
+    var createdItem = false;
+    if (!dstItem) {
+      dstItem = { id: uid('i'), code: '', name: srcItem.name, unit: srcItem.unit || '', buy: 0, price: 0, min: 0, cost: 0,
+        cat: srcItem.cat || 'product', types: [], units: [], costRows: [] };
+      dstDb.items = dstDb.items || []; dstDb.items.push(dstItem); createdItem = true;
+    }
+    var outNo = nextNo(srcDb, 'CX');
+    var dOut = { id: uid('d'), kind: 'cxout', no: outNo, date: date, toCo: data.toId || '', ref: ref,
+      itemId: srcItem.id, itemName: srcItem.name, qty: qty, unitCost: unitCost, total: totalCost,
+      note: data.note || '', status: 'posted', lines: [{ itemId: srcItem.id, qty: qty, price: unitCost }] };
+    srcDb.docs.push(dOut);
+    var srcWh = data.fromWh || ((srcDb.whs || [])[0] || {}).id;
+    addMove(srcDb, { itemId: srcItem.id, whId: srcWh, qty: -qty, cost: unitCost, kind: 'cx-out', docId: dOut.id, docNo: outNo });
+    var inNo = nextNo(dstDb, 'CX');
+    var dIn = { id: uid('d'), kind: 'cxin', no: inNo, date: date, fromCo: data.fromId || '', ref: ref,
+      itemId: dstItem.id, itemName: dstItem.name, qty: qty, unitCost: unitCost, total: totalCost,
+      note: data.note || '', status: 'posted', lines: [{ itemId: dstItem.id, qty: qty, price: unitCost }] };
+    dstDb.docs.push(dIn);
+    var dstWh = data.toWh || ((dstDb.whs || [])[0] || {}).id;
+    /* بنسجل الداخل بلوطاته هو، فقيمته في الشركة التانية = نفس قيمة اللي طلع بالظبط */
+    fp.portions.forEach(function (pt) {
+      addMove(dstDb, { itemId: dstItem.id, whId: dstWh, qty: pt.qty, cost: pt.cost, kind: 'cx-in', docId: dIn.id, docNo: inNo });
+    });
+    log(srcDb, 'نقل بين الشركات (خارج)', outNo + ' — ' + srcItem.name + ' ' + fmt(qty) + ' — ' + money(totalCost));
+    log(dstDb, 'نقل بين الشركات (داخل)', inNo + ' — ' + dstItem.name + ' ' + fmt(qty) + ' — ' + money(totalCost));
+    return { ok: { out: dOut, in: dIn, unitCost: unitCost, totalCost: totalCost, createdItem: createdItem,
+      srcValueAfter: stockValue(srcDb), dstValueAfter: stockValue(dstDb), dstItemId: dstItem.id } };
+  }
+
   function createStocktake(db, data) {
     var d = { id: uid('d'), kind: 'stocktake', no: nextNo(db, 'ST'), date: data.date || today(), whId: data.whId, lines: [], status: 'posted' };
     (data.lines || []).forEach(function (l) {
@@ -1018,7 +1072,7 @@ var GM = (function () {
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
-    addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, ensureExpCats: ensureExpCats, expCat: expCat, expCatName: expCatName, expenseSummary: expenseSummary, reverseDoc: reverseDoc, addMove: addMove,
+    crossTransfer: crossTransfer, fifoPortions: fifoPortions, addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, ensureExpCats: ensureExpCats, expCat: expCat, expCatName: expCatName, expenseSummary: expenseSummary, reverseDoc: reverseDoc, addMove: addMove,
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,

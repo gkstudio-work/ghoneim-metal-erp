@@ -1635,6 +1635,7 @@ var GM_XLSX = (function () {
     '#/companies': ['admin'],
     '#/group': ['admin'],
     '#/otherstock': ['admin', 'store', 'accountant'],
+    '#/crossco': ['admin', 'accountant'],
     '#/items': ['admin', 'store', 'sales', 'accountant', 'dataentry'],
     '#/consumables': ['admin', 'store', 'dataentry'],
     '#/stock': ['admin', 'store'],
@@ -1678,7 +1679,7 @@ var GM_XLSX = (function () {
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock','#/crossco'];
   var ROLES_KEY = 'gm_roles';
   function makeDefaultRoles() {
     var base = {
@@ -1794,7 +1795,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -2470,7 +2471,7 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock };
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -2479,7 +2480,7 @@ var GM_XLSX = (function () {
     { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }] },
     { g: 'المبيعات', items: [{ h: '#/sales', t: 'أوامر البيع' }, { h: '#/quotations', t: 'عروض الأسعار' }, { h: '#/deliveries', t: 'التسليمات' }, { h: '#/invoices', t: 'الفواتير' }, { h: '#/returns', t: 'المرتجعات' }] },
     { g: 'المشتريات', items: [{ h: '#/purchases', t: 'أوامر الشراء' }, { h: '#/grn', t: 'إذن استلام البضاعة' }] },
-    { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/otherstock', t: 'مخزون عند الغير' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
+    { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/otherstock', t: 'مخزون عند الغير' }, { h: '#/crossco', t: 'نقل بين الشركات' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
     { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
@@ -2529,7 +2530,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/roles': 'الصلاحيات' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
@@ -3013,6 +3014,7 @@ var GM_XLSX = (function () {
       });
       return;
     }
+    if (e.target.closest('[data-act="cxNew"]')) { cxForm(); return; }
     var whEd = e.target.closest('[data-wh-edit]');
     if (whEd) { whForm(whEd.getAttribute('data-wh-edit')); return; }
     if (e.target.closest('[data-act="expCatAdd"]')) {
@@ -3437,6 +3439,97 @@ var GM_XLSX = (function () {
     return pageHead('الأرصدة والحركات', db.moves.length + ' حركة مخزون') +
       cardTable(['التاريخ', 'الصنف', 'المخزن', 'الحركة', 'الكمية', 'المستند'], rows, 'مفيش حركات مخزون.');
   };
+  /* ---------- نقل بضاعة بين شركتين: بتكلفتها، ومن غير أي ربح ---------- */
+  function cxBook(id) { return id === coActive() ? db : readBook(id); }
+  function cxSaveBooks(srcId, dstId, srcDb, dstDb) {
+    var act = coActive(), okAll = true;
+    if (srcId === act) { db = srcDb; saveLocal(); } else { okAll = writeBook(srcId, srcDb) && okAll; }
+    if (dstId === act) { db = dstDb; saveLocal(); } else { okAll = writeBook(dstId, dstDb) && okAll; }
+    return okAll;
+  }
+  function cxApply(data) {
+    var srcId = data.fromId, dstId = data.toId;
+    if (!srcId || !dstId) return { error: 'اختار الشركتين' };
+    if (srcId === dstId) return { error: 'الشركة اللي بتطلع منها هي نفسها اللي بتدخل فيها' };
+    var srcDb = cxBook(srcId), dstDb = cxBook(dstId);
+    if (!srcDb || !dstDb) return { error: 'مقدرتش أقرا دفتر إحدى الشركتين على الجهاز' };
+    var before = { src: GM.stockValue(srcDb), dst: GM.stockValue(dstDb) };
+    var r = GM.crossTransfer(srcDb, dstDb, { itemId: data.itemId, qty: Number(data.qty) || 0, date: data.date, note: data.note, fromId: srcId, toId: dstId });
+    if (r.error) return r;
+    if (!cxSaveBooks(srcId, dstId, srcDb, dstDb)) return { error: 'تعذر الحفظ على الجهاز' };
+    return { ok: r.ok, before: before, after: { src: r.ok.srcValueAfter, dst: r.ok.dstValueAfter } };
+  }
+  function cxForm() {
+    var cos = myCompanies();
+    if (cos.length < 2) return toast('محتاج شركتين على الأقل', true);
+    var opts = function (sel) { return cos.map(function (c) { return '<option value="' + c.id + '"' + (c.id === sel ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join(''); };
+    var itemsOf = function (id) {
+      var b = cxBook(id) || { items: [] };
+      return (b.items || []).map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + ' — رصيد ' + GM.fmt(GM.physical(b, i.id)) + ' ' + esc(i.unit || '') + '</option>'; }).join('');
+    };
+    var html = '<label class="fld"><span>من شركة (بتطلع منها)</span><select id="cxFrom">' + opts(cos[0].id) + '</select></label>' +
+      '<label class="fld"><span>إلى شركة (بتدخل فيها)</span><select id="cxTo">' + opts(cos[1].id) + '</select></label>' +
+      '<label class="fld"><span>الصنف</span><select id="cxItem">' + itemsOf(cos[0].id) + '</select></label>' +
+      '<label class="fld"><span>الكمية</span><input id="cxQty" type="number" min="0" step="0.01" value="1"></label>' +
+      '<label class="fld"><span>التاريخ</span><input id="cxDate" type="date" value="' + GM.today() + '"></label>' +
+      '<label class="fld"><span>ملاحظة</span><input id="cxNote" placeholder="مثال: أواني رايحة تتجمّع حوامل"></label>' +
+      '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:6px 0 0">البضاعة بتطلع بتكلفتها من لوطات المخزون وبتدخل الشركة التانية بنفس التكلفة. مفيش ربح ولا خسارة في أي شركة، ومجموع قيمة المخزون للشركتين بيفضل زي ما هو.</p>';
+    openModal('نقل بضاعة بين شركتين', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="cxOk">التالي</button>');
+    $('#cxFrom').onchange = function () { $('#cxItem').innerHTML = itemsOf($('#cxFrom').value); };
+    $('#cxOk').onclick = function () {
+      var srcId = $('#cxFrom').value, dstId = $('#cxTo').value, itemId = $('#cxItem').value, qty = Number($('#cxQty').value) || 0;
+      var dateV = $('#cxDate').value || GM.today(), noteV = $('#cxNote').value || '';
+      if (srcId === dstId) return toast('اختار شركتين مختلفتين', true);
+      if (!(qty > 0)) return toast('الكمية لازم أكبر من صفر', true);
+      var srcDb = cxBook(srcId);
+      var fp = GM.fifoPortions(srcDb, itemId, qty);
+      var it = (srcDb.items || []).filter(function (x) { return x.id === itemId; })[0] || {};
+      var dstItem = ((cxBook(dstId) || {}).items || []).filter(function (x) { return x.name === it.name; })[0];
+      var msg = GM.fmt(qty) + ' ' + (it.unit || '') + ' من «' + it.name + '» من ' + coName(srcId) + ' لـ ' + coName(dstId) +
+        '. تكلفتها من المخزون ' + GM.money(fp.total) + ' (المتوسط ' + GM.fmt(qty ? fp.total / qty : 0) + ' للوحدة).' +
+        (dstItem ? '' : ' الصنف هيتضاف في الشركة التانية من غير أسعار — إنت اللي تكتبها.') +
+        ' مفيش ربح في أي شركة، ومجموع قيمة المخزون للشركتين مش هيتغير.';
+      closeModal();
+      confirmBox('تأكيد النقل', msg, 'انقل', function () {
+        var r = cxApply({ fromId: srcId, toId: dstId, itemId: itemId, qty: qty, date: dateV, note: noteV });
+        if (r.error) { toast(r.error, true); return; }
+        render();
+        toast('اتنقلت ' + GM.fmt(qty) + ' — ' + r.ok.out.no + ' / ' + r.ok.in.no + ' بتكلفة ' + GM.money(r.ok.totalCost));
+      });
+    };
+  }
+  R.crossco = function () {
+    var hp = hidePrices();
+    var cos = myCompanies();
+    var act = coActive();
+    var vals = cos.map(function (c) {
+      var b = cxBook(c.id);
+      return { c: c, v: b ? GM.stockValue(b) : null };
+    });
+    var tot = vals.reduce(function (s, x) { return s + (x.v || 0); }, 0);
+    var list = (db.docs || []).filter(function (d) { return d.kind === 'cxout' || d.kind === 'cxin'; }).slice().reverse();
+    var rows = list.map(function (d) {
+      var out = d.kind === 'cxout';
+      var other = coName(out ? d.toCo : d.fromCo) || '—';
+      return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td>' +
+        '<td>' + (out ? 'رايحة لـ ' + esc(other) : 'جاية من ' + esc(other)) + '</td>' +
+        '<td>' + esc(d.itemName || '') + '</td><td>' + GM.fmt(d.qty) + '</td>' +
+        (hp ? '' : '<td>' + GM.fmt(d.total) + '</td>') + '</tr>';
+    });
+    var head = '<div class="page-head"><div><h1>نقل بضاعة بين الشركات</h1><p class="muted">بضاعة بتطلع من شركة وتدخل شركة تانية بتكلفتها. مستند في كل شركة، والتكلفة مكتوبة عليه، ومفيش ربح ولا خسارة في النقل.</p></div>' +
+      '<div class="qa"><button class="btn primary" data-act="cxNew">+ نقل بين شركتين</button></div></div>';
+    if (cos.length < 2) return head + '<div class="card"><p class="empty">محتاج شركتين على الأقل عشان تنقل بينهم. ضيف شركة من شاشة «الشركات».</p></div>';
+    var valsTable = '<div class="card"><div class="card-h"><h3>قيمة مخزون كل شركة</h3><span class="muted" style="font-size:11.5px">المجموع ثابت وقت النقل</span></div>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الشركة</th><th>قيمة المخزون</th></tr></thead><tbody>' +
+      vals.map(function (x) { return '<tr><td>' + esc(x.c.name) + (x.c.id === act ? ' <span class="pill">مفتوحة</span>' : '') + '</td><td>' + (hp ? '•••' : (x.v == null ? 'مقدرتش أقراها' : GM.fmt(x.v))) + '</td></tr>'; }).join('') +
+      (hp ? '' : '<tr style="border-top:2px solid #cfd6df"><td><b>المجموع</b></td><td><b>' + GM.fmt(tot) + '</b></td></tr>') +
+      '</tbody></table></div></div>';
+    return head + valsTable +
+      '<div class="card"><div class="card-h"><h3>الحركات بين الشركات</h3></div>' +
+      (list.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>الاتجاه</th><th>الصنف</th><th>الكمية</th>' + (hp ? '' : '<th>التكلفة</th>') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
+        : '<p class="empty">مفيش نقل بين الشركات لسه.</p>') + '</div>';
+  };
+
   /* ---------- مخزون عند الغير: بضاعته اللي في مصنع تاني ---------- */
   function whOther(w) { return !!(w && w.kind === 'other'); }
   function whKindName(w) { return whOther(w) ? ('عند الغير' + (w.party ? ' — ' + w.party : '')) : 'مخزني'; }
