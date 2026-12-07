@@ -17,6 +17,8 @@
       case 'grn': return -1;
       case 'payment': return 1;
       case 'opening': return d.partnerKind === 'supplier' ? -1 : 1;
+      /* المرتجع: الصادر للمورد بيزوّد اللي علينا (+)، والوارد من العميل بيقلّل اللي عليه (−) */
+      case 'ret': return d.dir === 'out' ? 1 : -1;
       default: return 0;
     }
   }
@@ -32,7 +34,7 @@
       var bad = [];
       (db.docs || []).forEach(function (d) {
         var mv = (db.moves || []).filter(function (m) { return m.docId === d.id; });
-        var STOCKY = { grn: 1, delivery: 1, damage: 1, opening: 1, production: 1, return: 1, stocktake: 1 };
+        var STOCKY = { grn: 1, delivery: 1, damage: 1, opening: 1, production: 1, ret: 1, stocktake: 1 };
         /* أمر التشغيل مالوش سطور — كميته على المستند نفسه (itemId + qty) */
         var hasStock = (d.lines || []).some(function (l) { return l.itemId; }) || (d.kind === 'production' && d.itemId && Number(d.qty) > 0);
         /* أمر التشغيل المفتوح مالوش حركة مخزون — الحركة بتتسجل وقت الإنهاء بس */
@@ -44,13 +46,21 @@
         }
         /* التحويل بين المخازن حركتين متعاكستين في نفس المستند — مش داخل الفحص ده */
         if (d.kind === 'transfer' || d.kind === 'cxout' || d.kind === 'cxin') return;
-        var OUT = { delivery: 1, damage: 1, return: -1 };   /* مستندات بتخرج بضاعة */
-        var sign = OUT[d.kind] ? -1 : 1;
+        /* مستندات بتخرج بضاعة: التسليم والتالف دايمًا، والمرتجع لو صادر للمورد.
+           المرتجع الوارد من العميل بضاعة بتدخل، فإشارته موجبة. */
+        var OUT = { delivery: 1, damage: 1 };
+        var outgoing = (d.kind === 'ret') ? (d.dir === 'out') : !!OUT[d.kind];
+        var sign = outgoing ? -1 : 1;
         var per = {};
         mv.forEach(function (m) { per[m.itemId] = (per[m.itemId] || 0) + (Number(m.qty) || 0); });
         var exp = {};
         (d.lines || []).forEach(function (l) {
           if (!l.itemId) return;
+          /* سطر الجرد مالوش كمية: بيتسجل فيه المعدود والفرق، والحركة هي الفرق نفسه */
+          if (d.kind === 'stocktake') {
+            exp[l.itemId] = (exp[l.itemId] || 0) + (Number(l.diff) || 0);
+            return;
+          }
           var f = GM.lineFactor ? GM.lineFactor(db, l) : 1;
           var q = (Number(l.qty) || 0) * (Number(f) || 1);
           exp[l.itemId] = (exp[l.itemId] || 0) + q;
