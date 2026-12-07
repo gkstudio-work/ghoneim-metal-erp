@@ -782,6 +782,32 @@ if (typeof module !== 'undefined') module.exports = GM;
       render();
       if (db.users && db.users.length && !SESSION && !document.querySelector('.login')) loginScreen();
     }
+    function hasData(x) {
+      if (!x) return false;
+      return !!(((x.docs || []).length) || ((x.items || []).length) || ((x.partners || []).length) || ((x.accounts || []).length > 1));
+    }
+    async function pushOver(row) {
+      var rows = await call('/rest/v1/gm_state?id=eq.main&rev=eq.' + row.rev, { method: 'PATCH', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ doc: db, rev: row.rev + 1, updated_at: new Date().toISOString() }) });
+      if (rows && rows.length) { setRev(row.rev + 1); setDirty(false); return true; }
+      return false;
+    }
+    var asking = false;
+    function conflictAsk(row) {
+      if (asking) return;
+      asking = true;
+      try { localStorage.setItem('gm_erp_before_sync_' + Date.now(), JSON.stringify(db)); } catch (e) { }
+      var body = '<p><b>الجهاز ده فيه بيانات، والسيرفر فيه بيانات تانية.</b></p>' +
+        '<p class="muted">اختار واحد بس: ترفع بيانات الجهاز وتستبدل اللي على السيرفر، ولا تنزّل بيانات السيرفر على الجهاز. أنا حفظت نسخة من بيانات الجهاز على المتصفح قبل أي حاجة.</p>';
+      openModal('بيانات على الجهاز وبيانات على السيرفر', body,
+        '<button class="btn ghost" data-close>بعد كده</button><button class="btn" id="cfPull">نزّل بيانات السيرفر</button><button class="btn primary" id="cfPush">ارفع بيانات الجهاز</button>');
+      $('#cfPush').onclick = async function () {
+        asking = false; closeModal();
+        try { var ok = await pushOver(row); toast(ok ? 'اترفعت بيانات الجهاز للسيرفر' : 'حد عدّل في نفس اللحظة — جرّب تاني', !ok); }
+        catch (e) { toast('الرفع فشل: ' + e.message, true); }
+      };
+      $('#cfPull').onclick = function () { asking = false; closeModal(); adopt(row); toast('اتنزلت بيانات السيرفر على الجهاز'); };
+    }
     async function sync(loud) {
       if (hidePrices()) { err = 'حساب إدخال: الرفع للسيرفر من حساب مسؤول فقط'; if (loud) toast(err, true); return; }
       if (busy || !authed()) return;
@@ -797,8 +823,13 @@ if (typeof module !== 'undefined') module.exports = GM;
         if (!row) {
           try { await create(); setRev(1); setDirty(false); }
           catch (e) { row = await pull(); if (row) adopt(row); else throw e; }
+        } else if (rev() === 0 && !dirty()) {
+          /* أول مرة الجهاز ده يتوصل: ماتمسحش بياناته من غير ما نسأله */
+          if (!hasData(db)) { adopt(row); }
+          else if (!hasData(row.doc)) { if (!(await pushOver(row))) throw new Error('حد عدّل في نفس اللحظة'); }
+          else { conflictAsk(row); if (loud) toast('اختار بيانات مين تفضل', true); return; }
         } else if (!dirty()) {
-          if (row.rev > rev() || rev() === 0) adopt(row);
+          if (row.rev > rev()) adopt(row);
         } else {
           var ok = await pushDoc();
           if (ok) { setRev(rev() + 1); setDirty(false); }

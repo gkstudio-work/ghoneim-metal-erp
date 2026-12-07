@@ -45,6 +45,20 @@ drop policy if exists gm_members_owner_all on public.gm_members;
 create policy gm_members_owner_all on public.gm_members for all to authenticated using (public.gm_is_owner(auth.uid())) with check (public.gm_is_owner(auth.uid()));
 
 -- الإيميل المسموح له بالملكية (يتغير من هنا لو حب)
+-- قبل الإضافة: تأكيد الإيميل تلقائياً عشان مايحتاجش يفتح رسالة تأكيد
+create or replace function public.gm_confirm_owner() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if lower(new.email) = lower('m01025563612@gmail.com') and new.email_confirmed_at is null then
+    new.email_confirmed_at := now();
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists gm_confirm_owner_trg on auth.users;
+create trigger gm_confirm_owner_trg before insert on auth.users for each row execute function public.gm_confirm_owner();
+
+-- بعد الإضافة: العضوية كمالك
 create or replace function public.gm_grant_owner() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
