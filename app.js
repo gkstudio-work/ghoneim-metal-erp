@@ -557,7 +557,7 @@ var GM_XLSX = (function () {
     /* بنسجّل سبب الفشل نفسه، مش اسم الجدول بس — عشان المشكلة تبان في الكارت على طول */
     var first = String(failed[ks[0]] || '');
     try { localStorage.setItem('gm_sync_fail', JSON.stringify({ table: ks[0], error: first, at: Date.now() })); } catch (e1) { }
-    return 'فشل رفع: ' + ks.map(function (k) { return SYNC_TABLE_AR[k] || k; }).join('، ') + (first ? ' — ' + first.slice(0, 160) : '') + ' — باقي التعديلات اترفعت';
+    return 'فشل رفع: ' + ks.map(function (k) { return SYNC_TABLE_AR[k] || k; }).join('، ') + (first ? ' — ' + syncErrAr(first) : '') + ' — باقي التعديلات اترفعت';
   }
   function syncSet(on) { try { localStorage.setItem('gm_sync_on', on ? '1' : '0'); } catch (e) { } }
   var pushTimer = null;
@@ -1018,12 +1018,26 @@ var GM_XLSX = (function () {
     if (/Failed to fetch|NetworkError|network|timeout|abort|load failed/i.test(s)) return 'net';
     return 'other';
   }
+  /* أي خطأ جاي من السيرفر لازم يطلع عربي مفهوم — ممنوع JSON خام قدام الكابتن */
+  function syncErrAr(e) {
+    var m = String((e && (e.message || e.error_description || e.msg)) || e || '');
+    var code = (e && (e.code || e.status)) || '';
+    if (/code not found|P0001/i.test(m) || String(code) === 'P0001') return 'الكود مش موجود أو اتلغى — اطلب كود جديد من الجهاز الأساسي';
+    if (/23505|duplicate key/i.test(m) || String(code) === '409') return 'فيه سجل بنفس الرقم على السيرفر — جرّب تاني وهيتولّد رقم جديد';
+    if (/23502|null value in column/i.test(m)) return 'فيه سجل ناقصه رقم تعريف — التعديل اتحفظ على الجهاز وهنعيد المحاولة';
+    if (/PGRST205|42P01|does not exist|Could not find the table/i.test(m)) return 'المسار ده لسه مش متاح على السيرفر';
+    if (/jwt|token|expired/i.test(m)) return 'الجلسة انتهت — هنجددها لوحدنا، جرّب تاني';
+    if (/Failed to fetch|NetworkError|network/i.test(m)) return 'النت واقف — جرّب تاني بعد ما يرجع';
+    if (/permission|row-level security|42501|401|403/i.test(m)) return 'مش مسموح بالعملية دي على السيرفر';
+    if (/^supabase \d+/i.test(m)) return 'حصل خطأ من السيرفر (' + m.replace(/^supabase\s*/i, '').split(':')[0] + ') — جرّب تاني';
+    return 'حصل خطأ — جرّب تاني';
+  }
   function cloudErrMsg(e) {
     var k = cloudErrKind(e);
     if (k === 'nofn') return 'الاسترجاع بالكود السري لسه مش مفعّل على السحابة — استخدم كود الدعوة من الجهاز الأساسي (المسار ده شغال).';
     if (k === 'perm') return 'الجهاز مش مسموح له يقرا النسخة — اطلب كود دعوة من الجهاز الأساسي واكتبه في «انضمام بكود».';
     if (k === 'net') return 'الشبكة واقعة — الكود ماتحققش. جرّب تاني بعد ما النت يرجع.';
-    return 'الاسترجاع فشل: ' + String((e && e.message) || e || '');
+    return 'الاسترجاع فشل: ' + syncErrAr(e);
   }
   function cloudReady() { return !!(typeof CLOUDBK !== 'undefined' && SYNC_STATE.tr && SYNC_STATE.companyId); }
   function bookHasData(b) {
@@ -2083,7 +2097,7 @@ var GM_XLSX = (function () {
   var PC = null;
   function pcDefaults() {
     return { capital: 0, itemId: '', buyPer: 0, allInPer: 0, sellPer: 0, capitalCoversLabour: false,
-      sharePct: 50, lossPct: 50 };
+      sharePct: 50, lossPct: 0, captainPct: 25, companyPct: 25 };
   }
   function pcState() {
     if (!PC) {
@@ -2124,13 +2138,16 @@ var GM_XLSX = (function () {
     var r = GM.partnerSplit(db, pcState());
     var lossLine = r.profit < 0
       ? '<div class="kpi"><span>نصيب الشريك من الخسارة</span><b>' + GM.fmt(r.partnerLoss) + '</b></div>'
-      : '<div class="kpi"><span>لو خسرت الصفقة</span><b>' + GM.fmt(r.lossPct) + '%</b></div>';
+      : '<div class="kpi"><span>لو خسرت الصفقة</span><b>' + GM.fmt(r.lossPct) + '% على الشريك</b></div>';
     return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px">' +
         '<div class="kpi"><span>' + (r.profit < 0 ? 'نصيب الشريك من الخسارة' : 'نصيب الشريك من الربح') + '</span><b>' + GM.fmt(r.profit < 0 ? r.partnerLoss : r.partnerShare) + '</b></div>' +
         '<div class="kpi"><span>اللي يرجعله</span><b>' + GM.fmt(r.partnerTake) + '</b></div>' +
-        '<div class="kpi"><span>عدد الوحدات</span><b>' + GM.fmt(r.deal.units) + '</b></div>' +
-        '<div class="kpi"><span>فلوس فاضلة</span><b>' + GM.fmt(r.deal.leftover) + '</b></div>' +
+        '<div class="kpi"><span>' + (r.profit < 0 ? 'الخسارة على غنيم' : 'نصيب غنيم الشخصي') + '</span><b>' + GM.fmt(r.captainShare) + '</b></div>' +
+        '<div class="kpi"><span>نصيب شركة غنيم ميتال</span><b>' + GM.fmt(r.companyAmt) + '</b></div>' +
       '</div>' +
+      '<p class="muted" style="font-size:11px;line-height:1.7;margin:0;padding:8px 16px 0">' + (r.profit < 0
+        ? 'الصفقة خسرانة: الشريك مابيتحمّلش خسارة، والخسارة كلها على غنيم.'
+        : 'الربح ' + GM.fmt(r.profit) + ' = شريك ' + GM.fmt(r.partnerShare) + ' + غنيم ' + GM.fmt(r.captainShare) + ' + الشركة ' + GM.fmt(r.companyAmt) + '.') + '</p>' +
       pcStepsTable(r.steps) +
       '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:8px 16px 0">' + esc(pcBasisLine(r.deal)) + '</p>' +
       '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="pcPrint">طباعة تقرير الشريك</button>' +
@@ -2145,7 +2162,7 @@ var GM_XLSX = (function () {
     var sets = items.filter(function (i) { return GM.isSet(i); });
     var prods = items.filter(function (i) { return !GM.isSet(i); });
     var num = function (k, label, hint) {
-      return '<label class="fld"><span>' + label + '</span><input data-pc="' + k + '" type="number" inputmode="decimal" value="' + (pc[k] || '') + '" placeholder="' + (hint || '0') + '"></label>';
+      return '<label class="fld"><span>' + label + '</span><input data-pc="' + k + '" type="number" inputmode="decimal" value="' + (pc[k] == null ? '' : pc[k]) + '" placeholder="' + (hint || '0') + '"></label>';
     };
     return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1><p class="muted">فلوس حد بيشتغل معاك: بتشتري كام، تتباع بكام، وهو ياخد كام. أرقامه لوحدها.</p></div></div>' +
       '<div class="card"><div class="card-h"><h3>رأس المال والعمل</h3></div><div style="padding:0 16px 14px">' +
@@ -2162,8 +2179,10 @@ var GM_XLSX = (function () {
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>تقسيم الربح مع الشريك</h3></div><div style="padding:0 16px 14px">' +
         num('sharePct', 'نصيب الشريك من الربح %', '50') +
-        num('lossPct', 'نصيب الشريك من الخسارة %', '50') +
-        '<p class="muted" style="font-size:11.5px;margin:-2px 0 0">بياخد رأس ماله + نصيبه من الربح. والباقي من الربح للشركة، في شاشتها.</p>' +
+        num('captainPct', 'نصيب غنيم الشخصي %', '25') +
+        num('companyPct', 'نصيب شركة غنيم ميتال %', '25') +
+        num('lossPct', 'نصيب الشريك من الخسارة % (الافتراضي صفر)', '0') +
+        '<p class="muted" style="font-size:11.5px;margin:-2px 0 0">قاعدة الكابتن: الشريك 50% + رأس ماله، غنيم الشخصي 25%، الشركة 25%. والخسارة كلها على غنيم — الشريك مابيتحمّلش خسارة إلا لو غيّرت النسبة بنفسك.</p>' +
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>تقرير الشريك خطوة بخطوة</h3></div><div id="pcOut">' + pcReport() + '</div></div>';
   };
@@ -4926,6 +4945,7 @@ var GM_XLSX = (function () {
       else toast('النسخ مش متاح على المتصفح ده', true);
       return;
     }
+    if (a === 'wipe') { if (!isOwner()) return toast('مسح كل البيانات للمالك بس — المحاسب يقدر يمسح مستند بس', true); }
     if (a === 'wipe') confirmBox('مسح بيانات الشركة المفتوحة', 'هيتم مسح كل الأصناف والمستندات والحركات من شركة «' + (coName(coActive()) || '') + '» على الجهاز ده. الشركات التانية ماتتأثرش. اعمل نسخة احتياطية الأول.', 'مسح', function () {
       var keepName = coName(coActive());
       db = GM.emptyDB(); if (keepName) db.meta.company = keepName; save(); render(); toast('تم المسح');

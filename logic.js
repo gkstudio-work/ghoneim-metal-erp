@@ -1224,16 +1224,31 @@ var GM = (function () {
       perUnit: perUnit, units: units, purchase: purchase, allIn: allIn, used: used, leftover: leftover,
       revenue: revenue, gross: gross, unitProfit: unitProfit, partnerTotal: partnerTotal, returnPct: returnPct, steps: steps };
   }
-  /* نصيب الشريك: رأسماله + نصيبه من الربح، والخسارة بنسبته — شاشة الشريك لوحدها */
+  /* نصيب الشريك — القاعدة اللي الكابتن قالها بنفسه (فويس نوت 10:07 م):
+     الشريك 50% / غنيم شخصي 25% / غنيم ميتال 25%.
+     والخسارة (فويس نوت 10:24 م): «مفيش خسارة على الشريك» — الخسارة 100% على الكابتن.
+     كل النسب قابلة للتعديل، والافتراضي هو قاعدة الكابتن. */
   function partnerSplit(db, input) {
     var i = input || {};
     var d = partnerDeal(db, i);
     var sharePct = (i.sharePct == null || i.sharePct === '') ? 50 : (Number(i.sharePct) || 0);
-    var lossPct = (i.lossPct == null || i.lossPct === '') ? 50 : (Number(i.lossPct) || 0);
+    var lossPct = (i.lossPct == null || i.lossPct === '') ? 0 : (Number(i.lossPct) || 0);
+    var captainPct = (i.captainPct == null || i.captainPct === '') ? 25 : (Number(i.captainPct) || 0);
+    var companyPct = (i.companyPct == null || i.companyPct === '') ? 25 : (Number(i.companyPct) || 0);
     var profit = d.gross;
-    var partnerShare = r2(profit * sharePct / 100);
-    var partnerLoss = profit < 0 ? r2(Math.abs(profit) * lossPct / 100) : 0;
-    var partnerTake = profit >= 0 ? r2(d.capital + partnerShare) : r2(d.capital - partnerLoss);
+    var partnerShare = 0, captainShare = 0, companyAmt = 0, partnerLoss = 0, captainLoss = 0;
+    if (profit >= 0) {
+      partnerShare = r2(profit * sharePct / 100);
+      captainShare = r2(profit * captainPct / 100);
+      /* فرق التقريب بيتحمّل على الشركة — المجموع لازم يساوي الربح بالقرش */
+      companyAmt = r2(profit - partnerShare - captainShare);
+    } else {
+      partnerLoss = r2(Math.abs(profit) * lossPct / 100);
+      captainLoss = r2(profit + partnerLoss);   /* الباقي كله على الكابتن */
+      captainShare = captainLoss;
+      companyAmt = 0;
+    }
+    var partnerTake = r2(d.capital + (profit >= 0 ? partnerShare : -partnerLoss));
     var returnPct = d.capital > 0 ? r2((partnerTake - d.capital) / d.capital * 100) : 0;
     var steps = d.steps.slice(0, Math.max(0, d.steps.length - 2));
     steps.push({ label: profit >= 0 ? 'نصيب الشريك من الربح ' + fmt(sharePct) + '%' : 'نصيب الشريك من الخسارة ' + fmt(lossPct) + '%',
@@ -1241,15 +1256,19 @@ var GM = (function () {
       value: profit >= 0 ? partnerShare : -partnerLoss });
     steps.push({ label: 'اللي يرجعله', formula: profit >= 0 ? fmt(d.capital) + ' + ' + fmt(partnerShare) : fmt(d.capital) + ' − ' + fmt(partnerLoss), value: partnerTake, kind: 'total' });
     steps.push({ label: 'على رأس ماله', formula: fmt(partnerTake - d.capital) + ' ÷ ' + fmt(d.capital) + ' × 100', value: returnPct, text: fmt(returnPct) + '%' });
-    return { deal: d, sharePct: sharePct, lossPct: lossPct, profit: profit, partnerShare: partnerShare,
-      partnerLoss: partnerLoss, partnerTake: partnerTake, returnPct: returnPct, steps: steps };
+    steps.push({ label: profit >= 0 ? 'نصيب غنيم الشخصي ' + fmt(captainPct) + '%' : 'الخسارة على غنيم ' + fmt(lossPct === 0 ? 100 : r2(100 - lossPct)) + '%',
+      formula: profit >= 0 ? fmt(profit) + ' × ' + fmt(captainPct) + '%' : 'الباقي من الخسارة بعد نصيب الشريك', value: captainShare });
+    steps.push({ label: 'نصيب شركة غنيم ميتال ' + fmt(companyPct) + '%', formula: profit >= 0 ? 'الربح − الشريك − غنيم (وفرق التقريب)' : 'صفر وقت الخسارة', value: companyAmt, kind: 'total' });
+    return { deal: d, sharePct: sharePct, lossPct: lossPct, captainPct: captainPct, companyPct: companyPct, profit: profit,
+      partnerShare: partnerShare, partnerLoss: partnerLoss, partnerTake: partnerTake, returnPct: returnPct,
+      captainShare: captainShare, captainLoss: captainLoss, companyAmt: companyAmt, steps: steps };
   }
   /* حصة غنيم ميتل من الشريك: نصيب الشركة من نفس الصفقة، شاشة لوحدها */
   function companyShare(db, input) {
     var i = input || {};
     var d = partnerDeal(db, i);
     var basis = i.basis || 'profit';
-    var pct = (i.pct == null || i.pct === '') ? 50 : (Number(i.pct) || 0);
+    var pct = (i.pct == null || i.pct === '') ? 25 : (Number(i.pct) || 0);
     var autoBase = basis === 'revenue' ? d.revenue : (basis === 'capital' ? d.capital : d.gross);
     var manual = (i.base == null || i.base === '') ? null : Math.max(0, Number(i.base) || 0);
     var base = manual == null ? autoBase : manual;
