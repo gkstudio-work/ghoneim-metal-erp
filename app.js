@@ -4,11 +4,55 @@
   var el = function (tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
   var KEY = 'gm_erp_v1';
+  var COS = 'gm_cos', CO_ACT = 'gm_cos_active';
+
+  /* ---------- الشركات: كل شركة دفترها لوحده، ومفيش رقم بيتجمع بين شركتين ---------- */
+  function coList() {
+    try { var a = JSON.parse(localStorage.getItem(COS) || 'null'); if (a && a.length) return a; } catch (e) { }
+    return null;
+  }
+  function coSaveList(a) { try { localStorage.setItem(COS, JSON.stringify(a)); return true; } catch (e) { return false; } }
+  function coFind(id) { var a = coList() || []; for (var i = 0; i < a.length; i++) if (a[i].id === id) return a[i]; return null; }
+  function coActive() {
+    var a = coList() || [], id = '';
+    try { id = localStorage.getItem(CO_ACT) || ''; } catch (e) { }
+    if (!coFind(id)) id = (a[0] || {}).id || '';
+    return id;
+  }
+  function coName(id) { var c = coFind(id || coActive()); return c ? c.name : ''; }
+  function bookKey(id) { return KEY + ':co:' + id; }
+  function baseKey() { return bookKey(coActive()); }
+  function readBook(id) {
+    try { var r = localStorage.getItem(bookKey(id)); if (!r) return null; var d = JSON.parse(r); return (d && d.v === 1) ? d : null; } catch (e) { return null; }
+  }
+  function writeBook(id, d) { try { localStorage.setItem(bookKey(id), JSON.stringify(d)); return true; } catch (e) { return false; } }
+  /* أول تشغيل للإصدار ده: الدفتر اللي على الجهاز يبقى شركة واحدة باسمه، والنسخة القديمة تتسيب مكانها */
+  function coEnsure() {
+    var a = coList();
+    if (a) { if (!coActive()) { try { localStorage.setItem(CO_ACT, a[0].id); } catch (e) { } } return; }
+    var legacy = null;
+    try { legacy = localStorage.getItem(KEY); } catch (e) { }
+    var name = 'GHONEIM METAL';
+    if (legacy) { try { var d0 = JSON.parse(legacy); if (d0 && d0.meta && d0.meta.company) name = String(d0.meta.company); } catch (e) { } }
+    var id = 'co1';
+    if (!coSaveList([{ id: id, name: name, createdAt: new Date().toISOString() }])) return;
+    try { localStorage.setItem(CO_ACT, id); } catch (e) { }
+    if (!legacy) return;
+    try {
+      localStorage.setItem(bookKey(id), legacy);
+      var src = KEY + ':np:', dst = bookKey(id) + ':np:', keys = [];
+      for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(src) === 0) keys.push(k); }
+      keys.forEach(function (k) { localStorage.setItem(dst + k.slice(src.length), localStorage.getItem(k)); });
+      if (localStorage.getItem(bookKey(id)) !== legacy) throw new Error('copy');
+      ['gm_cloud_rev', 'gm_cloud_dirty'].forEach(function (k) { var v = localStorage.getItem(k); if (v != null && localStorage.getItem(k + ':' + id) == null) localStorage.setItem(k + ':' + id, v); });
+    } catch (e) { }
+  }
+  coEnsure();
   var db = load();
 
   function load() {
     try {
-      var r = localStorage.getItem(KEY);
+      var r = localStorage.getItem(bookKey(coActive()));
       if (r) {
         var d = JSON.parse(r);
         if (d && d.v === 1) {
@@ -18,11 +62,16 @@
           if (!d.assets) d.assets = [];
           if (!d.seq) d.seq = {};
           if (!d.whs || !d.whs.length) d.whs = [{ id: 'w1', name: 'المخزن الرئيسي' }];
+          var nmCo = coName(coActive());
+          if (nmCo) d.meta.company = nmCo;
           return d;
         }
       }
     } catch (e) { }
-    return GM.emptyDB();
+    var emptyB = GM.emptyDB();
+    var nmCo0 = coName(coActive());
+    if (nmCo0) emptyB.meta.company = nmCo0;
+    return emptyB;
   }
   function sanitize(d) {
     var c = JSON.parse(JSON.stringify(d));
@@ -37,10 +86,10 @@
     return c;
   }
   function localKeyFor(u) {
-    if (!u) return KEY;
+    if (!u) return baseKey();
     var cfg = (db && db.rolesCfg) ? db.rolesCfg[u.role] : null;
     var np = cfg ? !!cfg.noPrices : (u.role === 'dataentry');
-    return np ? (KEY + ':np:' + u.id) : KEY;
+    return np ? (baseKey() + ':np:' + u.id) : baseKey();
   }
   function saveLocal() {
     try {
@@ -48,10 +97,61 @@
         localStorage.setItem(localKeyFor(SESSION), JSON.stringify(sanitize(db)));
         return;
       }
-      localStorage.setItem(KEY, JSON.stringify(db));
+      localStorage.setItem(baseKey(), JSON.stringify(db));
     } catch (e) { toast('تعذر الحفظ على الجهاز'); }
   }
   function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); }
+
+  /* فتح شركة تانية: بنحفظ اللي مفتوح، وبعدين بنقرا دفتر الشركة التانية بالكامل.
+     مفيش أي حاجة بتتنقل بين الشركتين. */
+  function switchCompany(id) {
+    if (!coFind(id)) return toast('الشركة دي مش موجودة', true);
+    if (id === coActive()) return;
+    save();
+    try { localStorage.setItem(CO_ACT, id); } catch (e) { return toast('تعذر فتح الشركة', true); }
+    db = load();
+    PC = null; GS = null; PA = null;
+    if (SESSION) {
+      var u = (db.users || []).filter(function (x) { return x.id === SESSION.id; })[0];
+      SESSION = u ? { id: u.id, name: u.name, role: u.role } : null;
+      if (u) GM.setActor(u.name);
+    }
+    if (location.hash === '#/') render(); else location.hash = '#/';
+    render();
+    if (!SESSION && db.users && db.users.length) loginScreen();
+    toast('فتحت شركة ' + coName(id));
+    if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.boot();
+  }
+  function coAdd(name) {
+    name = String(name || '').trim();
+    if (!name) return toast('اكتب اسم الشركة', true);
+    var a = coList() || [];
+    if (a.filter(function (c) { return c.name === name; }).length) return toast('فيه شركة بنفس الاسم', true);
+    var id = GM.uid('co');
+    var nb = GM.emptyDB();
+    nb.meta.company = name;
+    /* نفس المستخدمين والصلاحيات والإعدادات، والفلوس والمخزون والمستندات فاضية */
+    nb.users = JSON.parse(JSON.stringify(db.users || []));
+    if (db.rolesCfg) nb.rolesCfg = JSON.parse(JSON.stringify(db.rolesCfg));
+    if (db.settings) nb.settings = JSON.parse(JSON.stringify(db.settings));
+    a.push({ id: id, name: name, createdAt: new Date().toISOString() });
+    if (!coSaveList(a)) return toast('تعذر حفظ الشركة الجديدة', true);
+    if (!writeBook(id, nb)) { coSaveList(a.filter(function (c) { return c.id !== id; })); return toast('مساحة الجهاز مش كفاية لشركة جديدة', true); }
+    GM.log(db, 'شركة جديدة', name);
+    render();
+    toast('اتعملت شركة ' + name + ' — دوس «افتح»');
+  }
+  function coRename(id, name) {
+    name = String(name || '').trim();
+    if (!name) return toast('اكتب الاسم', true);
+    var a = coList() || [], c = coFind(id);
+    if (!c) return;
+    c.name = name;
+    if (!coSaveList(a)) return toast('تعذر الحفظ', true);
+    if (id === coActive()) { db.meta.company = name; save(); }
+    else { var b = readBook(id); if (b) { b.meta.company = name; writeBook(id, b); } }
+    render(); toast('اتغير الاسم');
+  }
 
   function toast(msg, bad) {
     var t = el('div', 'toast' + (bad ? ' bad' : ''), esc(msg));
@@ -63,16 +163,20 @@
   /* ---------- cloud sync (Supabase) ---------- */
   var CLOUD = (function () {
     var CFG = 'gm_cloud_cfg', SES = 'gm_cloud_session', REV = 'gm_cloud_rev', DIRT = 'gm_cloud_dirty';
+    /* كل شركة ليها نسختها ورقم نسختها على السيرفر — شركة مابتكتبش فوق التانية */
+    function revKey() { return REV + ':' + coActive(); }
+    function dirtKey() { return DIRT + ':' + coActive(); }
+    function rowId() { return coActive() === 'co1' ? 'main' : ('co:' + coActive()); }
     var busy = false, timer = null, err = '';
     var DEF = { url: 'https://waxggskhblwpkvezeoxk.supabase.co', key: 'sb_publishable_YMPtDIT76fAQJWFJWIY-Jg_PfDhUA-n' };
     function cfg() { try { var c = JSON.parse(localStorage.getItem(CFG) || 'null'); if (c && c.url && c.key) return c; } catch (e) { } return { url: DEF.url, key: DEF.key }; }
     function setCfg(u, k) { localStorage.setItem(CFG, JSON.stringify({ url: String(u || '').trim().replace(/\/+$/, ''), key: String(k || '').trim() })); }
     function ses() { try { return JSON.parse(localStorage.getItem(SES) || 'null'); } catch (e) { return null; } }
     function setSes(s) { if (s) localStorage.setItem(SES, JSON.stringify(s)); else localStorage.removeItem(SES); }
-    function rev() { return Number(localStorage.getItem(REV) || 0); }
-    function setRev(n) { localStorage.setItem(REV, String(Number(n) || 0)); }
-    function dirty() { return localStorage.getItem(DIRT) === '1'; }
-    function setDirty(v) { if (v) localStorage.setItem(DIRT, '1'); else localStorage.removeItem(DIRT); }
+    function rev() { return Number(localStorage.getItem(revKey()) || 0); }
+    function setRev(n) { localStorage.setItem(revKey(), String(Number(n) || 0)); }
+    function dirty() { return localStorage.getItem(dirtKey()) === '1'; }
+    function setDirty(v) { if (v) localStorage.setItem(dirtKey(), '1'); else localStorage.removeItem(dirtKey()); }
     function ready() { var c = cfg(); return !!(c.url && c.key); }
     function authed() { return ready() && !!ses(); }
     function status() {
@@ -121,15 +225,15 @@
       return true;
     }
     async function pull() {
-      var rows = await call('/rest/v1/gm_state?id=eq.main&select=doc,rev');
+      var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&select=doc,rev');
       return (rows && rows[0]) || null;
     }
     async function create() {
-      var rows = await call('/rest/v1/gm_state', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ id: 'main', doc: db, rev: 1 }]) });
+      var rows = await call('/rest/v1/gm_state', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ id: rowId(), doc: db, rev: 1 }]) });
       return rows;
     }
     async function pushDoc() {
-      var rows = await call('/rest/v1/gm_state?id=eq.main&rev=eq.' + rev(), {
+      var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&rev=eq.' + rev(), {
         method: 'PATCH', headers: { Prefer: 'return=representation' },
         body: JSON.stringify({ doc: db, rev: rev() + 1, updated_at: new Date().toISOString() })
       });
@@ -145,7 +249,7 @@
       return !!(((x.docs || []).length) || ((x.items || []).length) || ((x.partners || []).length) || ((x.accounts || []).length > 1));
     }
     async function pushOver(row) {
-      var rows = await call('/rest/v1/gm_state?id=eq.main&rev=eq.' + row.rev, { method: 'PATCH', headers: { Prefer: 'return=representation' },
+      var rows = await call('/rest/v1/gm_state?id=eq.' + encodeURIComponent(rowId()) + '&rev=eq.' + row.rev, { method: 'PATCH', headers: { Prefer: 'return=representation' },
         body: JSON.stringify({ doc: db, rev: row.rev + 1, updated_at: new Date().toISOString() }) });
       if (rows && rows.length) { setRev(row.rev + 1); setDirty(false); return true; }
       return false;
@@ -792,7 +896,9 @@
   R.settings = function () {
     return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
       '<div class="card"><div class="card-h"><h3>البيانات</h3></div>' +
-      '<p class="muted">البيانات محفوظة على هذا الجهاز في هذا المتصفح. اعمل نسخة احتياطية بانتظام.</p>' +
+      '<p class="muted">البيانات محفوظة على هذا الجهاز في هذا المتصفح، وكل شركة ليها نسخة لوحدها. اعمل نسخة احتياطية بانتظام.</p>' +
+      '<div class="kv"><span>الشركة المفتوحة</span><b>' + esc(coName(coActive()) || '—') + '</b></div>' +
+      '<div class="qa wrap" style="margin-bottom:6px"><button class="btn" data-go="#/companies">الشركات</button></div>' +
       '<div class="qa wrap"><button class="btn primary" data-act="backup">تنزيل نسخة احتياطية</button>' +
       '<label class="btn">استرجاع نسخة<input type="file" id="restoreFile" accept="application/json" hidden></label>' +
       (hidePrices() ? '<button class="btn primary" data-act="empExport">تنزيل شغلي للمحاسب (بدون أسعار)</button>' : '<label class="btn">استيراد شغل موظف<input type="file" id="empFile" accept="application/json" hidden></label>') +
@@ -1081,6 +1187,7 @@
   var SESSION = null;
   var ROUTE_ROLES = {
     '#/': ['admin', 'accountant', 'store', 'sales', 'viewer', 'dataentry'],
+    '#/companies': ['admin'],
     '#/items': ['admin', 'store', 'sales', 'accountant', 'dataentry'],
     '#/consumables': ['admin', 'store', 'dataentry'],
     '#/stock': ['admin', 'store'],
@@ -1122,7 +1229,7 @@
     '#/ghoneimShare': ['admin', 'accountant'],
     '#/partnerAcc': ['admin', 'accountant']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/companies'];
   function ensureRoles(d) {
     if (!d.rolesCfg || typeof d.rolesCfg !== 'object' || !Object.keys(d.rolesCfg).length) {
       var base = {
@@ -1179,7 +1286,7 @@
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -1231,6 +1338,39 @@
     });
   }
 
+  /* ---------- الشركات ---------- */
+  R.companies = function () {
+    var a = coList() || [], act = coActive(), hp = hidePrices();
+    var cards = a.map(function (c) {
+      var live = c.id === act;
+      var b = live ? db : readBook(c.id);
+      var body;
+      if (!b) {
+        body = '<p class="muted" style="color:#c0392b">مقدرتش أقرأ بيانات الشركة دي على الجهاز. متلمسش حاجة، وقول للمحاسب.</p>';
+      } else if (hp) {
+        body = '<p class="muted">الأرقام مخفية لحسابك.</p>';
+      } else {
+        var k = GM.kpis(b, (b.meta && b.meta.startDate) || GM.today(), '9999-12-31');
+        var pr = GM.coProfit(b);
+        body = '<div class="kpis small" style="margin:0">' +
+          '<div class="kpi green"><span>الكاش والبنوك</span><b>' + GM.fmt(k.cash + k.bank) + '</b><i>ج.م</i></div>' +
+          '<div class="kpi ' + (pr.profit < 0 ? 'red' : 'blue') + '"><span>الربح حتى الآن</span><b>' + GM.fmt(pr.profit) + '</b><i>ج.م</i></div>' +
+          '</div>' +
+          '<p class="muted" style="font-size:11.5px;margin:10px 0 0;line-height:1.7">الربح = المبيعات المفوترة ' + GM.fmt(pr.revenue) +
+          ' − تكلفة البضاعة المبيعة ' + GM.fmt(pr.cogs) + ' − المصروفات ' + GM.fmt(pr.expenses) +
+          '<br>مبيعات الشركة دي لوحدها: ' + GM.fmt(k.sales) + ' — مستنداتها: ' + ((b.docs || []).length) + '</p>';
+      }
+      return '<div class="card"><div class="card-h"><h3>' + esc(c.name) + (live ? ' <span class="pill ok">مفتوحة</span>' : '') + '</h3>' +
+        '<div class="qa"><button class="btn sm ghost" data-co-rename="' + c.id + '">تغيير الاسم</button>' +
+        (live ? '' : '<button class="btn primary sm" data-co-open="' + c.id + '">افتح</button>') + '</div></div>' +
+        '<div style="padding:12px 16px">' + body + '</div></div>';
+    }).join('');
+    return '<div class="page-head"><div><h1>الشركات</h1><p class="muted">كل شركة دفترها لوحده: خزنتها ومخزنها وأصنافها وعملاءها وتقاريرها. الأرقام تحت كل شركة بتاعتها لوحدها، ومفيش جمع بين شركتين.</p></div>' +
+      '<div class="qa"><button class="btn primary" data-act="coNew">+ شركة جديدة</button></div></div>' +
+      cards +
+      '<div class="card"><div class="card-h"><h3>ملاحظة</h3></div><div style="padding:4px 16px 14px"><p class="muted">الشركة المفتوحة بس هي اللي بتتسجل عليها أي حركة. لو عايز تشتغل في التانية، دوس «افتح» جنبها. الاسم اللي فوق في كل شاشة وفي كل طباعة هو اسم الشركة المفتوحة.</p></div></div>';
+  };
+
   /* ---------- router ---------- */
   function route() {
     var h = location.hash || '#/';
@@ -1243,7 +1383,7 @@
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc };
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/companies': R.companies };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -1256,7 +1396,7 @@
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
     { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
-    { g: 'النظام', items: [{ h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
+    { g: 'النظام', items: [{ h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
   ];
   function drawNav() {
     var cur = location.hash || '#/';
@@ -1292,13 +1432,15 @@
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
+    var chipEl = $('#coChip');
+    if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
   }
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role]');
+    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
@@ -1458,10 +1600,21 @@
       confirmBox('حذف مستخدم', 'حذف ' + (du ? du.name : '') + '؟', 'حذف', function () { db.users = db.users.filter(function (x) { return x.id !== t.dataset.delUser; }); save(); render(); }, true);
       return;
     }
+    if (t.dataset.coOpen) { switchCompany(t.dataset.coOpen); return; }
+    if (t.dataset.coRename) {
+      var cid0 = t.dataset.coRename;
+      formModal('اسم الشركة', [{ name: 'name', label: 'اسم الشركة', value: coName(cid0) }], 'حفظ', function (d) { coRename(cid0, d.name); });
+      return;
+    }
+    if (a === 'coNew') {
+      formModal('شركة جديدة', [{ name: 'name', label: 'اسم الشركة' }], 'إنشاء', function (d) { coAdd(d.name); });
+      return;
+    }
     if (a === 'backup') {
       var blob = new Blob([JSON.stringify(hidePrices() ? sanitize(db) : db, null, 2)], { type: 'application/json' });
       var url = URL.createObjectURL(blob);
-      var link = el('a'); link.href = url; link.download = 'ghoneim-metal-backup-' + GM.today() + '.json'; link.click();
+      var coFile = (coName(coActive()) || 'backup').replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '-');
+      var link = el('a'); link.href = url; link.download = 'ghoneim-metal-' + coFile + '-' + GM.today() + '.json'; link.click();
       setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
       toast('تم تنزيل النسخة');
     }
@@ -1520,8 +1673,9 @@
       if (db.items.length || db.docs.length) return toast('البيانات مش فاضية. امسح الأول.', true);
       seedDemo(); save(); render(); toast('تم تحميل بيانات تجريبية');
     }
-    if (a === 'wipe') confirmBox('مسح كل البيانات', 'هيتم مسح كل الأصناف والمستندات والحركات من هذا الجهاز. اعمل نسخة احتياطية الأول.', 'مسح', function () {
-      db = GM.emptyDB(); save(); render(); toast('تم المسح');
+    if (a === 'wipe') confirmBox('مسح بيانات الشركة المفتوحة', 'هيتم مسح كل الأصناف والمستندات والحركات من شركة «' + (coName(coActive()) || '') + '» على الجهاز ده. الشركات التانية ماتتأثرش. اعمل نسخة احتياطية الأول.', 'مسح', function () {
+      var keepName = coName(coActive());
+      db = GM.emptyDB(); if (keepName) db.meta.company = keepName; save(); render(); toast('تم المسح');
     }, true);
   });
   function pcSet(k, v, persist) {
@@ -1635,8 +1789,11 @@
         var parsed;
         try { parsed = JSON.parse(rd.result); if (!parsed || parsed.v !== 1) throw new Error('ملف غير صالح'); }
         catch (err) { toast('ملف غير صالح: ' + err.message, true); return; }
-        confirmBox('استرجاع نسخة', 'هيتم استبدال كل البيانات اللي على الجهاز بالنسخة دي (' + ((parsed.docs || []).length) + ' مستند). متأكد؟', 'استرجاع', function () {
-          db = parsed; save(); render(); toast('تم الاسترجاع');
+        confirmBox('استرجاع نسخة', 'هيتم استبدال بيانات شركة «' + (coName(coActive()) || '') + '» بالنسخة دي (' + ((parsed.docs || []).length) + ' مستند). الشركات التانية ماتتأثرش. متأكد؟', 'استرجاع', function () {
+          db = parsed;
+          db.meta = db.meta || {};
+          db.meta.company = coName(coActive()) || db.meta.company;
+          save(); render(); toast('تم الاسترجاع');
         }, true);
       };
       rd.readAsText(f);
@@ -2215,6 +2372,8 @@
   /* ---------- boot ---------- */
   window.addEventListener('hashchange', function () { document.body.classList.remove('nav-open'); render(); });
   $('#menuBtn').onclick = function () { document.body.classList.toggle('nav-open'); };
+  var chipBtn = $('#coChip');
+  if (chipBtn) chipBtn.onclick = function () { if (allowed('#/companies')) go('#/companies'); else toast('الشركات للمالك بس', true); };
   $('#navBack').onclick = function () { document.body.classList.remove('nav-open'); };
   $('#navSide').addEventListener('click', function (e) { if (e.target.closest('a')) document.body.classList.remove('nav-open'); });
   if (db.users.length && !SESSION) loginScreen();
@@ -2234,5 +2393,5 @@
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
-  window.GM_APP = { printDoc: printDoc, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = db.users.find(function (x) { return x.name === n; }); if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, role: u.role }; return true; } return false; } };
+  window.GM_APP = { printDoc: printDoc, companies: coList, activeCompany: coActive, switchCompany: switchCompany, coAdd: coAdd, coRename: coRename, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = db.users.find(function (x) { return x.name === n; }); if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, role: u.role }; return true; } return false; } };
 })();

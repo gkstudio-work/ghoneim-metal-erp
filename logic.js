@@ -192,6 +192,27 @@ var GM = (function () {
     };
   }
 
+  /* ربح الشركة حتى الآن: المبيعات المفوترة − تكلفة البضاعة المبيعة − المصروفات.
+     التكلفة بتتاخد من نفس بند أمر البيع اللي اتسلم (cost اللي اتسجل وقت التسليم)، مش تقدير. */
+  function coProfit(db) {
+    var rev = 0, cogs = 0, exp = 0;
+    (db.docs || []).forEach(function (d) {
+      if (d.reversed) return;
+      if (d.kind === 'expense') { exp += docTotal(d); return; }
+      if (d.kind !== 'invoice') return;
+      var so = d.ref ? (db.docs || []).filter(function (x) { return x.kind === 'sale' && x.no === d.ref; })[0] : null;
+      (d.lines || []).forEach(function (l) {
+        var q = Number(l.qty) || 0;
+        rev += q * (Number(l.price) || 0);
+        var sl = so ? (so.lines || []).filter(function (x) { return x.id === l.soLineId; })[0] : null;
+        var c = (sl && sl.cost != null) ? Number(sl.cost) : avgCost(db, l.itemId);
+        cogs += q * (Number(c) || 0);
+      });
+      rev += Number(d.extra) || 0;
+    });
+    return { revenue: r2(rev), cogs: r2(cogs), expenses: r2(exp), profit: r2(rev - cogs - exp) };
+  }
+
   /* ---------- payment mode & automatic cash posting ---------- */
   /* defaultPayMode: 'cash' = الفاتورة بتحصّل نفسها على الخزنة | 'credit' = آجل، التحصيل بإيدك
      autoAccount: الحساب اللي بيتحرك تلقائياً (خزنة أو بنك) */
@@ -854,7 +875,7 @@ var GM = (function () {
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
-    accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis,
+    accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
