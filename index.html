@@ -1107,6 +1107,7 @@ if (typeof module !== 'undefined') module.exports = GM;
     var m = $('#modal');
     m.innerHTML = '<div class="sheet' + (wide ? ' wide' : '') + '"><div class="sheet-head"><h3>' + esc(title) + '</h3><button class="icon-btn" data-close>&#10005;</button></div><div class="sheet-body">' + bodyHTML + '</div>' + (footHTML ? '<div class="sheet-foot">' + footHTML + '</div>' : '') + '</div>';
     m.classList.add('open');
+    LOCKS = {}; // كل مودال جديد بيبدأ من غير قفل، والقفل بيمنع الدبل كليك جوه نفس المودال
     m.querySelectorAll('[data-close]').forEach(function (b) { b.onclick = closeModal; });
     m.onclick = function (e) { if (e.target === m) closeModal(); };
     wrapTables(m);
@@ -1356,7 +1357,7 @@ if (typeof module !== 'undefined') module.exports = GM;
       var recipeTxt = isSet ? ' <span class="muted" style="font-size:11.5px">(' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + ')</span>' : '';
       return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
         '<td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
-        (hp ? '' : '<td>' + GM.fmt(isSet ? GM.setCost(db, i.id) : (i.buy || 0)) + '</td><td>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
+        (hp ? '' : '<td>' + GM.fmt(isSet ? GM.setCost(db, i.id) : (i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? ' <span class="muted" style="font-size:11px">(من المكونات)</span>' : (isSet ? ' <span class="muted" style="font-size:11px">(ثابت)</span>' : '')) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
         '<td class="row-act"><button class="btn sm primary only-mobile" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
@@ -2028,7 +2029,14 @@ if (typeof module !== 'undefined') module.exports = GM;
     if (a === 'newQuote') docBuilder('quotation', 'customer');
     if (a === 'newReturn') docBuilder('ret', 'customer', 'in');
     if ((a === 'csvStock' || a === 'csvInv') && hidePrices()) { toast('حساب الإدخال ممنوع يصدّر أسعار', true); return; }
-    if (a === 'csvStock') csv('stock', [['الصنف','الرصيد','متوسط التكلفة','القيمة']].concat(db.items.map(function (i) { var q = GM.physical(db, i.id), c = GM.avgCost(db, i.id); return [i.name, q, c.toFixed(2), (q*c).toFixed(2)]; })));
+    if (a === 'csvStock') csv('stock', [['الصنف','النوع','الرصيد','متوسط التكلفة','القيمة','سعر البيع','المكونات']].concat(db.items.map(function (i) {
+      var isS = GM.isSet(i);
+      var q = isS ? GM.setPhysical(db, i.id) : GM.physical(db, i.id);
+      var c = isS ? GM.setCost(db, i.id) : GM.avgCost(db, i.id);
+      var sell = isS ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0);
+      var rec = isS ? i.recipe.map(function (r) { var ci = db.items.find(function (y) { return y.id === r.itemId; }); return GM.fmt(r.qty) + ' ' + (ci ? ci.name : ''); }).join(' + ') : '';
+      return [i.name, isS ? 'طقم' : 'صنف', q, c.toFixed(2), (q * c).toFixed(2), sell.toFixed(2), rec];
+    })));
     if (a === 'csvInv') csv('invoices', [['الفاتورة','التاريخ','العميل','الإجمالي']].concat(db.docs.filter(function (d) { return d.kind === 'invoice' && !d.reversed; }).map(function (d) { return [d.no, d.date, partner(d.partnerId).name, GM.docTotal(d).toFixed(2)]; })));
     if (a === 'newPartner') formModal('طرف جديد', [
       { name: 'name', label: 'الاسم' },
