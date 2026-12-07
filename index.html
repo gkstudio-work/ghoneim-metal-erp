@@ -802,6 +802,7 @@ var GM = (function () {
   /* مجموع المصروفات لكل قسم في فترة — الأقسام اللي مالهاش مصروف بتظهر بصفر */
   function expenseSummary(db, from, to) {
     var cats = ensureExpCats(db).map(function (c) { return { id: c.id, name: c.name, total: 0, count: 0 }; });
+    var gone = [];      /* أقسام اتشالت من القايمة ولسه ليها مصروفات — بتفضل باسمها */
     var none = { id: '', name: 'بدون قسم', total: 0, count: 0 };
     var total = 0, count = 0;
     (db.docs || []).forEach(function (d) {
@@ -809,12 +810,19 @@ var GM = (function () {
       if (from && d.date < from) return;
       if (to && d.date > to) return;
       var amt = docTotal(d);
-      var row = d.cat ? cats.filter(function (c) { return c.id === d.cat; })[0] : null;
+      var row = null;
+      if (d.cat) row = cats.filter(function (c) { return c.id === d.cat; })[0] || null;
+      if (!row && (d.cat || d.catName)) {
+        var nm = d.catName || 'قسم محذوف';
+        var key = d.cat || ('name:' + nm);
+        row = gone.filter(function (g) { return g.id === key; })[0] || null;
+        if (!row) { row = { id: key, name: nm, total: 0, count: 0, gone: true }; gone.push(row); }
+      }
       if (!row) row = none;
       row.total = r2(row.total + amt); row.count++;
       total = r2(total + amt); count++;
     });
-    var rows = cats.concat(none.count ? [none] : []);
+    var rows = cats.concat(gone).concat(none.count ? [none] : []);
     return { rows: rows, total: total, count: count, from: from || '', to: to || '' };
   }
 
@@ -1651,7 +1659,9 @@ var GM_XLSX = (function () {
   function coRename(id, name) {
     name = String(name || '').trim();
     if (!name) return toast('اكتب الاسم', true);
-    var a = coList() || [], c = coFind(id);
+    var a = coList() || [], c = null;
+    /* لازم نمسك نفس العنصر اللي جوه a — coFind بيرجع نسخة من localStorage فالتعديل عليها بيضيع */
+    for (var ci = 0; ci < a.length; ci++) { if (a[ci].id === id) { c = a[ci]; break; } }
     if (!c) return;
     c.name = name;
     if (!coSaveList(a)) return toast('تعذر الحفظ', true);
@@ -2136,6 +2146,7 @@ var GM_XLSX = (function () {
       '<div class="kpi click" data-go="#/purchases"><span>أوامر شراء مفتوحة</span><b>' + k.openPO + '</b><i>›</i></div>' +
       '<div class="kpi click" data-go="#/items"><span>أصناف تحت الحد</span><b>' + low.length + '</b><i>›</i></div>' +
       '<div class="kpi click" data-go="#/items"><span>أصناف</span><b>' + db.items.length + '</b><i>›</i></div></div>' +
+      ((!hidePrices() && otherStockValue() > 0) ? '<p class="muted" style="font-size:11.5px;margin:8px 0 0;line-height:1.7">قيمة المخزون ' + GM.fmt(k.stock) + ' ج.م — منها <a href="#/otherstock">' + GM.fmt(otherStockValue()) + ' ج.م عند الغير</a>، وفي مخازنك ' + GM.fmt(k.stock - otherStockValue()) + ' ج.م.</p>' : '') +
       '<div class="card"><div class="card-h"><h3>تنبيهات المخزون</h3></div>' +
       (low.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد</th><th>الحد</th></tr></thead><tbody>' +
         low.map(function (i) { return '<tr><td>' + esc(i.name) + '</td><td>' + GM.fmt(GM.physical(db, i.id)) + '</td><td>' + GM.fmt(i.min || 0) + '</td></tr>'; }).join('') + '</tbody></table>'
@@ -2878,6 +2889,7 @@ var GM_XLSX = (function () {
     '#/': ['admin', 'accountant', 'store', 'sales', 'viewer', 'dataentry'],
     '#/companies': ['admin'],
     '#/group': ['admin'],
+    '#/otherstock': ['admin', 'store', 'accountant'],
     '#/items': ['admin', 'store', 'sales', 'accountant', 'dataentry'],
     '#/consumables': ['admin', 'store', 'dataentry'],
     '#/stock': ['admin', 'store'],
@@ -2921,7 +2933,7 @@ var GM_XLSX = (function () {
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies','#/group'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock'];
   var ROLES_KEY = 'gm_roles';
   function makeDefaultRoles() {
     var base = {
@@ -3037,7 +3049,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -3252,11 +3264,17 @@ var GM_XLSX = (function () {
     S.push(itemsSheet('المستهلكات', 'consumable'));
 
     /* المخازن */
-    var wh = [H(['المخزن', 'قيمة المخزون'])];
+    var wh = [H(['المخزن', 'النوع', 'قيمة المخزون'])];
     db.whs.forEach(function (w) {
-      wh.push([X(w.name), N(db.items.reduce(function (s, i) { return s + GM.physical(db, i.id, w.id) * GM.avgCost(db, i.id); }, 0))]);
+      wh.push([X(w.name), X(whKindName(w)), N(db.items.reduce(function (s, i) { return s + GM.physical(db, i.id, w.id) * GM.avgCost(db, i.id); }, 0))]);
     });
-    S.push({ name: 'المخازن', widths: [26, 16], rows: wh, freeze: 1, filter: 'A1:B' + wh.length });
+    var osr = otherStockRows();
+    wh.push([]);
+    wh.push([{ v: 'مخزون عند الغير — ملك الشركة بس مش في مخازنها', t: 'tb' }]);
+    wh.push(H(['الجهة', 'الصنف', 'الكمية', 'الوحدة', 'القيمة (FIFO)', 'آخر حركة']));
+    osr.forEach(function (r) { wh.push([X(r.wh.party || r.wh.name), X(r.item.name), N(r.qty), X(r.item.unit || ''), N(r.value), X(r.last || '')]); });
+    wh.push([{ v: 'إجمالي عند الغير', t: 'hn' }, '', N(osr.reduce(function (t2, r) { return t2 + r.qty; }, 0)), '', B(osr.reduce(function (t2, r) { return t2 + r.value; }, 0)), '']);
+    S.push({ name: 'المخازن', widths: [26, 16, 16], rows: wh, freeze: 1, filter: 'A1:C' + wh.length });
 
     /* الأرصدة والحركات */
     var mv = [H(['الصنف', 'الرصيد', 'مجموع الحركات', 'القيمة'])];
@@ -3494,6 +3512,15 @@ var GM_XLSX = (function () {
       });
     });
     var top = Object.keys(byItem).map(function (id) { var it = db.items.find(function (x) { return x.id === id; }) || {}; return { name: it.name || id, gp: byItem[id] }; }).sort(function (a, b) { return b.gp - a.gp; }).slice(0, 3);
+    var osRows = otherStockRows();
+    var osTop = osRows.slice().sort(function (a, b) { return b.value - a.value; })[0];
+    box('بضاعة عند الغير',
+      'الكمية اللي عند مصنع أو جهة تانية: ملكك، مش في مخزنك، وبتحسب في قيمة مخزونك. ' + nowNote,
+      osTop ? [
+        { t: 'أكبر بضاعة عند الغير: ' + esc(osTop.item.name) + ' — ' + GM.fmt(osTop.qty) + ' ' + esc(osTop.item.unit || '') + ' عند ' + esc(osTop.wh.party || osTop.wh.name), s: 'قيمتها ' + GM.money(osTop.value) + ' — آخر حركة ' + (osTop.last || '—') },
+        { t: 'إجمالي اللي عند الغير: ' + GM.money(osRows.reduce(function (t2, r) { return t2 + r.value; }, 0)), s: osRows.length + ' سطر عند ' + otherWhs().length + ' جهة' }
+      ] : [],
+      'مفيش حاجة عند الغير دلوقتي.');
     box('قراءة الشهر',
       'من ' + monthStart + ' لحد ' + today + '.',
       [
@@ -3698,7 +3725,7 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group };
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -3707,7 +3734,7 @@ var GM_XLSX = (function () {
     { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }] },
     { g: 'المبيعات', items: [{ h: '#/sales', t: 'أوامر البيع' }, { h: '#/quotations', t: 'عروض الأسعار' }, { h: '#/deliveries', t: 'التسليمات' }, { h: '#/invoices', t: 'الفواتير' }, { h: '#/returns', t: 'المرتجعات' }] },
     { g: 'المشتريات', items: [{ h: '#/purchases', t: 'أوامر الشراء' }, { h: '#/grn', t: 'إذن استلام البضاعة' }] },
-    { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
+    { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/otherstock', t: 'مخزون عند الغير' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
     { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
@@ -3757,7 +3784,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/roles': 'الصلاحيات' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
@@ -3889,10 +3916,8 @@ var GM_XLSX = (function () {
     if (a === 'receipt') collectForm(null);
     if (a === 'payment') payForm(null);
     if (a === 'expense') expenseForm();
-    if (a === 'newWh') { formModal('مخزن جديد', [{ name: 'name', label: 'اسم المخزن' }], 'حفظ', function (d) {
-      if (!d.name.trim()) return toast('الاسم مطلوب', true);
-      db.whs.push({ id: GM.uid('w'), name: d.name.trim() }); GM.log(db, 'إضافة مخزن', d.name); save(); render(); toast('تمت الإضافة');
-    }); return; }
+    if (a === 'newWh') { whForm(''); return; }
+    if (a === 'newOtherWh') { whForm('', true); return; }
     if (a === 'newStage') { formModal('مرحلة جديدة', [{ name: 'name', label: 'اسم المرحلة', value: '' }, { name: 'rate', label: 'سعر القطعة', type: 'number', step: '0.01', value: 15 }], 'حفظ', function (d) {
       if (!d.name.trim()) return toast('الاسم مطلوب', true);
       db.stages.push({ id: GM.uid('st'), name: d.name.trim(), rate: Number(d.rate) || 0 }); GM.log(db, 'إضافة مرحلة', d.name); save(); render(); toast('تمت الإضافة');
@@ -4243,6 +4268,8 @@ var GM_XLSX = (function () {
       });
       return;
     }
+    var whEd = e.target.closest('[data-wh-edit]');
+    if (whEd) { whForm(whEd.getAttribute('data-wh-edit')); return; }
     if (e.target.closest('[data-act="expCatAdd"]')) {
       var ncEl = $('#expCatNew'); var ncName = ncEl ? String(ncEl.value || '').trim() : '';
       if (!ncName) { toast('اكتب اسم القسم', true); return; }
@@ -4273,7 +4300,8 @@ var GM_XLSX = (function () {
         var keep = cats1.filter(function (c) { return c.id !== delId; });
         if (!keep.length) { toast('لازم يفضل قسم واحد على الأقل', true); return; }
         db.expCats = keep;
-        (db.docs || []).forEach(function (d) { if (d.kind === 'expense' && d.cat === delId) d.cat = ''; });
+        /* المصروفات القديمة بتفضل باسم القسم اللي اتشال — مش بترجع «بدون قسم» */
+        (db.docs || []).forEach(function (d) { if (d.kind === 'expense' && d.cat === delId) d.catName = d.catName || dc.name; });
         if (GM.settingsOf(db).lastExpCat === delId) GM.settingsOf(db).lastExpCat = keep[0].id;
         GM.log(db, 'حذف قسم مصروف', dc.name); save(); render(); toast('اتحذف');
       }, true);
@@ -4664,14 +4692,91 @@ var GM_XLSX = (function () {
     return pageHead('الأرصدة والحركات', db.moves.length + ' حركة مخزون') +
       cardTable(['التاريخ', 'الصنف', 'المخزن', 'الحركة', 'الكمية', 'المستند'], rows, 'مفيش حركات مخزون.');
   };
+  /* ---------- مخزون عند الغير: بضاعته اللي في مصنع تاني ---------- */
+  function whOther(w) { return !!(w && w.kind === 'other'); }
+  function whKindName(w) { return whOther(w) ? ('عند الغير' + (w.party ? ' — ' + w.party : '')) : 'مخزني'; }
+  function otherWhs() { return (db.whs || []).filter(whOther); }
+  function otherStockRows() {
+    var rows = [];
+    otherWhs().forEach(function (w) {
+      db.items.forEach(function (it) {
+        var q = GM.physical(db, it.id, w.id);
+        if (!q) return;
+        var ms = db.moves.filter(function (m) { return m.itemId === it.id && m.whId === w.id; });
+        rows.push({ wh: w, item: it, qty: q, value: q * GM.avgCost(db, it.id), last: ms.length ? ms[ms.length - 1].date : '' });
+      });
+    });
+    return rows;
+  }
+  function otherStockValue() { return otherStockRows().reduce(function (s, r) { return s + r.value; }, 0); }
+
+  /* مخزن جديد أو تعديل مخزن: الاسم، والنوع (مخزني / عند الغير)، واسم الجهة */
+  function whForm(id, forceOther) {
+    var w = id ? (db.whs || []).filter(function (x) { return x.id === id; })[0] : null;
+    formModal(w ? 'تعديل مخزن' : 'مخزن جديد', [
+      { name: 'name', label: 'اسم المخزن', value: w ? w.name : '' },
+      { name: 'kind', label: 'النوع', type: 'select', value: (w ? (w.kind || 'store') : (forceOther ? 'other' : 'store')), options: [{ value: 'store', label: 'مخزني' }, { value: 'other', label: 'عند الغير (بضاعة عند مصنع أو جهة)' }] },
+      { name: 'party', label: 'اسم الجهة (لو عند الغير)', value: w ? (w.party || '') : '' }
+    ], 'حفظ', function (d) {
+      var nm = String(d.name || '').trim();
+      if (!nm) return toast('الاسم مطلوب', true);
+      var kind = d.kind === 'other' ? 'other' : 'store';
+      var party = String(d.party || '').trim();
+      if (w) {
+        w.name = nm; w.kind = kind; w.party = party;
+        GM.log(db, 'تعديل مخزن', nm + ' — ' + (kind === 'other' ? 'عند الغير' : 'مخزني'));
+        save(); render(); toast('اتحفظ');
+      } else {
+        db.whs.push({ id: GM.uid('w'), name: nm, kind: kind, party: party });
+        GM.log(db, 'إضافة مخزن', nm + (kind === 'other' ? ' — عند الغير' : ''));
+        save(); render(); toast('اتضاف ' + nm);
+      }
+    });
+  }
+
+  R.otherstock = function () {
+    var hp = hidePrices();
+    var rows = otherStockRows();
+    var ext = otherWhs();
+    var totalQty = rows.reduce(function (s, r) { return s + r.qty; }, 0);
+    var totalVal = rows.reduce(function (s, r) { return s + r.value; }, 0);
+    var head = '<div class="page-head"><div><h1>مخزون عند الغير</h1><p class="muted">بضاعة ملكك بس مش في مخزنك — عند مصنع أو جهة بتشتغل معاها. الكمية بتتنقل من مخزنك بتحويل، والقيمة بتفضل في فلوسك.</p></div>' +
+      '<div class="qa"><button class="btn primary" data-act="newOtherWh">+ جهة عندها بضاعة</button><button class="btn" data-go="#/transfer">تحويل من مخزني</button></div></div>';
+    if (!ext.length) {
+      return head + '<div class="card"><p class="empty">مفيش حاجة عند الغير دلوقتي. لو عندك بضاعة في مصنع تاني، اضغط «+ جهة عندها بضاعة» وسمّيها، وبعدها حوّل لها اللي إنت باعته.</p></div>';
+    }
+    var partyBlocks = ext.map(function (w) {
+      var pr = rows.filter(function (r) { return r.wh.id === w.id; });
+      var pv = pr.reduce(function (s, r) { return s + r.value; }, 0);
+      var body = pr.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>الوحدة</th>' + (hp ? '' : '<th>القيمة (FIFO)</th>') + '<th>آخر حركة</th></tr></thead><tbody>' +
+        pr.map(function (r) {
+          return '<tr><td><b>' + esc(r.item.name) + '</b></td><td>' + GM.fmt(r.qty) + '</td><td>' + esc(r.item.unit || '') + '</td>' +
+            (hp ? '' : '<td>' + GM.fmt(r.value) + '</td>') + '<td class="muted" style="font-size:11.5px">' + esc(r.last || '—') + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+        : '<p class="muted" style="padding:0 16px 12px;margin:0">مفيش بضاعة عند الجهة دي دلوقتي.</p>';
+      return '<div class="card"><div class="card-h"><h3>' + esc(w.party || w.name) + '</h3><span class="muted" style="font-size:11.5px">' + (hp ? '' : 'القيمة: ' + GM.fmt(pv) + ' ج.م') + '</span></div>' +
+        body + '<div class="qa wrap" style="padding:0 16px 12px"><button class="btn sm" data-go="#/transfer">حوّل بضاعة للجهة دي</button></div></div>';
+    }).join('');
+    var note = '<div class="card"><div class="card-h"><h3>الخلاصة</h3></div><div style="padding:4px 16px 14px">' +
+      '<p class="muted" style="line-height:1.8;margin:0">' + rows.length + ' سطر عند ' + ext.length + ' جهة — إجمالي الكمية ' + GM.fmt(totalQty) +
+      (hp ? '' : ' — القيمة ' + GM.fmt(totalVal) + ' ج.م، ودي داخلة في قيمة مخزونك الكلية لأنها لسه ملكك') +
+      '. عشان ترجّعها لمخزنك، اعمل تحويل من الجهة دي للمخزن — مش بتتعدل بإيد.</p></div></div>';
+    return head + note + partyBlocks;
+  };
+
   R.warehouses = function () {
+    var hp = hidePrices();
     var rows = db.whs.map(function (w) {
       var v = db.items.reduce(function (s, i) { return s + GM.physical(db, i.id, w.id) * GM.avgCost(db, i.id); }, 0);
       var lines = db.items.filter(function (i) { return GM.physical(db, i.id, w.id) !== 0; }).length;
-      return '<tr><td><b>' + esc(w.name) + '</b></td><td>' + lines + ' صنف</td><td>' + (hidePrices() ? '•••' : GM.fmt(v)) + '</td></tr>';
+      return '<tr><td><b>' + esc(w.name) + '</b><div class="muted" style="font-size:11px">' + esc(whKindName(w)) + '</div></td><td>' + lines + ' صنف</td><td>' + (hp ? '•••' : GM.fmt(v)) + '</td>' +
+        '<td class="row-act"><button class="btn sm ghost" data-wh-edit="' + w.id + '">تعديل</button></td></tr>';
     });
+    var tot = db.items.reduce(function (s, i) { return s + GM.physical(db, i.id) * GM.avgCost(db, i.id); }, 0);
+    var oth = otherStockValue();
     return pageHead('المخازن', db.whs.length + ' مخزن', '<button class="btn primary" data-act="newWh">+ مخزن</button>') +
-      cardTable(['المخزن', 'أصناف فيها رصيد', 'قيمة المخزون'], rows, 'مفيش مخازن.');
+      cardTable(['المخزن', 'أصناف فيها رصيد', 'قيمة المخزون', ''], rows, 'مفيش مخازن.') +
+      (hp ? '' : '<p class="muted" style="font-size:12px;margin:10px 0 0;line-height:1.7">إجمالي قيمة المخزون ' + GM.fmt(tot) + ' ج.م — منها ' + GM.fmt(oth) + ' ج.م عند الغير، و' + GM.fmt(tot - oth) + ' ج.م في مخازنك.</p>');
   };
   R.transfer = function () {
     return pageHead('تحويل بين المخازن', '', '<button class="btn primary" data-act="newTransfer">+ تحويل</button>') +

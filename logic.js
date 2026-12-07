@@ -578,6 +578,7 @@ var GM = (function () {
   /* مجموع المصروفات لكل قسم في فترة — الأقسام اللي مالهاش مصروف بتظهر بصفر */
   function expenseSummary(db, from, to) {
     var cats = ensureExpCats(db).map(function (c) { return { id: c.id, name: c.name, total: 0, count: 0 }; });
+    var gone = [];      /* أقسام اتشالت من القايمة ولسه ليها مصروفات — بتفضل باسمها */
     var none = { id: '', name: 'بدون قسم', total: 0, count: 0 };
     var total = 0, count = 0;
     (db.docs || []).forEach(function (d) {
@@ -585,12 +586,19 @@ var GM = (function () {
       if (from && d.date < from) return;
       if (to && d.date > to) return;
       var amt = docTotal(d);
-      var row = d.cat ? cats.filter(function (c) { return c.id === d.cat; })[0] : null;
+      var row = null;
+      if (d.cat) row = cats.filter(function (c) { return c.id === d.cat; })[0] || null;
+      if (!row && (d.cat || d.catName)) {
+        var nm = d.catName || 'قسم محذوف';
+        var key = d.cat || ('name:' + nm);
+        row = gone.filter(function (g) { return g.id === key; })[0] || null;
+        if (!row) { row = { id: key, name: nm, total: 0, count: 0, gone: true }; gone.push(row); }
+      }
       if (!row) row = none;
       row.total = r2(row.total + amt); row.count++;
       total = r2(total + amt); count++;
     });
-    var rows = cats.concat(none.count ? [none] : []);
+    var rows = cats.concat(gone).concat(none.count ? [none] : []);
     return { rows: rows, total: total, count: count, from: from || '', to: to || '' };
   }
 
