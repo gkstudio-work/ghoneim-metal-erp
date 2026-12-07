@@ -1301,7 +1301,7 @@ var GM_XLSX = (function () {
       cloudCard() +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
       db.whs.map(function (w) {
-        var v = db.items.reduce(function (s, i) { return s + GM.physical(db, i.id, w.id) * GM.avgCost(db, i.id); }, 0);
+        var v = GM.whValue(db, w.id);
         return '<tr><td>' + esc(w.name) + '</td><td>' + GM.fmt(v) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   };
@@ -2044,7 +2044,7 @@ var GM_XLSX = (function () {
     /* المخازن */
     var wh = [H(['المخزن', 'النوع', 'قيمة المخزون'])];
     db.whs.forEach(function (w) {
-      wh.push([X(w.name), X(whKindName(w)), N(db.items.reduce(function (s, i) { return s + GM.physical(db, i.id, w.id) * GM.avgCost(db, i.id); }, 0))]);
+      wh.push([X(w.name), X(whKindName(w)), N(GM.whValue(db, w.id))]);
     });
     var osr = otherStockRows();
     wh.push([]);
@@ -3573,7 +3573,7 @@ var GM_XLSX = (function () {
         var q = GM.physical(db, it.id, w.id);
         if (!q) return;
         var ms = db.moves.filter(function (m) { return m.itemId === it.id && m.whId === w.id; });
-        rows.push({ wh: w, item: it, qty: q, value: q * GM.avgCost(db, it.id), last: ms.length ? ms[ms.length - 1].date : '' });
+        rows.push({ wh: w, item: it, qty: q, value: GM.whValueFor(db, it.id, w.id), last: ms.length ? ms[ms.length - 1].date : '' });
       });
     });
     return rows;
@@ -3637,12 +3637,12 @@ var GM_XLSX = (function () {
   R.warehouses = function () {
     var hp = hidePrices();
     var rows = db.whs.map(function (w) {
-      var v = db.items.reduce(function (s, i) { return s + GM.physical(db, i.id, w.id) * GM.avgCost(db, i.id); }, 0);
+      var v = GM.whValue(db, w.id);
       var lines = db.items.filter(function (i) { return GM.physical(db, i.id, w.id) !== 0; }).length;
       return '<tr><td><b>' + esc(w.name) + '</b><div class="muted" style="font-size:11px">' + esc(whKindName(w)) + '</div></td><td>' + lines + ' صنف</td><td>' + (hp ? '•••' : GM.fmt(v)) + '</td>' +
         '<td class="row-act"><button class="btn sm ghost" data-wh-edit="' + w.id + '">تعديل</button></td></tr>';
     });
-    var tot = db.items.reduce(function (s, i) { return s + GM.physical(db, i.id) * GM.avgCost(db, i.id); }, 0);
+    var tot = db.whs.reduce(function (s, w) { return s + GM.whValue(db, w.id); }, 0);
     var oth = otherStockValue();
     return pageHead('المخازن', db.whs.length + ' مخزن', '<button class="btn primary" data-act="newWh">+ مخزن</button>') +
       cardTable(['المخزن', 'أصناف فيها رصيد', 'قيمة المخزون', ''], rows, 'مفيش مخازن.') +

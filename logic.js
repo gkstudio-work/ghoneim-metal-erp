@@ -49,11 +49,13 @@ var GM = (function () {
       return s + m.qty;
     }, 0);
   }
-  /* الرصيد الباقي بلوطاته: كل صادر بياخد من أقدم وارد (FIFO)، فقيمة المخزون = تكلفة اللي فاضل بس */
-  function lots(db, itemId) {
-    var L = [];
-    db.moves.forEach(function (m) {
+  /* الرصيد الباقي بلوطاته: كل صادر بياخد من أقدم وارد (FIFO)، فقيمة المخزون = تكلفة اللي فاضل بس.
+     اللوطات بتتحسب لكل مخزن لوحده: اللي في مخزن بيتكلّف بلوطاته هو، مش بمتوسط الشركة كلها. */
+  function whLots(db, itemId, whId) {
+    var L = [], key = whId || '';
+    (db.moves || []).forEach(function (m) {
       if (m.itemId !== itemId) return;
+      if ((m.whId || '') !== key) return;
       if (m.qty > 0) { L.push({ qty: m.qty, cost: Number(m.cost) || 0 }); return; }
       var need = -m.qty;
       while (need > 1e-9 && L.length) {
@@ -65,6 +67,24 @@ var GM = (function () {
     });
     return L;
   }
+  /* كل لوطات الصنف على كل مخازنه — القيمة والمتوسط بيتحسبوا من دي */
+  function lots(db, itemId) {
+    var ids = [], seen = {}, out = [];
+    (db.moves || []).forEach(function (m) {
+      if (m.itemId !== itemId) return;
+      var k = m.whId || '';
+      if (seen[k]) return;
+      seen[k] = 1; ids.push(k);
+    });
+    ids.forEach(function (id) { whLots(db, itemId, id).forEach(function (l) { out.push({ qty: l.qty, cost: l.cost }); }); });
+    return out;
+  }
+  function whValueFor(db, itemId, whId) {
+    return whLots(db, itemId, whId).reduce(function (s, l) { return s + l.qty * l.cost; }, 0);
+  }
+  function whValue(db, whId) {
+    return (db.items || []).reduce(function (s, i) { return s + whValueFor(db, i.id, whId); }, 0);
+  }
   function stockValueFor(db, itemId) {
     return lots(db, itemId).reduce(function (s, l) { return s + l.qty * l.cost; }, 0);
   }
@@ -74,6 +94,13 @@ var GM = (function () {
     if (q > 1e-9) return L.reduce(function (s, l) { return s + l.qty * l.cost; }, 0) / q;
     var it = db.items.find(function (i) { return i.id === itemId; });
     return it ? (it.cost || 0) : 0;
+  }
+  /* متوسط تكلفة اللي في مخزن معيّن — لو مفيش رصيد فيه بيرجع لمتوسط الشركة */
+  function avgCostIn(db, itemId, whId) {
+    var L = whLots(db, itemId, whId);
+    var q = L.reduce(function (s, l) { return s + l.qty; }, 0);
+    if (q > 1e-9) return L.reduce(function (s, l) { return s + l.qty * l.cost; }, 0) / q;
+    return avgCost(db, itemId);
   }
   function openSales(db) {
     return db.docs.filter(function (d) { return d.kind === 'sale' && !d.reversed && (d.status === 'open' || d.status === 'partial' || d.status === 'delivered'); });
@@ -519,11 +546,15 @@ var GM = (function () {
     db.docs.push(dn);
     dn.lines.forEach(function (l) {
       var fOut = lineFactor(db, l);
-      /* التكلفة بتتخزن لكل وحدة من وحدة السطر، عشان qty × cost يفضل صح في الربح */
-      var c = isSet(db.items.find(function (x) { return x.id === l.itemId; })) ? setCost(db, l.itemId) : setCost(db, l.itemId) * fOut;
+      /* التكلفة بتتاخد من لوطات المخزن اللي البضاعة طالعة منه فعلاً (FIFO)، مش من متوسط الشركة */
+      var cogsTotal = 0;
       expandQty(db, l.itemId, l.qty * fOut).forEach(function (e) {
-        addMove(db, { itemId: e.itemId, whId: dnWh, qty: -e.qty, cost: avgCost(db, e.itemId), kind: 'out', docId: dn.id, docNo: dn.no });
+        var fpD = fifoPortions(db, e.itemId, e.qty, dnWh);
+        cogsTotal += Number(fpD.total) || 0;
+        addMove(db, { itemId: e.itemId, whId: dnWh, qty: -e.qty, cost: e.qty > 0 ? r2(fpD.total / e.qty) : 0, kind: 'out', docId: dn.id, docNo: dn.no });
       });
+      /* التكلفة بتتخزن لكل وحدة من وحدة السطر، عشان qty × cost يفضل صح في الربح */
+      var c = (Number(l.qty) || 0) > 0 ? r2(cogsTotal / Number(l.qty)) : 0;
       var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) < x.qty; });
       if (sl) { sl.delivered = (sl.delivered || 0) + l.qty; sl.cost = c; }
     });
@@ -721,7 +752,7 @@ var GM = (function () {
     d.lines.forEach(function (l) {
       var lineCost = 0;
       expandQty(db, l.itemId, baseQty(db, l)).forEach(function (e) {
-        var fp = fifoPortions(db, e.itemId, e.qty);
+        var fp = fifoPortions(db, e.itemId, e.qty, d.fromWh);
         var unit = e.qty > 0 ? r2(fp.total / e.qty) : 0;
         lineCost += Number(fp.total) || 0;
         addMove(db, { itemId: e.itemId, whId: d.fromWh, qty: -e.qty, cost: unit, kind: 'transfer-out', docId: d.id, docNo: d.no });
@@ -738,8 +769,8 @@ var GM = (function () {
   /* ---------- نقل بضاعة بين شركتين بتكلفتها ----------
      البضاعة بتطلع من شركة بتكلفتها الفعلية من لوطات المخزون (FIFO)، وبتدخل الشركة التانية
      بنفس التكلفة بالظبط. مفيش ربح ولا خسارة، ومجموع قيمة المخزون للشركتين بيفضل زي ما هو. */
-  function fifoPortions(db, itemId, qty) {
-    var L = lots(db, itemId), need = qty, out = [], total = 0;
+  function fifoPortions(db, itemId, qty, whId) {
+    var L = whId ? whLots(db, itemId, whId) : lots(db, itemId), need = qty, out = [], total = 0;
     for (var i = 0; i < L.length && need > 1e-9; i++) {
       var take = Math.min(need, L[i].qty);
       if (take > 1e-9) { out.push({ qty: r2(take), cost: Number(L[i].cost) || 0 }); total += take * (Number(L[i].cost) || 0); need -= take; }
@@ -753,7 +784,8 @@ var GM = (function () {
     if (!srcItem) return { error: 'الصنف مش موجود في الشركة اللي بيطلع منها' };
     var have = physical(srcDb, srcItem.id);
     if (have < qty - 1e-9) return { error: 'الرصيد غير كافي: ' + srcItem.name + ' — على الشركة ' + fmt(have) + '، المطلوب ' + fmt(qty) };
-    var fp = fifoPortions(srcDb, srcItem.id, qty);
+    var srcWh = data.fromWh || ((srcDb.whs || [])[0] || {}).id;
+    var fp = fifoPortions(srcDb, srcItem.id, qty, srcWh);
     if (fp.short > 1e-9) return { error: 'لوطات المخزون مش مكفية للكمية دي' };
     var totalCost = fp.total;
     var unitCost = qty > 0 ? r2(totalCost / qty) : 0;
@@ -771,7 +803,6 @@ var GM = (function () {
       itemId: srcItem.id, itemName: srcItem.name, qty: qty, unitCost: unitCost, total: totalCost,
       note: data.note || '', status: 'posted', lines: [{ itemId: srcItem.id, qty: qty, price: unitCost }] };
     srcDb.docs.push(dOut);
-    var srcWh = data.fromWh || ((srcDb.whs || [])[0] || {}).id;
     addMove(srcDb, { itemId: srcItem.id, whId: srcWh, qty: -qty, cost: unitCost, kind: 'cx-out', docId: dOut.id, docNo: outNo });
     var inNo = nextNo(dstDb, 'CX');
     var dIn = { id: uid('d'), kind: 'cxin', no: inNo, date: date, fromCo: data.fromId || '', ref: ref,
@@ -796,7 +827,7 @@ var GM = (function () {
       var cur = physical(db, l.itemId, d.whId);
       var diff = (Number(l.counted) || 0) - cur;
       d.lines.push({ itemId: l.itemId, counted: Number(l.counted) || 0, before: cur, diff: diff });
-      if (diff !== 0) addMove(db, { itemId: l.itemId, whId: d.whId, qty: diff, cost: avgCost(db, l.itemId), kind: 'stocktake', docId: d.id, docNo: d.no });
+      if (diff !== 0) addMove(db, { itemId: l.itemId, whId: d.whId, qty: diff, cost: avgCostIn(db, l.itemId, d.whId), kind: 'stocktake', docId: d.id, docNo: d.no });
     });
     db.docs.push(d); log(db, 'جرد', d.no); return { ok: d };
   }
@@ -805,7 +836,7 @@ var GM = (function () {
     if (shortD) return { error: 'الرصيد غير كافي للتالف: ' + shortD.name + ' — على المخزن ' + fmt(shortD.have) + '، المطلوب ' + fmt(shortD.need) };
     var d = { id: uid('d'), kind: 'damage', no: nextNo(db, 'DM'), date: data.date || today(), whId: data.whId, lines: normLines(data.lines), reason: data.reason || '', status: 'posted' };
     db.docs.push(d);
-    d.lines.forEach(function (l) { expandQty(db, l.itemId, baseQty(db, l)).forEach(function (e) { addMove(db, { itemId: e.itemId, whId: d.whId, qty: -e.qty, cost: avgCost(db, e.itemId), kind: 'damage', docId: d.id, docNo: d.no }); }); });
+    d.lines.forEach(function (l) { expandQty(db, l.itemId, baseQty(db, l)).forEach(function (e) { addMove(db, { itemId: e.itemId, whId: d.whId, qty: -e.qty, cost: avgCostIn(db, e.itemId, d.whId), kind: 'damage', docId: d.id, docNo: d.no }); }); });
     log(db, 'تالف', d.no); return { ok: d };
   }
 
@@ -1100,6 +1131,7 @@ var GM = (function () {
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
     partnerDeal: partnerDeal, partnerSplit: partnerSplit, accBalances: accBalances, partnerAccCreate: partnerAccCreate, partnerAcc: partnerAcc, recordPartnerDeal: recordPartnerDeal, partnerWithdraw: partnerWithdraw, reverseAccEntry: reverseAccEntry, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
+    whLots: whLots, whValueFor: whValueFor, whValue: whValue, avgCostIn: avgCostIn,
     settingsOf: settingsOf, autoSettle: autoSettle, autoDocFor: autoDocFor, collectedFor: collectedFor
   };
 })();
