@@ -28,8 +28,10 @@ var PERM = (function () {
 
   function canon(roleKey) { return MAP[roleKey] || 'employee'; }
   function isViewer(roleKey) { return canon(roleKey) === 'viewer'; }
+  function loaded() { return !!ROLES_; }
   function can(roleKey, action, entity) {
-    if (!ROLES_) return true;
+    /* الصلاحيات مش محمّلة: قراءة بس. الكتابة تتقفل بدل ما تتفتح بصمت. */
+    if (!ROLES_) return action === 'view';
     var r = canon(roleKey);
     /* لو المصفوفة لسه مفيهاش دور viewer: قراءة بس، ومفيش أي كتابة */
     if (r === 'viewer' && !(ROLES_.ROLE && ROLES_.ROLE.VIEWER)) return action === 'view';
@@ -49,8 +51,9 @@ var PERM = (function () {
     return can(roleKey, action, e);
   }
   function actionsOnDoc(roleKey, kind) {
-    var e = entityOfKind(kind);
-    return ROLES_ && e ? ROLES_.actionsFor(canon(roleKey), e) : ['view', 'add', 'edit', 'delete', 'approve'];
+    if (!ROLES_) return ['view'];   /* مش محمّلة = قراءة بس */
+    var e = entityOfKind(kind) || 'invoice';
+    return ROLES_.actionsFor(canon(roleKey), e);
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */
   var PROFIT_SCREENS = ['#/finance', '#/truecost', '#/ghoneimShare', '#/partnerCalc', '#/partnerAcc', '#/insights', '#/prodreports'];
@@ -64,7 +67,7 @@ var PERM = (function () {
   }
 
   return { canon: canon, can: can, fieldVisible: fieldVisible, profitVisible: profitVisible,
-    entityOfKind: entityOfKind, canOnDoc: canOnDoc, actionsOnDoc: actionsOnDoc,
+    loaded: loaded, entityOfKind: entityOfKind, canOnDoc: canOnDoc, actionsOnDoc: actionsOnDoc,
     screenAllowed: screenAllowed, isViewer: isViewer, ADMIN_SCREENS: ADMIN_SCREENS, PROFIT_SCREENS: PROFIT_SCREENS, ROLE_MAP: MAP, KIND: KIND };
 })();
 if (typeof module !== 'undefined') module.exports = PERM;

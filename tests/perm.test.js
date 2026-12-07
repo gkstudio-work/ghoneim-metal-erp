@@ -25,7 +25,10 @@ console.log('2) قرارات المستندات جاية من المصفوفة')
 {
   ok(PERM.canOnDoc('admin', 'add', 'invoice') === ROLES.can('admin', 'add', 'invoice'), 'الفاتورة للمدير = المصفوفة');
   ok(PERM.canOnDoc('accountant', 'add', 'invoice') === ROLES.can('accountant', 'add', 'invoice'), 'الفاتورة للمحاسب = المصفوفة');
-  ok(PERM.canOnDoc('accountant', 'delete', 'invoice') === ROLES.can('accountant', 'delete', 'invoice'), 'مسح الفاتورة للمحاسب = المصفوفة');
+  ok(PERM.canOnDoc('accountant', 'delete', 'invoice') === false, 'المحاسب مايمسحش فاتورة');
+  ok(PERM.canOnDoc('accountant', 'add', 'invoice') === true, 'المحاسب بيعمل فاتورة');
+  ok(PERM.canOnDoc('accountant', 'approve', 'invoice') === true, 'المحاسب بيعتمد ويرحّل');
+  ok(PERM.canOnDoc('accountant', 'approve', 'purchase') === true, 'المحاسب بيعتمد أمر شراء');
   ok(PERM.canOnDoc('employee', 'add', 'grn') === ROLES.can('employee', 'add', 'grn'), 'الاستلام للموظف = المصفوفة');
   ok(PERM.entityOfKind('ret') === 'return', 'المرتجع مربوط بمستند المرتجع');
   ok(PERM.entityOfKind('grn') === 'grn', 'الاستلام مربوط بالاستلام');

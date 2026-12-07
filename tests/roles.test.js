@@ -81,18 +81,22 @@ test('المدير بيشوف كل حقل في كل مستند', function () {
 });
 
 /* ---------- 3) المحاسب زي المالك ---------- */
-test('المحاسب مسموح له كل حركة على كل مستند، زي المدير بالحرف', function () {
+test('المحاسب زي المالك في كل حاجة ما عدا المسح', function () {
   ENTITY_KEYS.forEach(function (e) {
-    ALL.forEach(function (a) { eq(R.can('accountant', a, e), true, 'المحاسب ' + a + ' ' + e); });
+    ALL.forEach(function (a) {
+      var want = (a === 'delete') ? false : true;   /* قرار الكابتن: المالك ناقص المسح */
+      eq(R.can('accountant', a, e), want, 'المحاسب ' + a + ' ' + e);
+    });
   });
-  same(R.matrix.accountant, R.matrix.admin, 'صف المحاسب = صف المدير');
+  same(R.actionsFor('accountant', 'invoice'), ALL.filter(function (a) { return a !== 'delete'; }), 'المحاسب والفاتورة');
 });
 
-test('المحاسب بيعمل فواتير وأوامر شراء وأوامر بيع ويعتمد ويمسح', function () {
+test('المحاسب بيعمل فواتير وأوامر شراء وأوامر بيع ويعتمد، ومايمسحش', function () {
   ['invoice', 'purchaseOrder', 'salesOrder', 'grn', 'delivery', 'collection', 'supplierPayment'].forEach(function (e) {
-    ['add', 'edit', 'delete', 'approve'].forEach(function (a) {
+    ['add', 'edit', 'approve'].forEach(function (a) {
       eq(R.can('accountant', a, e), true, 'المحاسب ' + a + ' ' + e);
     });
+    eq(R.can('accountant', 'delete', e), false, 'المحاسب مايمسحش ' + e);
   });
 });
 
@@ -180,11 +184,11 @@ test('قراءة فقط مايقدرش يفتح لنفسه صلاحية بالإ
 
 /* ---------- 5) الإلغاءات (overrides) ---------- */
 test('إلغاء حركة لمستخدم بيلغيها له بس، ومابيأثرش على باقي الحركات والمستندات', function () {
-  var ov = { invoice: { delete: false } };
-  eq(R.can('accountant', 'delete', 'invoice', ov), false, 'المسح ملغي');
+  var ov = { invoice: { approve: false } };
+  eq(R.can('accountant', 'approve', 'invoice', ov), false, 'الاعتماد ملغي');
   eq(R.can('accountant', 'edit', 'invoice', ov), true, 'التعديل شغال');
   eq(R.can('accountant', 'view', 'invoice', ov), true, 'العرض شغال');
-  eq(R.can('accountant', 'delete', 'expense', ov), true, 'المسح في المصروف شغال');
+  eq(R.can('accountant', 'approve', 'expense', ov), true, 'الاعتماد في المصروف شغال');
 });
 
 test('الإلغاء بيتقدم على الدور، للمدير كمان', function () {
@@ -228,23 +232,23 @@ test('الإلغاء مايزودش صلاحية: true مش بيدّي حاجة'
 });
 
 test('أي شكل غلط للإلغاء بيتجاهل من غير ما يقع', function () {
-  [null, undefined, 'x', 5, [], {}, { invoice: null }, { invoice: 'no' }, { invoice: { delete: 'no' } },
-    { invoice: { delete: 0 } }, { invoice: { delete: null } }].forEach(function (ov) {
-    eq(R.can('accountant', 'delete', 'invoice', ov), true, 'شكل ' + JSON.stringify(ov));
+  [null, undefined, 'x', 5, [], {}, { invoice: null }, { invoice: 'no' }, { invoice: { approve: 'no' } },
+    { invoice: { approve: 0 } }, { invoice: { approve: null } }].forEach(function (ov) {
+    eq(R.can('accountant', 'approve', 'invoice', ov), true, 'شكل ' + JSON.stringify(ov));
   });
 });
 
 test('canFor بتفصل بين المستخدمين: إلغاء واحد مايأثرش على التاني', function () {
-  var map = { u1: { invoice: { delete: false } }, u2: {} };
-  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'delete', 'invoice', map), false, 'u1 ملغي');
-  eq(R.canFor({ id: 'u2', role: 'accountant' }, 'delete', 'invoice', map), true, 'u2 عادي');
-  eq(R.canFor({ id: 'u1', role: 'viewer' }, 'delete', 'invoice', map), false, 'قراءة فقط برضه ممنوع');
-  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'delete', 'expense', map), true, 'u1 في المصروف');
-  eq(R.canFor({ id: 'u3', role: 'accountant' }, 'delete', 'invoice', map), true, 'مستخدم مالوش إلغاء');
-  eq(R.canFor({ userId: 'u1', role: 'accountant' }, 'delete', 'invoice', map), false, 'userId بدل id');
+  var map = { u1: { invoice: { approve: false } }, u2: {} };
+  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'approve', 'invoice', map), false, 'u1 ملغي');
+  eq(R.canFor({ id: 'u2', role: 'accountant' }, 'approve', 'invoice', map), true, 'u2 عادي');
+  eq(R.canFor({ id: 'u1', role: 'viewer' }, 'approve', 'invoice', map), false, 'قراءة فقط برضه ممنوع');
+  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'approve', 'expense', map), true, 'u1 في المصروف');
+  eq(R.canFor({ id: 'u3', role: 'accountant' }, 'approve', 'invoice', map), true, 'مستخدم مالوش إلغاء');
+  eq(R.canFor({ userId: 'u1', role: 'accountant' }, 'approve', 'invoice', map), false, 'userId بدل id');
   eq(R.canFor({ id: 'u1', role: 'employee' }, 'add', 'invoice', map), false, 'الموظف زي ما هو');
-  eq(R.canFor(null, 'delete', 'invoice', map), false, 'من غير مستخدم');
-  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'delete', 'invoice', null), true, 'من غير خريطة إلغاءات');
+  eq(R.canFor(null, 'approve', 'invoice', map), false, 'من غير مستخدم');
+  eq(R.canFor({ id: 'u1', role: 'accountant' }, 'approve', 'invoice', null), true, 'من غير خريطة إلغاءات');
 });
 
 test('assertCan بتحترم الإلغاء ورسالتها بتقول إن الصلاحية ملغية', function () {
@@ -359,15 +363,16 @@ test('جدول السياسات مطابق للمصفوفة بالحرف', funct
   });
 });
 
-test('المحاسب في السياسات زي المدير في كل صف', function () {
+test('المحاسب في السياسات زي المدير، ما عدا المسح', function () {
   R.RLS_POLICIES.forEach(function (p) {
+    if (p.action === 'delete') { eq(p.roles.indexOf('accountant') >= 0, false, 'صف مسح ' + p.table); return; }
     eq(p.roles.indexOf('accountant') >= 0, p.roles.indexOf('admin') >= 0, 'صف ' + p.table + ' ' + p.action);
   });
 });
 
 test('الجدول بيغطي الصلاحيات اللي فعلاً محتاجة تنفيذ', function () {
   same(R.policyFor('docs_invoice', 'view'), ['admin', 'accountant', 'viewer'], 'عرض الفواتير');
-  same(R.policyFor('docs_invoice', 'delete'), ['admin', 'accountant'], 'مسح الفواتير');
+  same(R.policyFor('docs_invoice', 'delete'), ['admin'], 'مسح الفواتير للمالك بس');
   same(R.policyFor('docs_invoice', 'approve'), ['admin', 'accountant'], 'اعتماد الفواتير');
   same(R.policyFor('docs_sale', 'add'), ['admin', 'accountant', 'employee'], 'إضافة أمر بيع');
   same(R.policyFor('users', 'view'), ['admin', 'accountant'], 'عرض المستخدمين');
@@ -422,7 +427,7 @@ test('جدول تحويل الأدوار القديمة كل قيمه أدوار
 /* ---------- 10) استعلامات مساعدة ---------- */
 test('actionsFor بترجع الحركات المسموحة للدور على المستند', function () {
   same(R.actionsFor('employee', 'delivery'), ['view', 'add'], 'الموظف والتسليم');
-  same(R.actionsFor('accountant', 'invoice'), ALL, 'المحاسب والفاتورة');
+  same(R.actionsFor('accountant', 'invoice'), ALL.filter(function (a) { return a !== 'delete'; }), 'المحاسب والفاتورة');
   same(R.actionsFor('employee', 'user'), [], 'الموظف والمستخدمين');
   same(R.actionsFor('admin', 'cheque'), ALL, 'المدير والشيك');
 });

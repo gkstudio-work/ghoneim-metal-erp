@@ -1,0 +1,554 @@
+/* GHONEIM METAL — وحدة عروض الأسعار (no DOM، ومن غير أي أثر على الدفتر اللي بيدخل).
+   كل دالة بتاخد الدفتر وبترجّع نتيجة جديدة: {ok: ...} أو {error: ...}.
+   الدفتر الأصلي مابيتلمسش خالص — اللي بيتغيّر بيبقى في نسخة جديدة بترجع في .book
+
+   الفكرة الأساسية: عرض السعر مش بضاعة ومش فلوس. هو «وعد سعر» للعميل لمدة أيام.
+   مابيحركش مخزن ولا رصيد ولا ضريبة مسجلة — بيتحوّل لأمر بيع (SO) لما العميل يقبل،
+   وساعتها بس بيدخل الدورة الطبيعية في logic.js: أمر بيع → تسليم → فاتورة → تحصيل.
+   التحويل ممكن كامل أو جزئي؛ واللي اتحوّل بيتسجل على البند (converted) فمينفعش يتحوّل مرتين.
+   الإلغاء مابيمسحش العرض، بيسجّل حالة بس. */
+
+var QUOTES = (function () {
+  var GMlib = (typeof module !== 'undefined' && module.exports) ? require('./logic.js')
+    : (typeof GM !== 'undefined' ? GM : null);
+
+  var STATUS = { draft: 'draft', sent: 'sent', accepted: 'accepted', rejected: 'rejected', expired: 'expired', converted: 'converted', cancelled: 'cancelled' };
+  var STATUS_AR = { draft: 'مسودة', sent: 'مرسل', accepted: 'مقبول', rejected: 'مرفوض', expired: 'منتهي', converted: 'محوّل', cancelled: 'ملغي' };
+  /* حالات مقفولة: مفيش انتقال منها */
+  var FINAL = ['rejected', 'converted', 'cancelled'];
+  var DEFAULT_VALID_DAYS = 30;
+
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function num(n) { var v = Number(n); return isFinite(v) ? v : 0; }
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+  function nowISO() { return new Date().toISOString(); }
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function isDate(s) {
+    return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+  }
+  function addDays(s, n) {
+    var d = new Date(s + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + Number(n || 0));
+    return d.toISOString().slice(0, 10);
+  }
+  function daysBetween(a, b) {
+    return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+  }
+  function currencyOf(book) {
+    var c = (book && book.meta && book.meta.currency) || 'EGP';
+    return String(c || 'EGP').toUpperCase().trim();
+  }
+  function partnerOf(book, id) {
+    return ((book && book.partners) || []).filter(function (p) { return p.id === id; })[0] || null;
+  }
+  function itemOf(book, id) {
+    return ((book && book.items) || []).filter(function (i) { return i.id === id; })[0] || null;
+  }
+  function findQuote(book, id) {
+    return ((book && book.quotes) || []).filter(function (q) { return q.id === id; })[0] || null;
+  }
+  function findByNo(book, no) {
+    return ((book && book.quotes) || []).filter(function (q) { return q.no === no; })[0] || null;
+  }
+  function label(s) { return STATUS_AR[s] || s || '؟'; }
+
+  /* نسخة جديدة من الدفتر فيها مكان العروض — الدفتر اللي بيدخل مابيتغيّرش */
+  function bookWithQuotes(book) {
+    var nb = clone(book) || GMlib.emptyDB();
+    if (!(nb.quotes instanceof Array)) nb.quotes = [];
+    if (!nb.seq) nb.seq = {};
+    if (!(nb.seq.QT >= 0)) nb.seq.QT = 0;
+    return nb;
+  }
+  function emptyBook(startDate) {
+    var nb = GMlib.emptyDB(startDate);
+    nb.quotes = [];
+    nb.seq.QT = 0;
+    if (!nb.meta.currency) nb.meta.currency = 'EGP';
+    return nb;
+  }
+  /* نفس ترقيم البرنامج: seq.QT + خمس أرقام → QT-00001 */
+  function takeNo(nb) { return GMlib.nextNo(nb, 'QT'); }
+  function pushHistory(q, action, note) {
+    q.history = q.history || [];
+    q.history.push({ at: nowISO(), action: action, status: q.status, note: note || '' });
+  }
+
+  /* ---------- حساب البنود ---------- */
+  /* نسبة الضريبة: نسبة الشركة من الإعدادات، والصنف لازم يكون عليه علامة الضريبة */
+  function rateOf(book, itemId) {
+    var it = itemOf(book, itemId);
+    var r = GMlib.taxRate ? GMlib.taxRate(book) : null;
+    if (r == null) return 0;
+    return (it && it.tax) ? r : 0;
+  }
+  /* حساب بند واحد من أرقامه — المصدر الوحيد للحساب، التخزين مجرد صورة للعرض */
+  function lineMath(book, l) {
+    var qty = num(l.qty), price = num(l.price);
+    var gross = r2(qty * price);
+    var dt = l.discountType === 'amount' ? 'amount' : 'percent';
+    var dv = num(l.discount);
+    var disc = dt === 'amount' ? r2(Math.min(Math.max(dv, 0), gross)) : r2(gross * Math.min(Math.max(dv, 0), 100) / 100);
+    var net = r2(gross - disc);
+    var rate = (l.taxRate == null ? rateOf(book, l.itemId) : num(l.taxRate));
+    var tax = r2(net * rate / 100);
+    return { qty: qty, price: price, gross: gross, discountType: dt, discount: dv, discountAmt: disc, net: net, taxRate: rate, taxAmt: tax, total: r2(net + tax) };
+  }
+  function normLine(book, raw, idx) {
+    var l = raw || {};
+    var itemId = String(l.itemId == null ? '' : l.itemId).trim();
+    if (!itemId) return { error: 'البند رقم ' + (idx + 1) + ': اختار الصنف' };
+    var it = itemOf(book, itemId);
+    if (!it) return { error: 'البند رقم ' + (idx + 1) + ': الصنف مش موجود في البرنامج' };
+    var qty = num(l.qty);
+    if (!(qty > 0)) return { error: 'البند رقم ' + (idx + 1) + ': الكمية لازم أكبر من صفر' };
+    var price = num(l.price);
+    if (price < 0) return { error: 'البند رقم ' + (idx + 1) + ': السعر ميكونش سالب' };
+    var dt = l.discountType === 'amount' ? 'amount' : 'percent';
+    var dv = num(l.discount);
+    if (dv < 0) return { error: 'البند رقم ' + (idx + 1) + ': الخصم ميكونش سالب' };
+    if (dt === 'percent' && dv > 100) return { error: 'البند رقم ' + (idx + 1) + ': نسبة الخصم أكبر من 100%' };
+    if (dt === 'amount' && dv > r2(qty * price)) return { error: 'البند رقم ' + (idx + 1) + ': الخصم أكبر من قيمة البند' };
+    var factor = num(l.factor);
+    var line = {
+      id: l.id || GMlib.uid('l'), itemId: itemId, itemName: it.name || '',
+      type: String(l.type || ''), unitName: String(l.unitName || ''),
+      factor: factor > 0 ? factor : 1,
+      qty: qty, price: price, discountType: dt, discount: dv,
+      note: String(l.note || ''), converted: 0
+    };
+    var m = lineMath(book, line);
+    line.gross = m.gross; line.discountAmt = m.discountAmt; line.net = m.net;
+    line.taxRate = m.taxRate; line.taxAmt = m.taxAmt; line.total = m.total;
+    return { line: line };
+  }
+  function normLines(book, lines) {
+    if (!(lines instanceof Array) || !lines.length) return { error: 'لازم بند واحد على الأقل في عرض السعر' };
+    var out = [], seen = {};
+    for (var i = 0; i < lines.length; i++) {
+      var res = normLine(book, lines[i], i);
+      if (res.error) return { error: res.error };
+      var key = res.line.itemId + '|' + res.line.type;
+      if (seen[key]) return { error: 'البند رقم ' + (i + 1) + ': الصنف ده متكرر بنفس النوع — اجمع الكمية في بند واحد' };
+      seen[key] = true;
+      out.push(res.line);
+    }
+    return { lines: out };
+  }
+  function validDaysOf(book, v) {
+    if (v === '' || v == null) {
+      var st = (book && book.settings) || {};
+      var d = Number(st.quoteValidDays);
+      return isFinite(d) && d >= 0 ? d : DEFAULT_VALID_DAYS;
+    }
+    var n = Number(v);
+    if (!isFinite(n) || n < 0 || Math.floor(n) !== n) return null;
+    return n;
+  }
+
+  /* ---------- إنشاء عرض سعر ---------- */
+  function createQuote(book, data) {
+    if (!book || !(book.partners instanceof Array)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerOf(book, i.partnerId);
+    if (!p) return { error: 'الطرف مش موجود — اختار العميل الأول' };
+    if (p.kind && p.kind !== 'customer') return { error: p.name + ' مسجل مورد — عرض السعر للعملاء بس' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ العرض لازم يكون بصيغة YYYY-MM-DD' };
+    var vd = validDaysOf(book, i.validDays);
+    if (vd === null) return { error: 'الصلاحية لازم تكون عدد أيام صحيح (صفر أو أكتر)' };
+    var nl = normLines(book, i.lines);
+    if (nl.error) return { error: nl.error };
+
+    var nb = bookWithQuotes(book);
+    var q = {
+      id: GMlib.uid('q'), no: takeNo(nb), kind: 'quote',
+      partnerId: p.id, partnerName: p.name,
+      date: date, validDays: vd, expiryDate: addDays(date, vd),
+      currency: String(i.currency || currencyOf(book)).toUpperCase().trim(),
+      lines: nl.lines, note: String(i.note || ''), terms: String(i.terms || ''),
+      status: STATUS.draft, convertedTo: [],
+      createdAt: nowISO(), updatedAt: nowISO(), history: []
+    };
+    pushHistory(q, 'create', 'مسودة عرض سعر — صالحة ' + vd + ' يوم لحد ' + q.expiryDate);
+    nb.quotes.push(q);
+    GMlib.log(nb, 'عرض سعر جديد', q.no + ' — ' + p.name + ' — ' + GMlib.money(quoteTotals(nb, q.id).total));
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- تعديل: مسودة بس ---------- */
+  function updateQuote(book, id, data) {
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي (' + q.no + ') — ميتعدلش' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — ميتعدلش' };
+    if (q.status === STATUS.accepted) return { error: 'العرض مقبول (' + q.no + ') — المقبول ميتعدلش، اعمل عرض جديد' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض (' + q.no + ') — ميتعدلش' };
+    if (q.status !== STATUS.draft) return { error: 'تعديل عرض السعر للمسودة بس — العرض حالته ' + label(q.status) };
+
+    var i = data || {};
+    var date = i.date == null ? q.date : i.date;
+    if (!isDate(date)) return { error: 'تاريخ العرض لازم يكون بصيغة YYYY-MM-DD' };
+    var vd = i.validDays == null ? q.validDays : validDaysOf(nb, i.validDays);
+    if (vd === null) return { error: 'الصلاحية لازم تكون عدد أيام صحيح (صفر أو أكتر)' };
+    if (i.partnerId != null && i.partnerId !== q.partnerId) {
+      var p = partnerOf(nb, i.partnerId);
+      if (!p) return { error: 'الطرف مش موجود — اختار العميل الأول' };
+      if (p.kind && p.kind !== 'customer') return { error: p.name + ' مسجل مورد — عرض السعر للعملاء بس' };
+      q.partnerId = p.id; q.partnerName = p.name;
+    }
+    if (i.lines != null) {
+      var nl = normLines(nb, i.lines);
+      if (nl.error) return { error: nl.error };
+      q.lines = nl.lines;
+    }
+    q.date = date; q.validDays = vd; q.expiryDate = addDays(date, vd);
+    if (i.note != null) q.note = String(i.note || '');
+    if (i.terms != null) q.terms = String(i.terms || '');
+    if (i.currency != null) q.currency = String(i.currency || currencyOf(nb)).toUpperCase().trim();
+    q.updatedAt = nowISO();
+    pushHistory(q, 'update', 'اتعدل — صالح لحد ' + q.expiryDate);
+    GMlib.log(nb, 'تعديل عرض سعر', q.no + ' — ' + GMlib.money(quoteTotals(nb, q.id).total));
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- الإرسال للعميل ---------- */
+  function sendQuote(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.sent) return { error: 'العرض مرسل بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.accepted) return { error: 'العرض مقبول بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ')' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض — اعمل عرض جديد' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي — ميبعتش' };
+    if (q.status !== STATUS.draft) return { error: 'العرض حالته ' + label(q.status) + ' — ميبعتش' };
+    var asOf = isDate(d.asOf) ? d.asOf : todayStr();
+    if (isExpired(q, asOf)) return { error: 'العرض ' + q.no + ' انتهت صلاحيته (' + q.expiryDate + ') — عدّل الصلاحية الأول' };
+    q.status = STATUS.sent;
+    q.sentAt = nowISO();
+    q.sentDate = asOf;
+    q.sentTo = String(d.to || (partnerOf(nb, q.partnerId) || {}).name || '');
+    q.updatedAt = nowISO();
+    pushHistory(q, 'send', 'اتبعت للعميل' + (q.sentTo ? ' — ' + q.sentTo : ''));
+    GMlib.log(nb, 'إرسال عرض سعر', q.no + ' — ' + q.partnerName);
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- القبول ---------- */
+  function acceptQuote(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.accepted) return { error: 'العرض مقبول بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — خلص' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض — ميتقبلش' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي — ميتقبلش' };
+    if (q.status === STATUS.draft) return { error: 'العرض لسه مسودة — ابعته للعميل الأول' };
+    if (q.status !== STATUS.sent) return { error: 'العرض حالته ' + label(q.status) + ' — ميتقبلش' };
+    var asOf = isDate(d.asOf) ? d.asOf : todayStr();
+    if (asOf > q.expiryDate && !d.allowExpired) {
+      return { error: 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + ' — جدد الصلاحية أو اقبله بـ allowExpired' };
+    }
+    q.status = STATUS.accepted;
+    q.acceptedAt = nowISO();
+    q.acceptedDate = asOf;
+    if (asOf > q.expiryDate) q.expiryOverride = true;
+    q.updatedAt = nowISO();
+    pushHistory(q, 'accept', 'العميل قبل العرض' + (asOf > q.expiryDate ? ' — بعد انتهاء الصلاحية (سماح)' : ''));
+    GMlib.log(nb, 'قبول عرض سعر', q.no + ' — ' + q.partnerName);
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- الرفض ---------- */
+  function rejectQuote(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — ميتوقفش' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي — ميتوقفش' };
+    if (q.status === STATUS.accepted) return { error: 'العرض مقبول — لو العميل رجع فيه الغيه مش ترفضه' };
+    if (q.status !== STATUS.sent && q.status !== STATUS.draft) {
+      return { error: 'العرض حالته ' + label(q.status) + ' — ميتوقفش' };
+    }
+    q.status = STATUS.rejected;
+    q.rejectedAt = nowISO();
+    q.rejectReason = String(d.reason || '').trim();
+    q.updatedAt = nowISO();
+    pushHistory(q, 'reject', 'العميل رفض' + (q.rejectReason ? ' — ' + q.rejectReason : ''));
+    GMlib.log(nb, 'رفض عرض سعر', q.no + ' — ' + q.partnerName + (q.rejectReason ? ' — ' + q.rejectReason : ''));
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- الصلاحية ---------- */
+  function isExpired(q, asOf) {
+    if (!q) return false;
+    /* الصلاحية بتحكم المسودة والمرسل بس: المقبول خلص قراره، والقفول مابيتفتحش */
+    if (q.status !== STATUS.draft && q.status !== STATUS.sent) return false;
+    var d = isDate(asOf) ? asOf : todayStr();
+    return d > q.expiryDate;
+  }
+  /* الحالة الفعلية: المسودة/المرسل بيبقوا «منتهي» لوحدهم لما الصلاحية تعدّي */
+  function effectiveStatus(q, asOf) {
+    if (!q) return '';
+    if (FINAL.indexOf(q.status) >= 0) return q.status;
+    if (isExpired(q, asOf)) return STATUS.expired;
+    return q.status;
+  }
+  function remainingOf(q, line) {
+    if (!line) return 0;
+    return Math.max(0, r2(num(line.qty) - num(line.converted)));
+  }
+  function quoteRemaining(q) {
+    return ((q && q.lines) || []).reduce(function (s, l) { return r2(s + remainingOf(q, l)); }, 0);
+  }
+
+  /* ---------- التحويل لأمر بيع (كامل أو جزئي) ---------- */
+  function convertToSO(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي (' + q.no + ') — ميتحولش' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض (' + q.no + ') — ميتحولش' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع بالكامل (' + q.no + ') — مفيش حاجة تتحول تاني' };
+    if (q.status === STATUS.draft) return { error: 'العرض لسه مسودة — ابعته للعميل الأول' };
+    if (q.status === STATUS.sent) return { error: 'العرض لسه مرسل — لازم يتقبل الأول' };
+    if (q.status !== STATUS.accepted && q.status !== STATUS.expired) {
+      return { error: 'العرض حالته ' + label(q.status) + ' — ميتحولش' };
+    }
+    var asOf = isDate(d.date) ? d.date : todayStr();
+    if (asOf > q.expiryDate && !d.allowExpired) {
+      return { error: 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + ' — جدد الصلاحية أو حوّله بـ allowExpired' };
+    }
+    var p = partnerOf(nb, q.partnerId);
+    if (!p) return { error: 'العميل ' + (q.partnerName || '') + ' مش موجود في الدفتر' };
+    if (p.kind && p.kind !== 'customer') return { error: p.name + ' مسجل مورد — أمر البيع للعملاء بس' };
+    if (quoteRemaining(q) <= 0) return { error: 'مفيش كمية متبقية في العرض ' + q.no + ' — اتحول بالكامل' };
+
+    var picks = [];
+    if (d.lines == null) {
+      q.lines.forEach(function (l) {
+        var rem = remainingOf(q, l);
+        if (rem > 0) picks.push({ line: l, qty: rem });
+      });
+    } else {
+      if (!(d.lines instanceof Array) || !d.lines.length) return { error: 'لازم تحدد بند واحد على الأقل للتحويل' };
+      for (var i = 0; i < d.lines.length; i++) {
+        var raw = d.lines[i] || {};
+        var line = q.lines.filter(function (l) {
+          return (raw.lineId && l.id === raw.lineId) || (!raw.lineId && raw.itemId && l.itemId === raw.itemId && (raw.type == null || (l.type || '') === raw.type));
+        })[0];
+        if (!line) return { error: 'بند التحويل رقم ' + (i + 1) + ': مش موجود في العرض' };
+        if (picks.some(function (x) { return x.line.id === line.id; })) return { error: 'البند ' + (line.itemName || line.itemId) + ' مكرر في طلب التحويل' };
+        var qty = num(raw.qty);
+        if (!(qty > 0)) return { error: 'البند ' + (line.itemName || line.itemId) + ': الكمية لازم أكبر من صفر' };
+        var rem2 = remainingOf(q, line);
+        if (qty > rem2 + 1e-9) {
+          return { error: 'البند ' + (line.itemName || line.itemId) + ': الكمية المطلوبة ' + GMlib.fmt(qty) + ' أكبر من المتبقي في العرض ' + GMlib.fmt(rem2) };
+        }
+        picks.push({ line: line, qty: r2(qty) });
+      }
+    }
+    if (!picks.length) return { error: 'مفيش كمية محددة للتحويل' };
+    var missing = picks.filter(function (x) { return !itemOf(nb, x.line.itemId); });
+    if (missing.length) return { error: 'الصنف ' + (missing[0].line.itemName || missing[0].line.itemId) + ' مش موجود في البرنامج' };
+
+    var soLines = picks.map(function (x) {
+      return {
+        itemId: x.line.itemId, qty: x.qty, price: x.line.price, type: x.line.type || '',
+        pieces: 0, unitName: x.line.unitName || '', factor: x.line.factor || 1
+      };
+    });
+    var so = GMlib.createSO(nb, { partnerId: q.partnerId, date: asOf, lines: soLines, note: d.note || ('من عرض سعر ' + q.no) });
+    so.ref = q.no; so.quoteId = q.id; so.quoteNo = q.no;
+    var amount = r2(picks.reduce(function (s, x) { return s + x.qty * num(x.line.price); }, 0));
+    so.quoteAmount = amount;
+
+    picks.forEach(function (x) { x.line.converted = r2(num(x.line.converted) + x.qty); });
+    q.convertedTo = q.convertedTo || [];
+    q.convertedTo.push({
+      soId: so.id, soNo: so.no, date: asOf, amount: amount,
+      lines: picks.map(function (x) { return { lineId: x.line.id, itemId: x.line.itemId, qty: x.qty, price: num(x.line.price) }; })
+    });
+    var full = quoteRemaining(q) <= 0;
+    q.status = full ? STATUS.converted : STATUS.accepted;
+    if (asOf > q.expiryDate) q.expiryOverride = true;
+    q.updatedAt = nowISO();
+    pushHistory(q, 'convert', 'أمر بيع ' + so.no + ' — ' + GMlib.money(amount) + (full ? ' (تحويل كامل)' : ' (تحويل جزئي، المتبقي ' + GMlib.fmt(quoteRemaining(q)) + ')'));
+    GMlib.log(nb, 'تحويل عرض سعر', q.no + ' → ' + so.no + ' — ' + GMlib.money(amount));
+    return { ok: q, so: so, book: nb };
+  }
+
+  /* ---------- الإلغاء: بيسجّل حالة، مابيمسحش ---------- */
+  function cancelQuote(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — اعكس أمر البيع الأول' };
+    if ((q.convertedTo || []).length && quoteRemaining(q) <= 0) {
+      return { error: 'العرض اتحول بالكامل (' + (q.convertedTo || []).map(function (c) { return c.soNo; }).join('، ') + ') — اعكس أمر البيع الأول' };
+    }
+    var reason = String(d.reason || '').trim();
+    q.status = STATUS.cancelled;
+    q.cancelledAt = nowISO();
+    q.cancelledDate = isDate(d.date) ? d.date : todayStr();
+    q.cancelReason = reason;
+    q.updatedAt = nowISO();
+    var hadSo = (q.convertedTo || []).map(function (c) { return c.soNo; }).join('، ');
+    pushHistory(q, 'cancel', 'ملغي' + (reason ? ' — ' + reason : '') + (hadSo ? ' — أوامر البيع القائمة: ' + hadSo : ''));
+    GMlib.log(nb, 'إلغاء عرض سعر', q.no + ' — ' + q.partnerName + (reason ? ' — ' + reason : ''));
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- الإجماليات ---------- */
+  function quoteTotals(book, idOrQuote) {
+    var q = (idOrQuote && typeof idOrQuote === 'object') ? idOrQuote : findQuote(book, idOrQuote);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    var subtotal = 0, discount = 0, net = 0, tax = 0, total = 0, convertedTotal = 0, remainingTotal = 0;
+    (q.lines || []).forEach(function (l) {
+      var m = lineMath(book || {}, l);
+      subtotal = r2(subtotal + m.gross);
+      discount = r2(discount + m.discountAmt);
+      net = r2(net + m.net);
+      tax = r2(tax + m.taxAmt);
+      total = r2(total + m.total);
+      convertedTotal = r2(convertedTotal + num(l.converted) * num(l.price));
+      remainingTotal = r2(remainingTotal + remainingOf(q, l) * num(l.price));
+    });
+    var rate = GMlib.taxRate ? GMlib.taxRate(book || {}) : null;
+    return {
+      id: q.id, no: q.no, status: q.status, effectiveStatus: effectiveStatus(q),
+      currency: q.currency || currencyOf(book), lineCount: (q.lines || []).length,
+      subtotal: subtotal, discount: discount, net: net,
+      taxRate: rate, tax: tax, total: total,
+      convertedTotal: convertedTotal, remainingTotal: remainingTotal
+    };
+  }
+
+  /* ---------- القراءة ---------- */
+  function quoteById(book, id) { var q = findQuote(book, id); return q ? clone(q) : null; }
+  function quoteByNo(book, no) { var q = findByNo(book, no); return q ? clone(q) : null; }
+
+  function listQuotes(book, filter) {
+    var f = filter || {};
+    var asOf = isDate(f.asOf) ? f.asOf : todayStr();
+    var out = ((book && book.quotes) || []).filter(function (q) {
+      if (f.status && q.status !== f.status) return false;
+      if (f.effectiveStatus && effectiveStatus(q, asOf) !== f.effectiveStatus) return false;
+      if (f.partnerId && q.partnerId !== f.partnerId) return false;
+      if (f.from && q.date < f.from) return false;
+      if (f.to && q.date > f.to) return false;
+      if (f.expiredOnly && effectiveStatus(q, asOf) !== STATUS.expired) return false;
+      if (f.openOnly && FINAL.indexOf(effectiveStatus(q, asOf)) >= 0) return false;
+      if (f.q) {
+        var s = String(f.q).toLowerCase();
+        var hay = (q.no + ' ' + q.partnerName + ' ' + (q.note || '') + ' ' + q.status).toLowerCase();
+        if (hay.indexOf(s) < 0) return false;
+      }
+      return true;
+    });
+    out.sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return a.no < b.no ? 1 : a.no > b.no ? -1 : 0;
+    });
+    return out.map(function (q) { var c = clone(q); c.effectiveStatus = effectiveStatus(q, asOf); return c; });
+  }
+
+  /* ---------- المنتهي: قراءة + تعليم ---------- */
+  function expiredQuotes(book, asOf) {
+    var d0 = isDate(asOf) ? asOf : todayStr();
+    var rows = ((book && book.quotes) || []).filter(function (q) { return effectiveStatus(q, d0) === STATUS.expired; });
+    rows.sort(function (a, b) { return a.expiryDate < b.expiryDate ? -1 : a.expiryDate > b.expiryDate ? 1 : (a.no < b.no ? -1 : 1); });
+    var totals = {}, count = 0, lines = 0;
+    rows.forEach(function (q) {
+      var t = quoteTotals(book, q);
+      if (t.error) return;
+      count++;
+      lines += t.lineCount;
+      totals[t.currency] = r2((totals[t.currency] || 0) + t.total);
+    });
+    return { asOf: d0, count: count, lineCount: lines, totals: totals, rows: rows.map(clone) };
+  }
+  /* تعليم الحالة «منتهي» على الدفتر — المسودة والمرسل بس، والمستند مابيتحذفش */
+  function markExpired(book, asOf) {
+    var d0 = isDate(asOf) ? asOf : todayStr();
+    var nb = bookWithQuotes(book);
+    var changed = [];
+    nb.quotes.forEach(function (q) {
+      if (q.status !== STATUS.draft && q.status !== STATUS.sent) return;
+      if (d0 <= q.expiryDate) return;
+      q.status = STATUS.expired;
+      q.expiredAt = nowISO();
+      q.updatedAt = nowISO();
+      pushHistory(q, 'expire', 'انتهت الصلاحية (' + q.expiryDate + ')');
+      changed.push(q.no);
+    });
+    if (changed.length) GMlib.log(nb, 'انتهاء عروض أسعار', changed.join('، '));
+    return { ok: { asOf: d0, changed: changed, count: changed.length }, book: nb };
+  }
+
+  /* ---------- مراجعة: كل تحويل له أمر بيع قائم، ومفيش تحويل زيادة ---------- */
+  function reconcileQuotes(book) {
+    var checks = [];
+    var all = (book && book.quotes) || [];
+    var docs = (book && book.docs) || [];
+
+    var overConverted = all.filter(function (q) {
+      return (q.lines || []).some(function (l) { return num(l.converted) > num(l.qty) + 1e-9; });
+    });
+    checks.push({ label: 'مفيش بند اتحول منه أكتر من كميته', ok: overConverted.length === 0,
+      detail: overConverted.length ? overConverted.map(function (q) { return q.no; }).join('، ') : 'كله مطابق' });
+
+    var orphan = [];
+    all.forEach(function (q) {
+      (q.convertedTo || []).forEach(function (c) {
+        var so = docs.filter(function (x) { return x.id === c.soId; })[0];
+        if (!so || so.reversed) orphan.push(q.no + ' → ' + c.soNo);
+      });
+    });
+    checks.push({ label: 'كل تحويل له أمر بيع قائم', ok: orphan.length === 0,
+      detail: orphan.length ? orphan.join('، ') : 'كله مطابق' });
+
+    var dupSo = [], seen = {};
+    all.forEach(function (q) {
+      (q.convertedTo || []).forEach(function (c) {
+        if (seen[c.soId]) dupSo.push(c.soNo);
+        seen[c.soId] = true;
+      });
+    });
+    checks.push({ label: 'مفيش أمر بيع متسجل على عرضين', ok: dupSo.length === 0,
+      detail: dupSo.length ? dupSo.join('، ') : 'مفيش' });
+
+    var badStatus = all.filter(function (q) {
+      if (q.status === STATUS.converted) return quoteRemaining(q) > 0;
+      if (quoteRemaining(q) <= 0 && (q.convertedTo || []).length) return q.status !== STATUS.converted;
+      return false;
+    });
+    checks.push({ label: 'حالة العرض مطابقة للكميات المحوّلة', ok: badStatus.length === 0,
+      detail: badStatus.length ? badStatus.map(function (q) { return q.no; }).join('، ') : 'كله مطابق' });
+
+    return { checks: checks, ok: checks.every(function (c) { return c.ok; }) };
+  }
+
+  return {
+    STATUS: STATUS, STATUS_AR: STATUS_AR, FINAL: FINAL, DEFAULT_VALID_DAYS: DEFAULT_VALID_DAYS,
+    emptyBook: emptyBook, bookWithQuotes: bookWithQuotes,
+    createQuote: createQuote, updateQuote: updateQuote, sendQuote: sendQuote,
+    acceptQuote: acceptQuote, rejectQuote: rejectQuote, convertToSO: convertToSO,
+    cancelQuote: cancelQuote, listQuotes: listQuotes, quoteTotals: quoteTotals,
+    expiredQuotes: expiredQuotes, markExpired: markExpired,
+    quoteById: quoteById, quoteByNo: quoteByNo,
+    isExpired: isExpired, effectiveStatus: effectiveStatus, remainingOf: remainingOf, quoteRemaining: quoteRemaining,
+    lineMath: lineMath, reconcileQuotes: reconcileQuotes,
+    addDays: addDays, daysBetween: daysBetween, isDate: isDate, r2: r2
+  };
+})();
+if (typeof module !== 'undefined') module.exports = QUOTES;

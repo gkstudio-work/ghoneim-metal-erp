@@ -798,6 +798,9 @@ var GM_XLSX = (function () {
     else if (pend) line = 'مستني يترفع: ' + pend + ' تعديل.';
     else line = SYNC_STATE.ready ? 'كل التعديلات اترفعت.' : 'جاري التشغيل…';
     return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3></div>' +
+      /* تحذير لحد ما المزامنة بين جهازين تتأكد فعليًا — جهاز تاني ممكن ياخد داتا ناقصة ويحسب عليها */
+      '<p style="background:#fff3cd;color:#7a4a00;border-radius:8px;padding:8px;font-weight:600;margin:0 0 8px">' +
+      '⚠ المزامنة بين جهازين تحت التجهيز — ماتستخدمهاش على جهاز تاني دلوقتي</p>' +
       '<p class="muted"><span class="pill ' + (on ? (SYNC_STATE.last ? 'rev' : 'ok') : 'warn') + '">' + (on ? 'شغالة' : 'مطفية') + '</span> ' + line + '</p>' +
       '<p class="muted">السحابة مرآة للاحتياطي بس. الدفتر الأساسي هو اللي على الجهاز، ومفيش رقم بيتحسب من السحابة.</p>' +
       '<div class="qa wrap"><button class="btn ' + (on ? 'ghost' : 'primary') + '" data-act="syncToggle">' + (on ? 'إيقاف النسخة السحابية' : 'تشغيل النسخة السحابية') + '</button>' +
@@ -1075,6 +1078,8 @@ var GM_XLSX = (function () {
     if (!canFull()) return toast('دورك مابيسمحش بالحذف', true);
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d) return;
+    /* الفحص جوه الدالة نفسها، مش في الـhandler بس — أي استدعاء تاني بيعدّي من هنا */
+    if (!permCan('delete', d.kind)) return toast(permWhy('delete', d.kind), true);
     if (!docEditable(d)) { toast('مينفعش يتحذف — عليه حركة مخزون أو فلوس. اعمل «عكس».', true); return; }
     confirmBox('حذف ' + d.no, 'المستند ده لسه مامشاش عليه أي حركة مخزون ولا فلوس، فحذفه مش هيأثر على أي رصيد. تحذفه نهائي؟', 'حذف', function (reason) {
       db.docs = db.docs.filter(function (x) { return x.id !== id; });
@@ -1085,6 +1090,9 @@ var GM_XLSX = (function () {
   function reverseAsk(id) {
     if (!canFull()) return toast('دورك مابيسمحش بالعكس', true);
     var d = db.docs.find(function (x) { return x.id === id; });
+    if (!d) return;
+    /* العكس مش مسح: العكس على صلاحية الاعتماد، والمسح لوحده على delete */
+    if (!permCan('approve', d.kind)) return toast(permWhy('approve', d.kind), true);
     confirmBox('عكس ' + d.no, 'هيتعمل قيد عكسي ويُحفظ المستند الأصلي. مفيش مسح.', 'تأكيد العكس', function (reason) {
       var r = act(function () { return GM.reverseDoc(db, id, reason); }); if (r) toast('تم العكس');
     }, true);
@@ -2202,8 +2210,23 @@ var GM_XLSX = (function () {
   }
   function allowed(h) { return lvl(h) > 0 && permScreen(h); }
   /* قرار الصلاحية بييجي من مصفوفة roles.js وقت التشغيل — مفيش صلاحية مكتوبة هنا */
-  function permCan(action, kind) { return typeof PERM === 'undefined' ? true : PERM.canOnDoc(role(), action, kind); }
+  /* الصلاحيات مش محمّلة = مفيش كتابة. القراءة والشاشات تفضل شغالة عشان البرنامج مايقفش،
+     بس أي إضافة أو تعديل أو مسح أو عكس أو اعتماد يترفض برسالة واضحة، وبانر ثابت فوق. */
+  function permLoaded() { return typeof PERM !== 'undefined' && !!PERM && typeof PERM.loaded === 'function' && PERM.loaded(); }
+  function permCan(action, kind) { if (!permLoaded()) return action === 'view'; return PERM.canOnDoc(role(), action, kind); }
   function permScreen(h) { return typeof PERM === 'undefined' ? true : PERM.screenAllowed(role(), h); }
+  function permDeadMsg() { return 'الصلاحيات مش محمّلة، أعد تحميل الصفحة'; }
+  function permBanner() {
+    var b = document.getElementById('permBar');
+    var need = !permLoaded() && !!coActive() && !document.querySelector('.login');
+    if (!need) { if (b && b.parentNode) b.parentNode.removeChild(b); return; }
+    if (b) return;
+    b = document.createElement('div'); b.id = 'permBar';
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9998;background:#7a4a00;color:#fff;' +
+      'padding:7px 10px;font-size:13px;direction:rtl;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+    b.textContent = '⚠ الصلاحيات مش محمّلة — البرنامج فاتح للقراءة بس. أعد تحميل الصفحة.';
+    document.body.appendChild(b);
+  }
   function permWhy(action, kind) {
     var e = (typeof PERM !== 'undefined' && PERM.entityOfKind(kind)) || '';
     var ent = (typeof ROLES !== 'undefined' && e && ROLES.entityOf(e)) || null;
@@ -3015,6 +3038,7 @@ var GM_XLSX = (function () {
       return;
     }
     $('#view').innerHTML = v();
+    permBanner();
     wrapTables($('#view'));
     trimActions(lvl(hh));
     var h = location.hash;
@@ -3036,13 +3060,17 @@ var GM_XLSX = (function () {
     var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
+    if (t.dataset.view) { viewDoc(t.dataset.view); return; }
+    if (!permLoaded()) { toast(permDeadMsg(), true); return; }
     if (t.dataset.rev || t.dataset.delDoc) {
       var pd = db.docs.find(function (x) { return x.id === (t.dataset.rev || t.dataset.delDoc); });
-      if (pd && !permCan('delete', pd.kind)) { toast(permWhy('delete', pd.kind), true); return; }
+      if (pd) {
+        var want = t.dataset.rev ? 'approve' : 'delete';   /* العكس = اعتماد، المسح = مسح */
+        if (!permCan(want, pd.kind)) { toast(permWhy(want, pd.kind), true); return; }
+      }
     }
     if (!canFull() && (t.dataset.delDoc || t.dataset.rev || t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.finish || t.dataset.conv || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف أو الترحيل', true); return; }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
-    if (t.dataset.view) { viewDoc(t.dataset.view); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
     if (t.dataset.act === 'auditnow') { auditRunNow('يدوي'); toast('الفحص خلص'); render(); return; }
     if (t.dataset.prmat) {

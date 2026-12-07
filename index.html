@@ -2744,7 +2744,10 @@ var ROLES = (function () {
   var ALL_ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
   var RULES = {
     admin: { '*': ALL_ACTIONS },
-    accountant: { '*': ALL_ACTIONS },
+    /* المحاسب = المالك في كل حاجة ما عدا المسح.
+       استبعاد المسح مش سياسة: البرنامج كله «عكس مش حذف»، فالمسح مابيتعملش على دفتر مرحّل.
+       الاعتماد/الترحيل فاضل له، لأنه ده اللي المالك بيعمله. */
+    accountant: { '*': ['view', 'add', 'edit', 'approve'] },
 
     /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم).
        مفيش تعديل ولا مسح ولا اعتماد، ومفيش أي مستند مالي. */
@@ -5046,6 +5049,1181 @@ var FASTPARTNER = (function () {
   };
 })();
 if (typeof module !== 'undefined') module.exports = FASTPARTNER;
+/* GHONEIM METAL — وحدة عروض الأسعار (no DOM، ومن غير أي أثر على الدفتر اللي بيدخل).
+   كل دالة بتاخد الدفتر وبترجّع نتيجة جديدة: {ok: ...} أو {error: ...}.
+   الدفتر الأصلي مابيتلمسش خالص — اللي بيتغيّر بيبقى في نسخة جديدة بترجع في .book
+
+   الفكرة الأساسية: عرض السعر مش بضاعة ومش فلوس. هو «وعد سعر» للعميل لمدة أيام.
+   مابيحركش مخزن ولا رصيد ولا ضريبة مسجلة — بيتحوّل لأمر بيع (SO) لما العميل يقبل،
+   وساعتها بس بيدخل الدورة الطبيعية في logic.js: أمر بيع → تسليم → فاتورة → تحصيل.
+   التحويل ممكن كامل أو جزئي؛ واللي اتحوّل بيتسجل على البند (converted) فمينفعش يتحوّل مرتين.
+   الإلغاء مابيمسحش العرض، بيسجّل حالة بس. */
+
+var QUOTES = (function () {
+  var GMlib = (typeof module !== 'undefined' && module.exports) ? require('./logic.js')
+    : (typeof GM !== 'undefined' ? GM : null);
+
+  var STATUS = { draft: 'draft', sent: 'sent', accepted: 'accepted', rejected: 'rejected', expired: 'expired', converted: 'converted', cancelled: 'cancelled' };
+  var STATUS_AR = { draft: 'مسودة', sent: 'مرسل', accepted: 'مقبول', rejected: 'مرفوض', expired: 'منتهي', converted: 'محوّل', cancelled: 'ملغي' };
+  /* حالات مقفولة: مفيش انتقال منها */
+  var FINAL = ['rejected', 'converted', 'cancelled'];
+  var DEFAULT_VALID_DAYS = 30;
+
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function num(n) { var v = Number(n); return isFinite(v) ? v : 0; }
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+  function nowISO() { return new Date().toISOString(); }
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function isDate(s) {
+    return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+  }
+  function addDays(s, n) {
+    var d = new Date(s + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + Number(n || 0));
+    return d.toISOString().slice(0, 10);
+  }
+  function daysBetween(a, b) {
+    return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+  }
+  function currencyOf(book) {
+    var c = (book && book.meta && book.meta.currency) || 'EGP';
+    return String(c || 'EGP').toUpperCase().trim();
+  }
+  function partnerOf(book, id) {
+    return ((book && book.partners) || []).filter(function (p) { return p.id === id; })[0] || null;
+  }
+  function itemOf(book, id) {
+    return ((book && book.items) || []).filter(function (i) { return i.id === id; })[0] || null;
+  }
+  function findQuote(book, id) {
+    return ((book && book.quotes) || []).filter(function (q) { return q.id === id; })[0] || null;
+  }
+  function findByNo(book, no) {
+    return ((book && book.quotes) || []).filter(function (q) { return q.no === no; })[0] || null;
+  }
+  function label(s) { return STATUS_AR[s] || s || '؟'; }
+
+  /* نسخة جديدة من الدفتر فيها مكان العروض — الدفتر اللي بيدخل مابيتغيّرش */
+  function bookWithQuotes(book) {
+    var nb = clone(book) || GMlib.emptyDB();
+    if (!(nb.quotes instanceof Array)) nb.quotes = [];
+    if (!nb.seq) nb.seq = {};
+    if (!(nb.seq.QT >= 0)) nb.seq.QT = 0;
+    return nb;
+  }
+  function emptyBook(startDate) {
+    var nb = GMlib.emptyDB(startDate);
+    nb.quotes = [];
+    nb.seq.QT = 0;
+    if (!nb.meta.currency) nb.meta.currency = 'EGP';
+    return nb;
+  }
+  /* نفس ترقيم البرنامج: seq.QT + خمس أرقام → QT-00001 */
+  function takeNo(nb) { return GMlib.nextNo(nb, 'QT'); }
+  function pushHistory(q, action, note) {
+    q.history = q.history || [];
+    q.history.push({ at: nowISO(), action: action, status: q.status, note: note || '' });
+  }
+
+  /* ---------- حساب البنود ---------- */
+  /* نسبة الضريبة: نسبة الشركة من الإعدادات، والصنف لازم يكون عليه علامة الضريبة */
+  function rateOf(book, itemId) {
+    var it = itemOf(book, itemId);
+    var r = GMlib.taxRate ? GMlib.taxRate(book) : null;
+    if (r == null) return 0;
+    return (it && it.tax) ? r : 0;
+  }
+  /* حساب بند واحد من أرقامه — المصدر الوحيد للحساب، التخزين مجرد صورة للعرض */
+  function lineMath(book, l) {
+    var qty = num(l.qty), price = num(l.price);
+    var gross = r2(qty * price);
+    var dt = l.discountType === 'amount' ? 'amount' : 'percent';
+    var dv = num(l.discount);
+    var disc = dt === 'amount' ? r2(Math.min(Math.max(dv, 0), gross)) : r2(gross * Math.min(Math.max(dv, 0), 100) / 100);
+    var net = r2(gross - disc);
+    var rate = (l.taxRate == null ? rateOf(book, l.itemId) : num(l.taxRate));
+    var tax = r2(net * rate / 100);
+    return { qty: qty, price: price, gross: gross, discountType: dt, discount: dv, discountAmt: disc, net: net, taxRate: rate, taxAmt: tax, total: r2(net + tax) };
+  }
+  function normLine(book, raw, idx) {
+    var l = raw || {};
+    var itemId = String(l.itemId == null ? '' : l.itemId).trim();
+    if (!itemId) return { error: 'البند رقم ' + (idx + 1) + ': اختار الصنف' };
+    var it = itemOf(book, itemId);
+    if (!it) return { error: 'البند رقم ' + (idx + 1) + ': الصنف مش موجود في البرنامج' };
+    var qty = num(l.qty);
+    if (!(qty > 0)) return { error: 'البند رقم ' + (idx + 1) + ': الكمية لازم أكبر من صفر' };
+    var price = num(l.price);
+    if (price < 0) return { error: 'البند رقم ' + (idx + 1) + ': السعر ميكونش سالب' };
+    var dt = l.discountType === 'amount' ? 'amount' : 'percent';
+    var dv = num(l.discount);
+    if (dv < 0) return { error: 'البند رقم ' + (idx + 1) + ': الخصم ميكونش سالب' };
+    if (dt === 'percent' && dv > 100) return { error: 'البند رقم ' + (idx + 1) + ': نسبة الخصم أكبر من 100%' };
+    if (dt === 'amount' && dv > r2(qty * price)) return { error: 'البند رقم ' + (idx + 1) + ': الخصم أكبر من قيمة البند' };
+    var factor = num(l.factor);
+    var line = {
+      id: l.id || GMlib.uid('l'), itemId: itemId, itemName: it.name || '',
+      type: String(l.type || ''), unitName: String(l.unitName || ''),
+      factor: factor > 0 ? factor : 1,
+      qty: qty, price: price, discountType: dt, discount: dv,
+      note: String(l.note || ''), converted: 0
+    };
+    var m = lineMath(book, line);
+    line.gross = m.gross; line.discountAmt = m.discountAmt; line.net = m.net;
+    line.taxRate = m.taxRate; line.taxAmt = m.taxAmt; line.total = m.total;
+    return { line: line };
+  }
+  function normLines(book, lines) {
+    if (!(lines instanceof Array) || !lines.length) return { error: 'لازم بند واحد على الأقل في عرض السعر' };
+    var out = [], seen = {};
+    for (var i = 0; i < lines.length; i++) {
+      var res = normLine(book, lines[i], i);
+      if (res.error) return { error: res.error };
+      var key = res.line.itemId + '|' + res.line.type;
+      if (seen[key]) return { error: 'البند رقم ' + (i + 1) + ': الصنف ده متكرر بنفس النوع — اجمع الكمية في بند واحد' };
+      seen[key] = true;
+      out.push(res.line);
+    }
+    return { lines: out };
+  }
+  function validDaysOf(book, v) {
+    if (v === '' || v == null) {
+      var st = (book && book.settings) || {};
+      var d = Number(st.quoteValidDays);
+      return isFinite(d) && d >= 0 ? d : DEFAULT_VALID_DAYS;
+    }
+    var n = Number(v);
+    if (!isFinite(n) || n < 0 || Math.floor(n) !== n) return null;
+    return n;
+  }
+
+  /* ---------- إنشاء عرض سعر ---------- */
+  function createQuote(book, data) {
+    if (!book || !(book.partners instanceof Array)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var p = partnerOf(book, i.partnerId);
+    if (!p) return { error: 'الطرف مش موجود — اختار العميل الأول' };
+    if (p.kind && p.kind !== 'customer') return { error: p.name + ' مسجل مورد — عرض السعر للعملاء بس' };
+    var date = i.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ العرض لازم يكون بصيغة YYYY-MM-DD' };
+    var vd = validDaysOf(book, i.validDays);
+    if (vd === null) return { error: 'الصلاحية لازم تكون عدد أيام صحيح (صفر أو أكتر)' };
+    var nl = normLines(book, i.lines);
+    if (nl.error) return { error: nl.error };
+
+    var nb = bookWithQuotes(book);
+    var q = {
+      id: GMlib.uid('q'), no: takeNo(nb), kind: 'quote',
+      partnerId: p.id, partnerName: p.name,
+      date: date, validDays: vd, expiryDate: addDays(date, vd),
+      currency: String(i.currency || currencyOf(book)).toUpperCase().trim(),
+      lines: nl.lines, note: String(i.note || ''), terms: String(i.terms || ''),
+      status: STATUS.draft, convertedTo: [],
+      createdAt: nowISO(), updatedAt: nowISO(), history: []
+    };
+    pushHistory(q, 'create', 'مسودة عرض سعر — صالحة ' + vd + ' يوم لحد ' + q.expiryDate);
+    nb.quotes.push(q);
+    GMlib.log(nb, 'عرض سعر جديد', q.no + ' — ' + p.name + ' — ' + GMlib.money(quoteTotals(nb, q.id).total));
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- تعديل: مسودة بس ---------- */
+  function updateQuote(book, id, data) {
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي (' + q.no + ') — ميتعدلش' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — ميتعدلش' };
+    if (q.status === STATUS.accepted) return { error: 'العرض مقبول (' + q.no + ') — المقبول ميتعدلش، اعمل عرض جديد' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض (' + q.no + ') — ميتعدلش' };
+    if (q.status !== STATUS.draft) return { error: 'تعديل عرض السعر للمسودة بس — العرض حالته ' + label(q.status) };
+
+    var i = data || {};
+    var date = i.date == null ? q.date : i.date;
+    if (!isDate(date)) return { error: 'تاريخ العرض لازم يكون بصيغة YYYY-MM-DD' };
+    var vd = i.validDays == null ? q.validDays : validDaysOf(nb, i.validDays);
+    if (vd === null) return { error: 'الصلاحية لازم تكون عدد أيام صحيح (صفر أو أكتر)' };
+    if (i.partnerId != null && i.partnerId !== q.partnerId) {
+      var p = partnerOf(nb, i.partnerId);
+      if (!p) return { error: 'الطرف مش موجود — اختار العميل الأول' };
+      if (p.kind && p.kind !== 'customer') return { error: p.name + ' مسجل مورد — عرض السعر للعملاء بس' };
+      q.partnerId = p.id; q.partnerName = p.name;
+    }
+    if (i.lines != null) {
+      var nl = normLines(nb, i.lines);
+      if (nl.error) return { error: nl.error };
+      q.lines = nl.lines;
+    }
+    q.date = date; q.validDays = vd; q.expiryDate = addDays(date, vd);
+    if (i.note != null) q.note = String(i.note || '');
+    if (i.terms != null) q.terms = String(i.terms || '');
+    if (i.currency != null) q.currency = String(i.currency || currencyOf(nb)).toUpperCase().trim();
+    q.updatedAt = nowISO();
+    pushHistory(q, 'update', 'اتعدل — صالح لحد ' + q.expiryDate);
+    GMlib.log(nb, 'تعديل عرض سعر', q.no + ' — ' + GMlib.money(quoteTotals(nb, q.id).total));
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- الإرسال للعميل ---------- */
+  function sendQuote(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.sent) return { error: 'العرض مرسل بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.accepted) return { error: 'العرض مقبول بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ')' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض — اعمل عرض جديد' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي — ميبعتش' };
+    if (q.status !== STATUS.draft) return { error: 'العرض حالته ' + label(q.status) + ' — ميبعتش' };
+    var asOf = isDate(d.asOf) ? d.asOf : todayStr();
+    if (isExpired(q, asOf)) return { error: 'العرض ' + q.no + ' انتهت صلاحيته (' + q.expiryDate + ') — عدّل الصلاحية الأول' };
+    q.status = STATUS.sent;
+    q.sentAt = nowISO();
+    q.sentDate = asOf;
+    q.sentTo = String(d.to || (partnerOf(nb, q.partnerId) || {}).name || '');
+    q.updatedAt = nowISO();
+    pushHistory(q, 'send', 'اتبعت للعميل' + (q.sentTo ? ' — ' + q.sentTo : ''));
+    GMlib.log(nb, 'إرسال عرض سعر', q.no + ' — ' + q.partnerName);
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- القبول ---------- */
+  function acceptQuote(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.accepted) return { error: 'العرض مقبول بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — خلص' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض — ميتقبلش' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي — ميتقبلش' };
+    if (q.status === STATUS.draft) return { error: 'العرض لسه مسودة — ابعته للعميل الأول' };
+    if (q.status !== STATUS.sent) return { error: 'العرض حالته ' + label(q.status) + ' — ميتقبلش' };
+    var asOf = isDate(d.asOf) ? d.asOf : todayStr();
+    if (asOf > q.expiryDate && !d.allowExpired) {
+      return { error: 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + ' — جدد الصلاحية أو اقبله بـ allowExpired' };
+    }
+    q.status = STATUS.accepted;
+    q.acceptedAt = nowISO();
+    q.acceptedDate = asOf;
+    if (asOf > q.expiryDate) q.expiryOverride = true;
+    q.updatedAt = nowISO();
+    pushHistory(q, 'accept', 'العميل قبل العرض' + (asOf > q.expiryDate ? ' — بعد انتهاء الصلاحية (سماح)' : ''));
+    GMlib.log(nb, 'قبول عرض سعر', q.no + ' — ' + q.partnerName);
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- الرفض ---------- */
+  function rejectQuote(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — ميتوقفش' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي — ميتوقفش' };
+    if (q.status === STATUS.accepted) return { error: 'العرض مقبول — لو العميل رجع فيه الغيه مش ترفضه' };
+    if (q.status !== STATUS.sent && q.status !== STATUS.draft) {
+      return { error: 'العرض حالته ' + label(q.status) + ' — ميتوقفش' };
+    }
+    q.status = STATUS.rejected;
+    q.rejectedAt = nowISO();
+    q.rejectReason = String(d.reason || '').trim();
+    q.updatedAt = nowISO();
+    pushHistory(q, 'reject', 'العميل رفض' + (q.rejectReason ? ' — ' + q.rejectReason : ''));
+    GMlib.log(nb, 'رفض عرض سعر', q.no + ' — ' + q.partnerName + (q.rejectReason ? ' — ' + q.rejectReason : ''));
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- الصلاحية ---------- */
+  function isExpired(q, asOf) {
+    if (!q) return false;
+    /* الصلاحية بتحكم المسودة والمرسل بس: المقبول خلص قراره، والقفول مابيتفتحش */
+    if (q.status !== STATUS.draft && q.status !== STATUS.sent) return false;
+    var d = isDate(asOf) ? asOf : todayStr();
+    return d > q.expiryDate;
+  }
+  /* الحالة الفعلية: المسودة/المرسل بيبقوا «منتهي» لوحدهم لما الصلاحية تعدّي */
+  function effectiveStatus(q, asOf) {
+    if (!q) return '';
+    if (FINAL.indexOf(q.status) >= 0) return q.status;
+    if (isExpired(q, asOf)) return STATUS.expired;
+    return q.status;
+  }
+  function remainingOf(q, line) {
+    if (!line) return 0;
+    return Math.max(0, r2(num(line.qty) - num(line.converted)));
+  }
+  function quoteRemaining(q) {
+    return ((q && q.lines) || []).reduce(function (s, l) { return r2(s + remainingOf(q, l)); }, 0);
+  }
+
+  /* ---------- التحويل لأمر بيع (كامل أو جزئي) ---------- */
+  function convertToSO(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي (' + q.no + ') — ميتحولش' };
+    if (q.status === STATUS.rejected) return { error: 'العرض مرفوض (' + q.no + ') — ميتحولش' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع بالكامل (' + q.no + ') — مفيش حاجة تتحول تاني' };
+    if (q.status === STATUS.draft) return { error: 'العرض لسه مسودة — ابعته للعميل الأول' };
+    if (q.status === STATUS.sent) return { error: 'العرض لسه مرسل — لازم يتقبل الأول' };
+    if (q.status !== STATUS.accepted && q.status !== STATUS.expired) {
+      return { error: 'العرض حالته ' + label(q.status) + ' — ميتحولش' };
+    }
+    var asOf = isDate(d.date) ? d.date : todayStr();
+    if (asOf > q.expiryDate && !d.allowExpired) {
+      return { error: 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + ' — جدد الصلاحية أو حوّله بـ allowExpired' };
+    }
+    var p = partnerOf(nb, q.partnerId);
+    if (!p) return { error: 'العميل ' + (q.partnerName || '') + ' مش موجود في الدفتر' };
+    if (p.kind && p.kind !== 'customer') return { error: p.name + ' مسجل مورد — أمر البيع للعملاء بس' };
+    if (quoteRemaining(q) <= 0) return { error: 'مفيش كمية متبقية في العرض ' + q.no + ' — اتحول بالكامل' };
+
+    var picks = [];
+    if (d.lines == null) {
+      q.lines.forEach(function (l) {
+        var rem = remainingOf(q, l);
+        if (rem > 0) picks.push({ line: l, qty: rem });
+      });
+    } else {
+      if (!(d.lines instanceof Array) || !d.lines.length) return { error: 'لازم تحدد بند واحد على الأقل للتحويل' };
+      for (var i = 0; i < d.lines.length; i++) {
+        var raw = d.lines[i] || {};
+        var line = q.lines.filter(function (l) {
+          return (raw.lineId && l.id === raw.lineId) || (!raw.lineId && raw.itemId && l.itemId === raw.itemId && (raw.type == null || (l.type || '') === raw.type));
+        })[0];
+        if (!line) return { error: 'بند التحويل رقم ' + (i + 1) + ': مش موجود في العرض' };
+        if (picks.some(function (x) { return x.line.id === line.id; })) return { error: 'البند ' + (line.itemName || line.itemId) + ' مكرر في طلب التحويل' };
+        var qty = num(raw.qty);
+        if (!(qty > 0)) return { error: 'البند ' + (line.itemName || line.itemId) + ': الكمية لازم أكبر من صفر' };
+        var rem2 = remainingOf(q, line);
+        if (qty > rem2 + 1e-9) {
+          return { error: 'البند ' + (line.itemName || line.itemId) + ': الكمية المطلوبة ' + GMlib.fmt(qty) + ' أكبر من المتبقي في العرض ' + GMlib.fmt(rem2) };
+        }
+        picks.push({ line: line, qty: r2(qty) });
+      }
+    }
+    if (!picks.length) return { error: 'مفيش كمية محددة للتحويل' };
+    var missing = picks.filter(function (x) { return !itemOf(nb, x.line.itemId); });
+    if (missing.length) return { error: 'الصنف ' + (missing[0].line.itemName || missing[0].line.itemId) + ' مش موجود في البرنامج' };
+
+    var soLines = picks.map(function (x) {
+      return {
+        itemId: x.line.itemId, qty: x.qty, price: x.line.price, type: x.line.type || '',
+        pieces: 0, unitName: x.line.unitName || '', factor: x.line.factor || 1
+      };
+    });
+    var so = GMlib.createSO(nb, { partnerId: q.partnerId, date: asOf, lines: soLines, note: d.note || ('من عرض سعر ' + q.no) });
+    so.ref = q.no; so.quoteId = q.id; so.quoteNo = q.no;
+    var amount = r2(picks.reduce(function (s, x) { return s + x.qty * num(x.line.price); }, 0));
+    so.quoteAmount = amount;
+
+    picks.forEach(function (x) { x.line.converted = r2(num(x.line.converted) + x.qty); });
+    q.convertedTo = q.convertedTo || [];
+    q.convertedTo.push({
+      soId: so.id, soNo: so.no, date: asOf, amount: amount,
+      lines: picks.map(function (x) { return { lineId: x.line.id, itemId: x.line.itemId, qty: x.qty, price: num(x.line.price) }; })
+    });
+    var full = quoteRemaining(q) <= 0;
+    q.status = full ? STATUS.converted : STATUS.accepted;
+    if (asOf > q.expiryDate) q.expiryOverride = true;
+    q.updatedAt = nowISO();
+    pushHistory(q, 'convert', 'أمر بيع ' + so.no + ' — ' + GMlib.money(amount) + (full ? ' (تحويل كامل)' : ' (تحويل جزئي، المتبقي ' + GMlib.fmt(quoteRemaining(q)) + ')'));
+    GMlib.log(nb, 'تحويل عرض سعر', q.no + ' → ' + so.no + ' — ' + GMlib.money(amount));
+    return { ok: q, so: so, book: nb };
+  }
+
+  /* ---------- الإلغاء: بيسجّل حالة، مابيمسحش ---------- */
+  function cancelQuote(book, id, data) {
+    var d = data || {};
+    var nb = bookWithQuotes(book);
+    var q = findQuote(nb, id);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    if (q.status === STATUS.cancelled) return { error: 'العرض ملغي بالفعل (' + q.no + ')' };
+    if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — اعكس أمر البيع الأول' };
+    if ((q.convertedTo || []).length && quoteRemaining(q) <= 0) {
+      return { error: 'العرض اتحول بالكامل (' + (q.convertedTo || []).map(function (c) { return c.soNo; }).join('، ') + ') — اعكس أمر البيع الأول' };
+    }
+    var reason = String(d.reason || '').trim();
+    q.status = STATUS.cancelled;
+    q.cancelledAt = nowISO();
+    q.cancelledDate = isDate(d.date) ? d.date : todayStr();
+    q.cancelReason = reason;
+    q.updatedAt = nowISO();
+    var hadSo = (q.convertedTo || []).map(function (c) { return c.soNo; }).join('، ');
+    pushHistory(q, 'cancel', 'ملغي' + (reason ? ' — ' + reason : '') + (hadSo ? ' — أوامر البيع القائمة: ' + hadSo : ''));
+    GMlib.log(nb, 'إلغاء عرض سعر', q.no + ' — ' + q.partnerName + (reason ? ' — ' + reason : ''));
+    return { ok: q, book: nb };
+  }
+
+  /* ---------- الإجماليات ---------- */
+  function quoteTotals(book, idOrQuote) {
+    var q = (idOrQuote && typeof idOrQuote === 'object') ? idOrQuote : findQuote(book, idOrQuote);
+    if (!q) return { error: 'عرض السعر مش موجود' };
+    var subtotal = 0, discount = 0, net = 0, tax = 0, total = 0, convertedTotal = 0, remainingTotal = 0;
+    (q.lines || []).forEach(function (l) {
+      var m = lineMath(book || {}, l);
+      subtotal = r2(subtotal + m.gross);
+      discount = r2(discount + m.discountAmt);
+      net = r2(net + m.net);
+      tax = r2(tax + m.taxAmt);
+      total = r2(total + m.total);
+      convertedTotal = r2(convertedTotal + num(l.converted) * num(l.price));
+      remainingTotal = r2(remainingTotal + remainingOf(q, l) * num(l.price));
+    });
+    var rate = GMlib.taxRate ? GMlib.taxRate(book || {}) : null;
+    return {
+      id: q.id, no: q.no, status: q.status, effectiveStatus: effectiveStatus(q),
+      currency: q.currency || currencyOf(book), lineCount: (q.lines || []).length,
+      subtotal: subtotal, discount: discount, net: net,
+      taxRate: rate, tax: tax, total: total,
+      convertedTotal: convertedTotal, remainingTotal: remainingTotal
+    };
+  }
+
+  /* ---------- القراءة ---------- */
+  function quoteById(book, id) { var q = findQuote(book, id); return q ? clone(q) : null; }
+  function quoteByNo(book, no) { var q = findByNo(book, no); return q ? clone(q) : null; }
+
+  function listQuotes(book, filter) {
+    var f = filter || {};
+    var asOf = isDate(f.asOf) ? f.asOf : todayStr();
+    var out = ((book && book.quotes) || []).filter(function (q) {
+      if (f.status && q.status !== f.status) return false;
+      if (f.effectiveStatus && effectiveStatus(q, asOf) !== f.effectiveStatus) return false;
+      if (f.partnerId && q.partnerId !== f.partnerId) return false;
+      if (f.from && q.date < f.from) return false;
+      if (f.to && q.date > f.to) return false;
+      if (f.expiredOnly && effectiveStatus(q, asOf) !== STATUS.expired) return false;
+      if (f.openOnly && FINAL.indexOf(effectiveStatus(q, asOf)) >= 0) return false;
+      if (f.q) {
+        var s = String(f.q).toLowerCase();
+        var hay = (q.no + ' ' + q.partnerName + ' ' + (q.note || '') + ' ' + q.status).toLowerCase();
+        if (hay.indexOf(s) < 0) return false;
+      }
+      return true;
+    });
+    out.sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return a.no < b.no ? 1 : a.no > b.no ? -1 : 0;
+    });
+    return out.map(function (q) { var c = clone(q); c.effectiveStatus = effectiveStatus(q, asOf); return c; });
+  }
+
+  /* ---------- المنتهي: قراءة + تعليم ---------- */
+  function expiredQuotes(book, asOf) {
+    var d0 = isDate(asOf) ? asOf : todayStr();
+    var rows = ((book && book.quotes) || []).filter(function (q) { return effectiveStatus(q, d0) === STATUS.expired; });
+    rows.sort(function (a, b) { return a.expiryDate < b.expiryDate ? -1 : a.expiryDate > b.expiryDate ? 1 : (a.no < b.no ? -1 : 1); });
+    var totals = {}, count = 0, lines = 0;
+    rows.forEach(function (q) {
+      var t = quoteTotals(book, q);
+      if (t.error) return;
+      count++;
+      lines += t.lineCount;
+      totals[t.currency] = r2((totals[t.currency] || 0) + t.total);
+    });
+    return { asOf: d0, count: count, lineCount: lines, totals: totals, rows: rows.map(clone) };
+  }
+  /* تعليم الحالة «منتهي» على الدفتر — المسودة والمرسل بس، والمستند مابيتحذفش */
+  function markExpired(book, asOf) {
+    var d0 = isDate(asOf) ? asOf : todayStr();
+    var nb = bookWithQuotes(book);
+    var changed = [];
+    nb.quotes.forEach(function (q) {
+      if (q.status !== STATUS.draft && q.status !== STATUS.sent) return;
+      if (d0 <= q.expiryDate) return;
+      q.status = STATUS.expired;
+      q.expiredAt = nowISO();
+      q.updatedAt = nowISO();
+      pushHistory(q, 'expire', 'انتهت الصلاحية (' + q.expiryDate + ')');
+      changed.push(q.no);
+    });
+    if (changed.length) GMlib.log(nb, 'انتهاء عروض أسعار', changed.join('، '));
+    return { ok: { asOf: d0, changed: changed, count: changed.length }, book: nb };
+  }
+
+  /* ---------- مراجعة: كل تحويل له أمر بيع قائم، ومفيش تحويل زيادة ---------- */
+  function reconcileQuotes(book) {
+    var checks = [];
+    var all = (book && book.quotes) || [];
+    var docs = (book && book.docs) || [];
+
+    var overConverted = all.filter(function (q) {
+      return (q.lines || []).some(function (l) { return num(l.converted) > num(l.qty) + 1e-9; });
+    });
+    checks.push({ label: 'مفيش بند اتحول منه أكتر من كميته', ok: overConverted.length === 0,
+      detail: overConverted.length ? overConverted.map(function (q) { return q.no; }).join('، ') : 'كله مطابق' });
+
+    var orphan = [];
+    all.forEach(function (q) {
+      (q.convertedTo || []).forEach(function (c) {
+        var so = docs.filter(function (x) { return x.id === c.soId; })[0];
+        if (!so || so.reversed) orphan.push(q.no + ' → ' + c.soNo);
+      });
+    });
+    checks.push({ label: 'كل تحويل له أمر بيع قائم', ok: orphan.length === 0,
+      detail: orphan.length ? orphan.join('، ') : 'كله مطابق' });
+
+    var dupSo = [], seen = {};
+    all.forEach(function (q) {
+      (q.convertedTo || []).forEach(function (c) {
+        if (seen[c.soId]) dupSo.push(c.soNo);
+        seen[c.soId] = true;
+      });
+    });
+    checks.push({ label: 'مفيش أمر بيع متسجل على عرضين', ok: dupSo.length === 0,
+      detail: dupSo.length ? dupSo.join('، ') : 'مفيش' });
+
+    var badStatus = all.filter(function (q) {
+      if (q.status === STATUS.converted) return quoteRemaining(q) > 0;
+      if (quoteRemaining(q) <= 0 && (q.convertedTo || []).length) return q.status !== STATUS.converted;
+      return false;
+    });
+    checks.push({ label: 'حالة العرض مطابقة للكميات المحوّلة', ok: badStatus.length === 0,
+      detail: badStatus.length ? badStatus.map(function (q) { return q.no; }).join('، ') : 'كله مطابق' });
+
+    return { checks: checks, ok: checks.every(function (c) { return c.ok; }) };
+  }
+
+  return {
+    STATUS: STATUS, STATUS_AR: STATUS_AR, FINAL: FINAL, DEFAULT_VALID_DAYS: DEFAULT_VALID_DAYS,
+    emptyBook: emptyBook, bookWithQuotes: bookWithQuotes,
+    createQuote: createQuote, updateQuote: updateQuote, sendQuote: sendQuote,
+    acceptQuote: acceptQuote, rejectQuote: rejectQuote, convertToSO: convertToSO,
+    cancelQuote: cancelQuote, listQuotes: listQuotes, quoteTotals: quoteTotals,
+    expiredQuotes: expiredQuotes, markExpired: markExpired,
+    quoteById: quoteById, quoteByNo: quoteByNo,
+    isExpired: isExpired, effectiveStatus: effectiveStatus, remainingOf: remainingOf, quoteRemaining: quoteRemaining,
+    lineMath: lineMath, reconcileQuotes: reconcileQuotes,
+    addDays: addDays, daysBetween: daysBetween, isDate: isDate, r2: r2
+  };
+})();
+if (typeof module !== 'undefined') module.exports = QUOTES;
+/* GHONEIM METAL — وحدة النسخ الاحتياطي والاسترجاع (no DOM، من غير أي مكتبات).
+   كل دالة بتاخد الدفتر (أو ملف نسخة) وبترجّع نتيجة: {ok: ...} أو {error: ...}.
+   الدفتر اللي بيدخل مابيتلمسش خالص: التصدير بيقرا بس، والاسترجاع بيرجّع دفتر جديد.
+
+   الفكرة:
+     - النسخة ملف JSON واحد فيه: علامة البرنامج، إصدار النسخة، التاريخ، المقاس،
+       عدد كل حاجة، بصمة sha256، والدفتر كامل جوه payload.
+     - البصمة بتتحسب من صيغة مرتبة (canonical) للبيانات، فمابتتأثرش بترتيب المفاتيح،
+       وأي تغيير في رقم أو مستند بيغيّرها.
+     - الاسترجاع مابيستبدلش الدفتر غير بعد التحقق الكامل: العلامة، الإصدار، الشكل،
+       عدد المستندات، والبصمة. أي ملف تالف بيترفض برسالة عربي واضحة.
+     - قبل ما يستبدل، بيرجّع نسخة كاملة من الدفتر القديم (rollback) عشان يقدر يرجع. */
+var BACKUP = (function () {
+  var GMlib = (typeof module !== 'undefined' && module.exports) ? require('./logic.js')
+    : (typeof GM !== 'undefined' ? GM : null);
+
+  var FORMAT = 'GM_BACKUP';
+  var FORMAT_VERSION = 1;
+  var SUPPORTED_VERSIONS = [1];
+  var HASH_ALGO = 'sha256';
+  var APP = 'GHONEIM METAL';
+
+  /* الأقسام اللي أي دفتر لازم يكون فيها */
+  var REQUIRED_ARRAYS = ['docs', 'items', 'partners', 'accounts', 'moves'];
+  var SECTION_AR = {
+    docs: 'المستندات', items: 'الأصناف', partners: 'الطرفين', accounts: 'الحسابات',
+    moves: 'حركات المخزون', cheques: 'الشيكات', audit: 'سجل التدقيق', users: 'المستخدمين',
+    stages: 'مراحل التشغيل', assets: 'الأصول', whs: 'المخازن', seq: 'عدادات الترقيم'
+  };
+  var COUNT_KEYS = ['docs', 'items', 'partners', 'accounts', 'moves', 'cheques', 'audit', 'users', 'stages', 'assets', 'whs'];
+
+  var TOTALS_META = [
+    { key: 'sales', label: 'المبيعات', money: true },
+    { key: 'purchases', label: 'المشتريات', money: true },
+    { key: 'expenses', label: 'المصروفات', money: true },
+    { key: 'collections', label: 'التحصيلات', money: true },
+    { key: 'payments', label: 'الدفعات للموردين', money: true },
+    { key: 'returns', label: 'المرتجعات', money: true },
+    { key: 'cash', label: 'الخزائن والبنوك', money: true },
+    { key: 'ar', label: 'مستحق على العملاء', money: true },
+    { key: 'ap', label: 'مستحق للموردين', money: true },
+    { key: 'stock', label: 'قيمة المخزون', money: true },
+    { key: 'reversed', label: 'مستندات معكوسة', money: false }
+  ];
+
+  /* ---------- أدوات ---------- */
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function num(n) { var v = Number(n); return isFinite(v) ? v : 0; }
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+  function nowISO() { return new Date().toISOString(); }
+  function isObj(v) { return v !== null && typeof v === 'object' && !(v instanceof Array); }
+  function isArr(v) { return v instanceof Array; }
+  function arr(v) { return v instanceof Array ? v : []; }
+  function money(n) { return GMlib ? GMlib.money(n) : (r2(n) + ' ج.م'); }
+  function fmt(n) { return GMlib ? GMlib.fmt(n) : String(r2(n)); }
+
+  /* ---------- sha256 (تنفيذ نقي، من غير أي مكتبة) ---------- */
+  var K256 = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function rotr(x, n) { return ((x >>> n) | (x << (32 - n))) >>> 0; }
+
+  /* نص → بايتات UTF-8 (عربي وأي يونيكود) */
+  function utf8Bytes(str) {
+    var s = String(str == null ? '' : str), out = [], i, c, c2, cp;
+    for (i = 0; i < s.length; i++) {
+      c = s.charCodeAt(i);
+      if (c < 0x80) { out.push(c); continue; }
+      if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f)); continue; }
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        c2 = s.charCodeAt(i + 1);
+        if (c2 >= 0xdc00 && c2 <= 0xdfff) {
+          cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+          out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+          i++;
+          continue;
+        }
+      }
+      out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    }
+    return out;
+  }
+  function byteLen(str) { return utf8Bytes(str).length; }
+
+  function sha256Hex(str) {
+    var bytes = utf8Bytes(str);
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var l = bytes.length, i, j;
+    var blocks = Math.ceil((l + 9) / 64);
+    var m = [], w = [];
+    for (i = 0; i < blocks * 64; i++) m.push(0);
+    for (i = 0; i < l; i++) m[i] = bytes[i];
+    m[l] = 0x80;
+    var bits = l * 8;
+    var hi = Math.floor(bits / 4294967296);
+    var lo = bits % 4294967296;
+    m[m.length - 8] = (hi >>> 24) & 255;
+    m[m.length - 7] = (hi >>> 16) & 255;
+    m[m.length - 6] = (hi >>> 8) & 255;
+    m[m.length - 5] = hi & 255;
+    m[m.length - 4] = (lo >>> 24) & 255;
+    m[m.length - 3] = (lo >>> 16) & 255;
+    m[m.length - 2] = (lo >>> 8) & 255;
+    m[m.length - 1] = lo & 255;
+
+    for (var off = 0; off < m.length; off += 64) {
+      w = [];
+      for (i = 0; i < 16; i++) {
+        w[i] = (((m[off + i * 4] << 24) | (m[off + i * 4 + 1] << 16) | (m[off + i * 4 + 2] << 8) | m[off + i * 4 + 3]) >>> 0);
+      }
+      for (i = 16; i < 64; i++) {
+        var x = w[i - 15], y = w[i - 2];
+        var s0 = (rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) >>> 0;
+        var s1 = (rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10)) >>> 0;
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (i = 0; i < 64; i++) {
+        var S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+        var ch = ((e & f) ^ (~e & g)) >>> 0;
+        var t1 = (h + S1 + ch + K256[i] + w[i]) >>> 0;
+        var S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+        var maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+        var t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    var hex = '';
+    for (i = 0; i < 8; i++) hex += ('00000000' + H[i].toString(16)).slice(-8);
+    return hex;
+  }
+
+  /* ---------- JSON مرتب: نفس البيانات = نفس النص = نفس البصمة ---------- */
+  function canonical(v) {
+    if (v === null || v === undefined) return 'null';
+    var t = typeof v;
+    if (t === 'number') return isFinite(v) ? String(v) : 'null';
+    if (t === 'boolean') return v ? 'true' : 'false';
+    if (t === 'string') return JSON.stringify(v);
+    if (isArr(v)) {
+      return '[' + v.map(function (x) { return canonical(x); }).join(',') + ']';
+    }
+    if (t === 'object') {
+      var keys = Object.keys(v).filter(function (k) {
+        var x = v[k];
+        return x !== undefined && typeof x !== 'function';
+      }).sort();
+      return '{' + keys.map(function (k) { return JSON.stringify(k) + ':' + canonical(v[k]); }).join(',') + '}';
+    }
+    return 'null';
+  }
+
+  /* ---------- عدّ ---------- */
+  function countsOf(book) {
+    var c = {};
+    COUNT_KEYS.forEach(function (k) { c[k] = isArr(book && book[k]) ? book[k].length : 0; });
+    c.seq = isObj(book && book.seq) ? Object.keys(book.seq).length : 0;
+    return c;
+  }
+  function totalsOf(book) {
+    var t = { sales: 0, purchases: 0, expenses: 0, collections: 0, payments: 0, returns: 0, cash: 0, ar: 0, ap: 0, stock: 0, reversed: 0 };
+    arr(book && book.docs).forEach(function (d) {
+      if (!isObj(d)) return;
+      if (d.reversed) { t.reversed++; return; }
+      var v = 0;
+      try { v = GMlib ? num(GMlib.docTotal(d)) : 0; } catch (e) { v = 0; }   /* مستند خربان ميقفش التقرير */
+      if (d.kind === 'invoice') t.sales += v;
+      else if (d.kind === 'grn') t.purchases += v;
+      else if (d.kind === 'expense') t.expenses += v;
+      else if (d.kind === 'receipt') t.collections += v;
+      else if (d.kind === 'payment') t.payments += v;
+      else if (d.kind === 'ret') t.returns += v;
+    });
+    if (GMlib) {
+      try {
+        arr(book && book.accounts).forEach(function (a) {
+          if (a && a.id) t.cash += num(GMlib.accountBalance(book, a.id));
+        });
+      } catch (e) { t.cash = 0; }
+      try {
+        arr(book && book.partners).forEach(function (p) {
+          if (!p || !p.id) return;
+          var b = num(GMlib.partnerBalance(book, p.id));
+          if (b > 0) t.ar += b; else t.ap += -b;
+        });
+      } catch (e) { t.ar = 0; t.ap = 0; }
+      try { t.stock = num(GMlib.stockValue(book)); } catch (e) { t.stock = 0; }
+    }
+    Object.keys(t).forEach(function (k) { t[k] = r2(t[k]); });
+    return t;
+  }
+
+  /* ---------- فحص الشكل ---------- */
+  function shapeIssues(payload) {
+    var problems = [], warnings = [];
+    if (!isObj(payload)) return { problems: ['النسخة ملهاش دفتر جواها (payload ناقص)'], warnings: warnings };
+    if (!isObj(payload.meta)) problems.push('النسخة ناقصة بيانات الشركة (meta)');
+    REQUIRED_ARRAYS.forEach(function (k) {
+      if (!isArr(payload[k])) problems.push('النسخة ناقصة قسم ' + (SECTION_AR[k] || k) + ' (' + k + ')');
+    });
+    if (problems.length) return { problems: problems, warnings: warnings };
+
+    var seen = {};
+    arr(payload.docs).forEach(function (d, i) {
+      var at = 'المستند رقم ' + (i + 1);
+      if (!isObj(d)) { problems.push(at + ' مش مستند صالح'); return; }
+      if (!d.id || typeof d.id !== 'string') problems.push(at + ' مالوش معرّف (id)');
+      else if (seen[d.id]) problems.push('فيه أكتر من مستند بنفس المعرّف (' + d.id + ')');
+      else seen[d.id] = true;
+      if (!d.kind || typeof d.kind !== 'string') problems.push(at + (d.no ? ' (' + d.no + ')' : '') + ' مالوش نوع (kind)');
+      if (d.lines != null && !isArr(d.lines)) problems.push(at + (d.no ? ' (' + d.no + ')' : '') + ' بنوده مش قائمة');
+    });
+    [['items', 'الصنف'], ['partners', 'الطرف'], ['accounts', 'الحساب']].forEach(function (pair) {
+      var key = pair[0], label = pair[1], ids = {};
+      arr(payload[key]).forEach(function (x, i) {
+        if (!isObj(x) || !x.id) { problems.push(label + ' رقم ' + (i + 1) + ' مالوش معرّف'); return; }
+        if (ids[x.id]) warnings.push(label + ' مكرر بنفس المعرّف (' + x.id + ')');
+        ids[x.id] = true;
+      });
+    });
+    return { problems: problems, warnings: warnings };
+  }
+
+  function isSupportedVersion(v) {
+    return SUPPORTED_VERSIONS.indexOf(Number(v)) >= 0;
+  }
+
+  /* البصمة بتتحسب على الحاجات اللي بتعرّف النسخة + الدفتر نفسه */
+  function hashOf(env) {
+    return sha256Hex(canonical({
+      format: FORMAT,
+      formatVersion: Number(env.formatVersion),
+      hashAlgo: HASH_ALGO,
+      createdAt: String(env.createdAt || ''),
+      size: Number(env.size) || 0,
+      payload: env.payload
+    }));
+  }
+
+  /* ---------- قراءة أي مدخل: نص JSON أو كائن ---------- */
+  function parseJson(text) {
+    var s = String(text == null ? '' : text);
+    if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
+    s = s.trim();
+    if (!s) return { error: 'الملف فاضي — مفيش أي بيانات جواه' };
+    try { return { value: JSON.parse(s) }; }
+    catch (e) { return { error: 'الملف مش JSON صالح — ممكن يكون اتقطع أو اتعدّل، أو مش ملف نسخة' }; }
+  }
+  function readInput(input) {
+    if (typeof input === 'string') {
+      var p = parseJson(input);
+      if (p.error) return { error: p.error, size: byteLen(input) };
+      return { value: p.value, size: byteLen(input) };
+    }
+    if (!isObj(input)) return { error: 'مفيش ملف نسخة يتقرا' };
+    return { value: input, size: byteLen(JSON.stringify(input)) };
+  }
+  function shortHash(h) { return h ? String(h).slice(0, 12) : ''; }
+
+  /* ---------- 1) التصدير ---------- */
+  function exportBook(book, opts) {
+    var o = opts || {};
+    if (!isObj(book)) return { error: 'الدفتر غير صالح — مفيش دفتر يتصدّر' };
+    var shape = shapeIssues(book);
+    if (shape.problems.length) return { error: 'الدفتر غير صالح — ' + shape.problems[0] };
+
+    var payload = clone(book);
+    var env = {
+      format: FORMAT,
+      formatVersion: FORMAT_VERSION,
+      hashAlgo: HASH_ALGO,
+      createdAt: o.createdAt || nowISO(),
+      label: String(o.label || 'نسخة يدوية').trim(),
+      by: String(o.by || '').trim(),
+      note: String(o.note || '').trim(),
+      app: APP,
+      appVersion: num(payload.v) || 1,
+      size: byteLen(canonical(payload)),
+      counts: countsOf(payload),
+      hash: '',
+      payload: payload
+    };
+    env.hash = hashOf(env);
+    return {
+      ok: env,
+      json: JSON.stringify(env, null, 2),
+      hash: env.hash,
+      hashShort: shortHash(env.hash),
+      size: env.size,
+      fileBytes: byteLen(JSON.stringify(env, null, 2)),
+      counts: env.counts,
+      createdAt: env.createdAt
+    };
+  }
+
+  /* ---------- 2) تقرير «نسخة سليمة؟» — بيشتغل على أي ملف ومابيرميش غلط ---------- */
+  function inspectBackup(input) {
+    try { return inspectInner(input); }
+    catch (e) {
+      return { ok: {
+        valid: false, isBackup: false, formatVersion: null, createdAt: '', label: '',
+        company: '', startDate: '', hash: '', hashShort: '', size: 0,
+        storedCounts: null, counts: null, docCount: 0, totals: null,
+        problems: ['الملف مش سليم — فيه بيانات مش قابلة للقراءة'], warnings: [],
+        checkedAt: nowISO()
+      } };
+    }
+  }
+  function inspectInner(input) {
+    var problems = [], warnings = [];
+    var rd = readInput(input);
+    var report = {
+      valid: false, isBackup: false, formatVersion: null, createdAt: '', label: '',
+      company: '', startDate: '', hash: '', hashShort: '', size: rd.size || 0,
+      storedCounts: null, counts: null, docCount: 0, totals: null,
+      problems: problems, warnings: warnings, checkedAt: nowISO()
+    };
+    if (rd.error) { problems.push(rd.error); return { ok: report }; }
+
+    var v = rd.value;
+    if (!isObj(v)) { problems.push('الملف مش نسخة — لازم يكون كائن JSON فيه بيانات النسخة'); return { ok: report }; }
+    if (v.format !== FORMAT) {
+      problems.push('الملف مش نسخة من برنامج ' + APP + ' (العلامة ' + FORMAT + ' مش موجودة)');
+      return { ok: report };
+    }
+    report.isBackup = true;
+    report.formatVersion = v.formatVersion == null ? null : Number(v.formatVersion);
+    report.createdAt = String(v.createdAt || '');
+    report.label = String(v.label || '');
+    report.hash = String(v.hash || '');
+    report.hashShort = shortHash(report.hash);
+    report.storedCounts = isObj(v.counts) ? v.counts : null;
+
+    if (!report.formatVersion) problems.push('النسخة مالهاش إصدار (formatVersion)');
+    else if (!isSupportedVersion(report.formatVersion)) {
+      problems.push('النسخة بإصدار ' + report.formatVersion + ' — البرنامج بيفهم إصدار ' + FORMAT_VERSION + ' بس');
+    }
+    if (!report.createdAt) problems.push('النسخة مالهاش تاريخ (createdAt)');
+    else if (isNaN(Date.parse(report.createdAt))) problems.push('تاريخ النسخة مش صالح (' + report.createdAt + ')');
+    if (v.hashAlgo && v.hashAlgo !== HASH_ALGO) problems.push('نوع البصمة مش معروف (' + v.hashAlgo + ')');
+    if (!/^[0-9a-f]{64}$/i.test(report.hash)) problems.push('النسخة مالهاش بصمة صالحة (sha256)');
+
+    var shape = shapeIssues(v.payload);
+    shape.problems.forEach(function (p) { problems.push(p); });
+    shape.warnings.forEach(function (w) { warnings.push(w); });
+
+    if (isObj(v.payload)) {
+      report.counts = countsOf(v.payload);
+      report.docCount = report.counts.docs;
+      report.totals = totalsOf(v.payload);
+      report.company = (v.payload.meta && v.payload.meta.company) || '';
+      report.startDate = (v.payload.meta && v.payload.meta.startDate) || '';
+      if (report.storedCounts) {
+        COUNT_KEYS.forEach(function (k) {
+          if (report.storedCounts[k] != null && Number(report.storedCounts[k]) !== report.counts[k]) {
+            problems.push('عدد ' + (SECTION_AR[k] || k) + ' في النسخة ' + report.storedCounts[k] + ' والمقصود ' + report.counts[k]);
+          }
+        });
+      }
+      if (/^[0-9a-f]{64}$/i.test(report.hash)) {
+        var re = hashOf(v);
+        if (re.toLowerCase() !== report.hash.toLowerCase()) problems.push('البصمة مش مطابقة — الملف اتغيّر أو تلف بعد التصدير');
+      }
+      var sizeNow = byteLen(canonical(v.payload));
+      if (v.size != null && Number(v.size) !== sizeNow) {
+        problems.push('مقاس البيانات المسجل في النسخة (' + v.size + ' بايت) مش مطابق للموجود (' + sizeNow + ' بايت)');
+      }
+    }
+    report.valid = problems.length === 0;
+    return { ok: report };
+  }
+
+  /* ---------- 3) التحقق قبل الاسترجاع: بيرفض بأول سبب واضح ---------- */
+  function validateBackup(input, opts) {
+    var o = opts || {};
+    var rep = inspectBackup(input).ok;
+    if (!rep.isBackup && !rep.problems.length) return { error: 'الملف مش نسخة من البرنامج' };
+    if (rep.problems.length) return { error: rep.problems[0], problems: rep.problems.slice() };
+
+    var v = typeof input === 'string' ? parseJson(input).value : input;
+    var counts = countsOf(v.payload);
+    if (o.expectDocs != null && Number(o.expectDocs) !== counts.docs) {
+      return { error: 'عدد المستندات في النسخة ' + counts.docs + ' مش زي المتوقع (' + o.expectDocs + ')' };
+    }
+    return {
+      ok: {
+        envelope: v,
+        payload: clone(v.payload),
+        counts: counts,
+        totals: totalsOf(v.payload),
+        hash: String(v.hash),
+        hashShort: shortHash(v.hash),
+        createdAt: String(v.createdAt),
+        formatVersion: Number(v.formatVersion),
+        size: Number(v.size) || 0,
+        label: String(v.label || ''),
+        warnings: rep.warnings.slice(),
+        checkedAt: rep.checkedAt
+      }
+    };
+  }
+
+  /* ---------- 4) الاسترجاع الآمن ---------- */
+  function isBookish(b) {
+    return isObj(b) && isArr(b.docs) && isArr(b.items) && isArr(b.partners);
+  }
+  function restoreBook(current, input, opts) {
+    var o = opts || {};
+    var v = validateBackup(input);
+    if (v.error) return { error: 'النسخة مرفوضة — ' + v.error, problems: v.problems || [] };
+
+    var next = clone(v.ok.payload);
+    if (o.log !== false && GMlib) {
+      GMlib.log(next, 'استرجاع نسخة', v.ok.hashShort + ' — ' + v.ok.counts.docs + ' مستند' +
+        (v.ok.createdAt ? ' — نسخة ' + String(v.ok.createdAt).slice(0, 16).replace('T', ' ') : '') +
+        (o.note ? ' — ' + o.note : ''));
+    }
+
+    var previous = null, rollback = null;
+    if (isBookish(current)) {
+      previous = clone(current);
+      var ex = exportBook(previous, { label: 'نسخة الرجوع (rollback)', createdAt: nowISO(), by: o.by || '' });
+      if (ex.ok) {
+        rollback = { book: previous, json: ex.json, hash: ex.hash, hashShort: ex.hashShort, counts: ex.counts, createdAt: ex.createdAt, size: ex.size };
+      } else {
+        rollback = { book: previous, json: '', hash: '', hashShort: '', counts: countsOf(previous), createdAt: '', size: 0 };
+      }
+    }
+    return {
+      ok: next,
+      book: next,
+      restored: {
+        at: nowISO(),
+        hash: v.ok.hash,
+        hashShort: v.ok.hashShort,
+        createdAt: v.ok.createdAt,
+        formatVersion: v.ok.formatVersion,
+        counts: v.ok.counts,
+        label: v.ok.label
+      },
+      previous: previous,
+      rollback: rollback,
+      warnings: v.ok.warnings
+    };
+  }
+
+  /* ---------- 5) مقارنة نسختين ---------- */
+  function sideOf(input) {
+    if (typeof input === 'string') {
+      var p = parseJson(input);
+      if (p.error) return { error: p.error };
+      input = p.value;
+    }
+    if (!isObj(input)) return { error: 'مفيش بيانات نقارنها' };
+    if (input.format === FORMAT) {
+      var v = validateBackup(input);
+      if (v.error) return { error: v.error };
+      return {
+        payload: v.ok.payload, hash: v.ok.hash, createdAt: v.ok.createdAt,
+        label: v.ok.label || 'نسخة', counts: v.ok.counts
+      };
+    }
+    if (isBookish(input)) {
+      return {
+        payload: input, hash: sha256Hex(canonical(input)), createdAt: '',
+        label: 'الدفتر الحالي', counts: countsOf(input)
+      };
+    }
+    return { error: 'المدخل مش نسخة ولا دفتر' };
+  }
+
+  function compareBackups(a, b) {
+    var A = sideOf(a), B = sideOf(b);
+    if (A.error) return { error: 'النسخة الأولى: ' + A.error };
+    if (B.error) return { error: 'النسخة التانية: ' + B.error };
+
+    var ta = totalsOf(A.payload), tb = totalsOf(B.payload);
+    var counts = [], totals = [], accounts = [], partners = [], anyDiff = false;
+
+    COUNT_KEYS.forEach(function (k) {
+      var before = Number(A.counts[k]) || 0, after = Number(B.counts[k]) || 0;
+      if (before !== after) anyDiff = true;
+      counts.push({ key: k, label: SECTION_AR[k] || k, before: before, after: after, delta: after - before });
+    });
+    TOTALS_META.forEach(function (m) {
+      var before = r2(ta[m.key]), after = r2(tb[m.key]);
+      if (Math.abs(after - before) > 0.005) anyDiff = true;
+      totals.push({ key: m.key, label: m.label, money: m.money, before: before, after: after, delta: r2(after - before) });
+    });
+
+    var accIds = {}, accOrder = [];
+    arr(A.payload.accounts).concat(arr(B.payload.accounts)).forEach(function (x) {
+      if (x && x.id && !accIds[x.id]) { accIds[x.id] = x; accOrder.push(x.id); }
+    });
+    accOrder.forEach(function (id) {
+      var before = GMlib ? r2(GMlib.accountBalance(A.payload, id)) : 0;
+      var after = GMlib ? r2(GMlib.accountBalance(B.payload, id)) : 0;
+      var acc = accIds[id] || {};
+      if (Math.abs(after - before) > 0.005) anyDiff = true;
+      accounts.push({ id: id, name: acc.name || id, kind: acc.kind || '', before: before, after: after, delta: r2(after - before) });
+    });
+
+    var pIds = {}, pOrder = [];
+    arr(A.payload.partners).concat(arr(B.payload.partners)).forEach(function (x) {
+      if (x && x.id && !pIds[x.id]) { pIds[x.id] = x; pOrder.push(x.id); }
+    });
+    pOrder.forEach(function (id) {
+      var before = GMlib ? r2(GMlib.partnerBalance(A.payload, id)) : 0;
+      var after = GMlib ? r2(GMlib.partnerBalance(B.payload, id)) : 0;
+      var p = pIds[id] || {};
+      if (Math.abs(after - before) > 0.005) anyDiff = true;
+      partners.push({ id: id, name: p.name || id, kind: p.kind || '', before: before, after: after, delta: r2(after - before) });
+    });
+
+    var lines = [];
+    counts.forEach(function (r) {
+      if (!r.delta) return;
+      lines.push(r.label + ': ' + fmt(r.before) + ' → ' + fmt(r.after) + ' (' + (r.delta > 0 ? '+' : '') + fmt(r.delta) + ')');
+    });
+    totals.forEach(function (r) {
+      if (!r.delta) return;
+      var f = r.money ? money : fmt;
+      lines.push(r.label + ': ' + f(r.before) + ' → ' + f(r.after) + ' (' + (r.delta > 0 ? '+' : '') + f(r.delta) + ')');
+    });
+    accounts.forEach(function (r) {
+      if (!r.delta) return;
+      lines.push('رصيد ' + r.name + ': ' + money(r.before) + ' → ' + money(r.after) + ' (' + (r.delta > 0 ? '+' : '') + money(r.delta) + ')');
+    });
+    partners.forEach(function (r) {
+      if (!r.delta) return;
+      lines.push('حساب ' + r.name + ': ' + money(r.before) + ' → ' + money(r.after) + ' (' + (r.delta > 0 ? '+' : '') + money(r.delta) + ')');
+    });
+    if (!lines.length) lines.push('مفيش أي فرق — النسختين نفس المحتوى');
+
+    return {
+      ok: {
+        same: !anyDiff,
+        a: { label: A.label, createdAt: A.createdAt, hash: A.hash, hashShort: shortHash(A.hash), counts: A.counts, totals: ta },
+        b: { label: B.label, createdAt: B.createdAt, hash: B.hash, hashShort: shortHash(B.hash), counts: B.counts, totals: tb },
+        counts: counts, totals: totals, accounts: accounts, partners: partners,
+        changed: lines, text: lines.join('\n')
+      }
+    };
+  }
+
+  /* ---------- 6) ملخص النسخة (أو الدفتر) ---------- */
+  function stamp(iso) {
+    var s = String(iso || '');
+    return s.length >= 16 ? s.slice(0, 10) + ' ' + s.slice(11, 16) : s;
+  }
+  function kb(n) { return (Math.round((Number(n) || 0) / 102.4) / 10) + ' كيلوبايت'; }
+
+  function backupSummary(input) {
+    var rep = inspectBackup(input).ok;
+    var payload = null;
+    if (typeof input === 'string') {
+      var p = parseJson(input);
+      if (!p.error) payload = isObj(p.value) && isObj(p.value.payload) ? p.value.payload : (isBookish(p.value) ? p.value : null);
+    } else if (isObj(input)) {
+      payload = isObj(input.payload) ? input.payload : (isBookish(input) ? input : null);
+    }
+    /* دفتر من غير ملف نسخة: بنفحص شكله هو، مش علامة النسخة */
+    var plainBook = !rep.isBackup && isBookish(payload);
+    var plainShape = plainBook ? shapeIssues(payload) : null;
+    var problems = plainBook ? plainShape.problems : rep.problems;
+    var warnings = plainBook ? plainShape.warnings : rep.warnings;
+    var valid = plainBook ? plainShape.problems.length === 0 : rep.valid;
+    var t = payload ? totalsOf(payload) : null;
+    var counts = payload ? countsOf(payload) : null;
+    var company = (payload && payload.meta && payload.meta.company) || '';
+    var startDate = (payload && payload.meta && payload.meta.startDate) || '';
+    var lines = [];
+    if (rep.isBackup) {
+      lines.push('نسخة ' + (company || APP) + ' — ' + stamp(rep.createdAt));
+      lines.push('إصدار النسخة ' + rep.formatVersion + ' — البصمة ' + (rep.hashShort || '—'));
+      if (rep.label) lines.push('الوصف: ' + rep.label);
+    } else if (payload) {
+      lines.push('الدفتر الحالي — ' + (company || APP));
+    }
+    if (counts) {
+      lines.push('المستندات: ' + fmt(counts.docs) + ' — الأصناف: ' + fmt(counts.items) + ' — الطرفين: ' + fmt(counts.partners));
+      if (counts.moves) lines.push('حركات المخزون: ' + fmt(counts.moves));
+    }
+    if (t) {
+      lines.push('المبيعات: ' + money(t.sales) + ' — المشتريات: ' + money(t.purchases));
+      lines.push('الخزائن والبنوك: ' + money(t.cash) + ' — مستحق على العملاء: ' + money(t.ar));
+    }
+    if (startDate) lines.push('بداية النظام: ' + startDate);
+    if (rep.isBackup) lines.push('المقاس: ' + kb(rep.size));
+    if (plainBook) lines.push(valid ? 'الحالة: الدفتر سليم' : 'الحالة: فيها مشاكل — ' + (problems[0] || 'بيانات ناقصة'));
+    else lines.push(valid ? 'الحالة: سليمة' : 'الحالة: فيها مشاكل — ' + (problems[0] || 'ملف غير معروف'));
+    return {
+      ok: {
+        isBackup: rep.isBackup, valid: valid, company: company, startDate: startDate,
+        createdAt: rep.createdAt, label: rep.label, formatVersion: rep.formatVersion,
+        hash: rep.hash, hashShort: rep.hashShort, size: rep.size,
+        counts: counts, totals: t, docCount: counts ? counts.docs : 0,
+        problems: problems, warnings: warnings, text: lines.join('\n')
+      }
+    };
+  }
+
+  return {
+    FORMAT: FORMAT, FORMAT_VERSION: FORMAT_VERSION, SUPPORTED_VERSIONS: SUPPORTED_VERSIONS, HASH_ALGO: HASH_ALGO,
+    exportBook: exportBook, inspectBackup: inspectBackup, validateBackup: validateBackup,
+    restoreBook: restoreBook, compareBackups: compareBackups, backupSummary: backupSummary,
+    countsOf: countsOf, totalsOf: totalsOf, hashOf: hashOf, sha256: sha256Hex,
+    canonical: canonical, byteLen: byteLen, r2: r2
+  };
+})();
+if (typeof module !== 'undefined') module.exports = BACKUP;
 /* المدقق الداخلي: بيفحص ثوابت الدفتر ويطلع أي فرق بالرقم والمسؤول عنه.
    مفيش أي تعديل على البيانات — فحص للقراءة بس. */
 (function (root, factory) {
@@ -5251,8 +6429,10 @@ var PERM = (function () {
 
   function canon(roleKey) { return MAP[roleKey] || 'employee'; }
   function isViewer(roleKey) { return canon(roleKey) === 'viewer'; }
+  function loaded() { return !!ROLES_; }
   function can(roleKey, action, entity) {
-    if (!ROLES_) return true;
+    /* الصلاحيات مش محمّلة: قراءة بس. الكتابة تتقفل بدل ما تتفتح بصمت. */
+    if (!ROLES_) return action === 'view';
     var r = canon(roleKey);
     /* لو المصفوفة لسه مفيهاش دور viewer: قراءة بس، ومفيش أي كتابة */
     if (r === 'viewer' && !(ROLES_.ROLE && ROLES_.ROLE.VIEWER)) return action === 'view';
@@ -5272,8 +6452,9 @@ var PERM = (function () {
     return can(roleKey, action, e);
   }
   function actionsOnDoc(roleKey, kind) {
-    var e = entityOfKind(kind);
-    return ROLES_ && e ? ROLES_.actionsFor(canon(roleKey), e) : ['view', 'add', 'edit', 'delete', 'approve'];
+    if (!ROLES_) return ['view'];   /* مش محمّلة = قراءة بس */
+    var e = entityOfKind(kind) || 'invoice';
+    return ROLES_.actionsFor(canon(roleKey), e);
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */
   var PROFIT_SCREENS = ['#/finance', '#/truecost', '#/ghoneimShare', '#/partnerCalc', '#/partnerAcc', '#/insights', '#/prodreports'];
@@ -5287,7 +6468,7 @@ var PERM = (function () {
   }
 
   return { canon: canon, can: can, fieldVisible: fieldVisible, profitVisible: profitVisible,
-    entityOfKind: entityOfKind, canOnDoc: canOnDoc, actionsOnDoc: actionsOnDoc,
+    loaded: loaded, entityOfKind: entityOfKind, canOnDoc: canOnDoc, actionsOnDoc: actionsOnDoc,
     screenAllowed: screenAllowed, isViewer: isViewer, ADMIN_SCREENS: ADMIN_SCREENS, PROFIT_SCREENS: PROFIT_SCREENS, ROLE_MAP: MAP, KIND: KIND };
 })();
 if (typeof module !== 'undefined') module.exports = PERM;
@@ -6091,6 +7272,9 @@ var GM_XLSX = (function () {
     else if (pend) line = 'مستني يترفع: ' + pend + ' تعديل.';
     else line = SYNC_STATE.ready ? 'كل التعديلات اترفعت.' : 'جاري التشغيل…';
     return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3></div>' +
+      /* تحذير لحد ما المزامنة بين جهازين تتأكد فعليًا — جهاز تاني ممكن ياخد داتا ناقصة ويحسب عليها */
+      '<p style="background:#fff3cd;color:#7a4a00;border-radius:8px;padding:8px;font-weight:600;margin:0 0 8px">' +
+      '⚠ المزامنة بين جهازين تحت التجهيز — ماتستخدمهاش على جهاز تاني دلوقتي</p>' +
       '<p class="muted"><span class="pill ' + (on ? (SYNC_STATE.last ? 'rev' : 'ok') : 'warn') + '">' + (on ? 'شغالة' : 'مطفية') + '</span> ' + line + '</p>' +
       '<p class="muted">السحابة مرآة للاحتياطي بس. الدفتر الأساسي هو اللي على الجهاز، ومفيش رقم بيتحسب من السحابة.</p>' +
       '<div class="qa wrap"><button class="btn ' + (on ? 'ghost' : 'primary') + '" data-act="syncToggle">' + (on ? 'إيقاف النسخة السحابية' : 'تشغيل النسخة السحابية') + '</button>' +
@@ -6368,6 +7552,8 @@ var GM_XLSX = (function () {
     if (!canFull()) return toast('دورك مابيسمحش بالحذف', true);
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d) return;
+    /* الفحص جوه الدالة نفسها، مش في الـhandler بس — أي استدعاء تاني بيعدّي من هنا */
+    if (!permCan('delete', d.kind)) return toast(permWhy('delete', d.kind), true);
     if (!docEditable(d)) { toast('مينفعش يتحذف — عليه حركة مخزون أو فلوس. اعمل «عكس».', true); return; }
     confirmBox('حذف ' + d.no, 'المستند ده لسه مامشاش عليه أي حركة مخزون ولا فلوس، فحذفه مش هيأثر على أي رصيد. تحذفه نهائي؟', 'حذف', function (reason) {
       db.docs = db.docs.filter(function (x) { return x.id !== id; });
@@ -6378,6 +7564,9 @@ var GM_XLSX = (function () {
   function reverseAsk(id) {
     if (!canFull()) return toast('دورك مابيسمحش بالعكس', true);
     var d = db.docs.find(function (x) { return x.id === id; });
+    if (!d) return;
+    /* العكس مش مسح: العكس على صلاحية الاعتماد، والمسح لوحده على delete */
+    if (!permCan('approve', d.kind)) return toast(permWhy('approve', d.kind), true);
     confirmBox('عكس ' + d.no, 'هيتعمل قيد عكسي ويُحفظ المستند الأصلي. مفيش مسح.', 'تأكيد العكس', function (reason) {
       var r = act(function () { return GM.reverseDoc(db, id, reason); }); if (r) toast('تم العكس');
     }, true);
@@ -7495,8 +8684,23 @@ var GM_XLSX = (function () {
   }
   function allowed(h) { return lvl(h) > 0 && permScreen(h); }
   /* قرار الصلاحية بييجي من مصفوفة roles.js وقت التشغيل — مفيش صلاحية مكتوبة هنا */
-  function permCan(action, kind) { return typeof PERM === 'undefined' ? true : PERM.canOnDoc(role(), action, kind); }
+  /* الصلاحيات مش محمّلة = مفيش كتابة. القراءة والشاشات تفضل شغالة عشان البرنامج مايقفش،
+     بس أي إضافة أو تعديل أو مسح أو عكس أو اعتماد يترفض برسالة واضحة، وبانر ثابت فوق. */
+  function permLoaded() { return typeof PERM !== 'undefined' && !!PERM && typeof PERM.loaded === 'function' && PERM.loaded(); }
+  function permCan(action, kind) { if (!permLoaded()) return action === 'view'; return PERM.canOnDoc(role(), action, kind); }
   function permScreen(h) { return typeof PERM === 'undefined' ? true : PERM.screenAllowed(role(), h); }
+  function permDeadMsg() { return 'الصلاحيات مش محمّلة، أعد تحميل الصفحة'; }
+  function permBanner() {
+    var b = document.getElementById('permBar');
+    var need = !permLoaded() && !!coActive() && !document.querySelector('.login');
+    if (!need) { if (b && b.parentNode) b.parentNode.removeChild(b); return; }
+    if (b) return;
+    b = document.createElement('div'); b.id = 'permBar';
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9998;background:#7a4a00;color:#fff;' +
+      'padding:7px 10px;font-size:13px;direction:rtl;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+    b.textContent = '⚠ الصلاحيات مش محمّلة — البرنامج فاتح للقراءة بس. أعد تحميل الصفحة.';
+    document.body.appendChild(b);
+  }
   function permWhy(action, kind) {
     var e = (typeof PERM !== 'undefined' && PERM.entityOfKind(kind)) || '';
     var ent = (typeof ROLES !== 'undefined' && e && ROLES.entityOf(e)) || null;
@@ -8308,6 +9512,7 @@ var GM_XLSX = (function () {
       return;
     }
     $('#view').innerHTML = v();
+    permBanner();
     wrapTables($('#view'));
     trimActions(lvl(hh));
     var h = location.hash;
@@ -8329,13 +9534,17 @@ var GM_XLSX = (function () {
     var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
+    if (t.dataset.view) { viewDoc(t.dataset.view); return; }
+    if (!permLoaded()) { toast(permDeadMsg(), true); return; }
     if (t.dataset.rev || t.dataset.delDoc) {
       var pd = db.docs.find(function (x) { return x.id === (t.dataset.rev || t.dataset.delDoc); });
-      if (pd && !permCan('delete', pd.kind)) { toast(permWhy('delete', pd.kind), true); return; }
+      if (pd) {
+        var want = t.dataset.rev ? 'approve' : 'delete';   /* العكس = اعتماد، المسح = مسح */
+        if (!permCan(want, pd.kind)) { toast(permWhy(want, pd.kind), true); return; }
+      }
     }
     if (!canFull() && (t.dataset.delDoc || t.dataset.rev || t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.finish || t.dataset.conv || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف أو الترحيل', true); return; }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
-    if (t.dataset.view) { viewDoc(t.dataset.view); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
     if (t.dataset.act === 'auditnow') { auditRunNow('يدوي'); toast('الفحص خلص'); render(); return; }
     if (t.dataset.prmat) {
