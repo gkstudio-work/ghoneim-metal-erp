@@ -378,6 +378,20 @@ var GM = (function () {
     var hit = list.filter(function (u) { return u.use === want; })[0] || list.filter(function (u) { return u.use === 'both' && !u.base; })[0] || list[0];
     return hit ? { name: hit.name, per: Number(hit.per) || 1 } : { name: '', per: 1 };
   }
+  /* فحص السطور قبل أي حفظ: مفيش كمية سالبة، ومفيش سعر وحدة سالب، ومفيش سعر صفر في مستند بيع.
+     الهدف إن غلطة كيبورد (١٠٠- بدل ١٠٠) ماتتحولش لبيع بخسارة أو لفاتورة مرحّلة بالسالب. */
+  var SELL_KINDS = { sale: 1, quotation: 1, invoice: 1, delivery: 1 };
+  function checkLines(lines, kind) {
+    var bad = [];
+    (lines || []).forEach(function (l, i) {
+      var q = Number(l.qty) || 0, p = Number(l.price) || 0;
+      var nm = (l && typeof l.itemName === 'string' && l.itemName) ? l.itemName : ('السطر ' + (i + 1));
+      if (q < 0) bad.push('الكمية في ' + nm + ' بالسالب (' + fmt(q) + ')');
+      if (p < 0) bad.push('سعر الوحدة في ' + nm + ' بالسالب (' + fmt(p) + ')');
+      else if (p === 0 && q > 0 && SELL_KINDS[kind]) bad.push('سعر الوحدة في ' + nm + ' صفر — اكتب السعر');
+    });
+    return bad.length ? bad.join(' — ') : '';
+  }
   function normLines(lines) {
     return (lines || []).map(function (l) {
       var f = Number(l.factor);
@@ -490,6 +504,7 @@ var GM = (function () {
     return it.recipe.reduce(function (s, r) { return s + (Number(r.qty) || 0) * avgCost(db, r.itemId); }, 0);
   }
   function createPO(db, data) {
+    var badLines = checkLines(data.lines, 'purchase'); if (badLines) return { error: 'مش هينفع نحفظ: ' + badLines };
     var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر شراء', d.no); return d;
   }
@@ -526,6 +541,7 @@ var GM = (function () {
     return grn;
   }
   function createSO(db, data) {
+    var badLines = checkLines(data.lines, 'sale'); if (badLines) return { error: 'مش هينفع نحفظ: ' + badLines };
     var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر بيع', d.no); return d;
   }
@@ -607,6 +623,7 @@ var GM = (function () {
   function invoiceSO(db, soId, qtys) {
     var so = db.docs.find(function (x) { return x.id === soId; });
     if (!so || so.reversed) return { error: 'الأمر غير موجود' };
+    var badSo = checkLines(so.lines, 'invoice'); if (badSo) return { error: 'مش هينفع نعمل فاتورة: ' + badSo };
     var lines = [], badInv = [];
     so.lines.forEach(function (l) {
       var rem = soToInvoice(l);
@@ -1013,6 +1030,7 @@ var GM = (function () {
 
   /* ---------- quotations & returns ---------- */
   function createQuotation(db, data) {
+    var badLines = checkLines(data.lines, 'quotation'); if (badLines) return { error: 'مش هينفع نحفظ: ' + badLines };
     var d = { id: uid('d'), kind: 'quotation', no: nextNo(db, 'QT'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), status: 'open' };
     db.docs.push(d); log(db, 'عرض سعر', d.no); return d;
   }
@@ -1041,6 +1059,7 @@ var GM = (function () {
     return avgCost(db, itemId);
   }
   function createReturn(db, data) {
+    var badLines = checkLines(data.lines, 'return'); if (badLines) return { error: 'مش هينفع نحفظ: ' + badLines };
     var dir = data.dir === 'in' ? 'in' : 'out';
     if (dir === 'out') {
       var bad = (data.lines || []).find(function (l) { return physical(db, l.itemId, 'w1') < baseQty(db, l); });
@@ -1312,7 +1331,7 @@ var GM = (function () {
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
-    accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit, profitFor: profitFor, lineCost: lineCost, dayReport: dayReport, dayReportText: dayReportText, kindAr: kindAr,
+    checkLines: checkLines, accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit, profitFor: profitFor, lineCost: lineCost, dayReport: dayReport, dayReportText: dayReportText, kindAr: kindAr,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
