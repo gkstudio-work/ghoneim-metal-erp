@@ -84,7 +84,7 @@ var GM = (function () {
     return db.items.reduce(function (s, it) { return s + stockValueFor(db, it.id); }, 0);
   }
 
-  function qtyName(db, itemId) { var it = db.items.find(function (x) { return x.id === itemId; }); return it ? it.name : itemId; }
+  function qtyName(db, itemId) { var it = db.items.find(function (x) { return x.id === itemId; }); return (it && it.name) ? it.name : ('صنف ' + (itemId || '؟')); }
 
   /* ---------- derived money ---------- */
   function accountBalance(db, accId) {
@@ -281,6 +281,14 @@ var GM = (function () {
     var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر بيع', d.no); return d;
   }
+  function recomputeSO(so) {
+    var anyDel = so.lines.some(function (l) { return (Number(l.delivered) || 0) > 0; });
+    var anyInv = so.lines.some(function (l) { return (Number(l.invoiced) || 0) > 0; });
+    var allDel = so.lines.every(function (l) { return soRemaining(l) <= 0; });
+    var allInv = so.lines.every(function (l) { return soToInvoice(l) <= 0 && (Number(l.invoiced) || 0) > 0; });
+    so.status = allInv ? 'invoiced' : (allDel ? 'delivered' : ((anyDel || anyInv) ? 'partial' : 'open'));
+    return so.status;
+  }
   function soRemaining(l) { return Math.max(0, (Number(l.qty) || 0) - (Number(l.delivered) || 0)); }
   function deliverSO(db, soId, qtys) {
     var so = db.docs.find(function (x) { return x.id === soId; });
@@ -387,7 +395,7 @@ var GM = (function () {
     // if reversing a delivery, release the SO quantities
     if (d.kind === 'delivery' && d.ref) {
       var so = db.docs.find(function (x) { return x.no === d.ref; });
-      if (so) { d.lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) > 0; }); if (sl) sl.delivered = Math.max(0, (sl.delivered || 0) - l.qty); }); so.status = 'open'; }
+      if (so) { d.lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) > 0; }); if (sl) sl.delivered = Math.max(0, (sl.delivered || 0) - l.qty); }); recomputeSO(so); }
     }
     // المستند المالي التلقائي بتاعه بيتعكس معاه، عشان مايفضلش رصيد وهمي
     db.docs.forEach(function (x) {
@@ -403,7 +411,7 @@ var GM = (function () {
           var sl = so0.lines.find(function (x) { return x.id === l.soLineId; });
           if (sl) sl.invoiced = Math.max(0, (Number(sl.invoiced) || 0) - l.qty);
         });
-        so0.status = so0.lines.every(function (l) { return soRemaining(l) <= 0; }) ? 'delivered' : ((so0.lines.some(function (l) { return (l.delivered || 0) > 0; })) ? 'partial' : 'open');
+        recomputeSO(so0);
       }
     }
     if (d.kind === 'grn' && d.ref) {
@@ -537,7 +545,7 @@ var GM = (function () {
         if (d.kind === 'invoice') exp += lineSum;
         else if (d.kind === 'grn') exp -= lineSum;
         else if (d.kind === 'receipt') exp -= paySum;
-        else if (d.kind === 'payment') exp += paySum;
+        else if (d.kind === 'payment') exp -= paySum;
         else if (d.kind === 'ret') exp += (d.dir === 'out' ? lineSum : -lineSum);
       });
       partRows.push({ name: p.name, kind: p.kind, balance: bal, expect: exp, docs: docs.length, ok: Math.abs(exp - bal) < 0.5 });
