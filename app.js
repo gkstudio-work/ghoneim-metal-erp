@@ -2176,12 +2176,21 @@ var GM_XLSX = (function () {
     }
     var rates = {};
     (d.lines || []).forEach(function (l) { var r = Number(l.taxRate) || 0; if (r) rates[r] = (rates[r] || 0) + (Number(l.taxAmt) || 0); });
+    /* سطر الخصم في الطباعة: من غير كده السطور بتبان أعلى من الإجمالي على الورق */
+    var ddVal = Math.abs(Number(d.extra) || 0);
+    var discRows = (!hp && ddVal !== 0) ? ('<div>قبل الخصم: <b>' + GM.money(GM.netTotal(d) + ddVal) + '</b></div>' +
+        '<div>خصم على المستند: <b>' + GM.money(ddVal) + '</b></div>') : '';
     var breakdown = '';
     if (!hp && isTaxDoc) {
       breakdown = '<div class="p-tot" style="text-align:start">' +
+        discRows +
         '<div>الإجمالي قبل الضريبة: <b>' + GM.money(GM.netTotal(d)) + '</b></div>' +
         Object.keys(rates).map(function (r) { return '<div>ضريبة ' + GM.fmt(Number(r)) + '%: <b>' + GM.money(rates[r]) + '</b></div>'; }).join('') +
         (!Object.keys(rates).length && ti.rate != null ? '<div class="muted">مفيش بند عليه ضريبة في الفاتورة دي.</div>' : '') +
+        '<div style="margin-top:4px">الإجمالي: <b>' + GM.money(GM.docTotal(d)) + '</b></div>' +
+        '</div>';
+    } else if (discRows) {
+      breakdown = '<div class="p-tot" style="text-align:start">' + discRows +
         '<div style="margin-top:4px">الإجمالي: <b>' + GM.money(GM.docTotal(d)) + '</b></div>' +
         '</div>';
     }
@@ -2432,6 +2441,39 @@ var GM_XLSX = (function () {
   /* الجلسة بتتحفظ على الجهاز، وب تتقفل لوحدها بعد ٣٠ دقيقة من غير أي تفاعل
      (جهاز مشترك في المكتب). آخر تفاعل بيتكتب في localStorage. */
   var SESS_KEY = 'gm_session', IDLE_MS = 30 * 60 * 1000, _sessAt = 0;
+  /* ---------- ترحيل الأرقام السرية القديمة ----------
+     الأرقام اللي اتخزنت صريحة قبل التشفير بتتحول hash وقت تحميل البرنامج،
+     مش بس أول دخول. بيكتب على قايمة المستخدمين بس؛ دفتر الشركة بيتصلح
+     بعد الدخول (saveUsers) عشان جهاز بحساب من غير أسعار ممنوع يكتب الدفتر. */
+  function scrubBookPins() {
+    try {
+      if (typeof db === 'undefined' || !db || db.v !== 1) return;
+      if (hidePrices()) return;
+      var a = usersList() || [];
+      var dirty = false;
+      (db.users || []).forEach(function (b) {
+        if (!b) return;
+        var m = null;
+        for (var i = 0; i < a.length; i++) if (a[i] && a[i].id === b.id) { m = a[i]; break; }
+        if (m && m.pinHash && (b.pin || !b.pinHash)) { b.pinHash = m.pinHash; b.pinSalt = m.pinSalt; delete b.pin; dirty = true; }
+      });
+      if (dirty) save();
+    } catch (e) { }
+  }
+  function migratePinsLocal() {
+    try {
+      if (!USERS.cryptoOk()) return;
+      var a = usersList();
+      if (!a || !a.length) return;
+      var todo = a.filter(USERS.needsHash);
+      if (!todo.length) { scrubBookPins(); return; }
+      Promise.all(todo.map(function (u) { return USERS.setPin(u, u.pin); })).then(function (res) {
+        if (!res.some(Boolean)) return;
+        try { localStorage.setItem(USERS_KEY, JSON.stringify(a)); } catch (e) { }
+        scrubBookPins();
+      }).catch(function () { });
+    } catch (e2) { }
+  }
   function sessWrite(at) {
     if (!SESSION) return;
     _sessAt = at || Date.now();
@@ -2713,7 +2755,10 @@ var GM_XLSX = (function () {
       }
       lockClear(u);
       /* ترحيل: أول دخول ناجح بيحوّل الرقم الصريح القديم لـ hash */
-      if (USERS.needsHash(u)) { try { await USERS.setPin(u, $('#lgPin').value); saveUsers(usersEnsure()); } catch (eH) { } }
+      /* لازم نحفظ نفس المصفوفة اللي فيها u: usersEnsure() بتقرا من localStorage
+         وترجّع مصفوفة جديدة، فالحفظ بيها كان بيرجّع الرقم الصريح مكانه. */
+      if (USERS.needsHash(u)) { try { var okH = await USERS.setPin(u, $('#lgPin').value); if (okH) saveUsers(ul); } catch (eH) { } }
+      scrubBookPins();
       SESSION = { id: u.id, name: u.name, phone: u.phone || '' };
       sessWrite();
       setTimeout(function () { auditSchedule('login'); }, 600);
@@ -5151,6 +5196,7 @@ var GM_XLSX = (function () {
   /* مفتاح المزامنة من اللينك: gmsync=1 يشغّلها، gmsync=0 يطفّيها في ثانية */
   if (location.search.indexOf('gmsync=0') >= 0) syncSet(false);
   if (location.search.indexOf('gmsync=1') >= 0) syncSet(true);
+  migratePinsLocal();
   render();
   CLOUD.boot();
   if (syncOn()) syncStart();
