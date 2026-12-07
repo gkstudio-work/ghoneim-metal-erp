@@ -749,6 +749,10 @@ if (typeof module !== 'undefined') module.exports = GM;
         return true;
       } catch (e) { setSes(null); return false; }
     }
+    async function signup(email, pass) {
+      await call('/auth/v1/signup', { method: 'POST', body: JSON.stringify({ email: email, password: pass }) });
+      return login(email, pass);
+    }
     async function login(email, pass) {
       var b = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: email, password: pass }) });
       var uid = b.user && b.user.id;
@@ -817,7 +821,7 @@ if (typeof module !== 'undefined') module.exports = GM;
     function queue() { setDirty(true); clearTimeout(timer); timer = setTimeout(function () { sync(false); }, 1200); }
     function boot() { if (authed() && !hidePrices()) sync(false); }
     return { cfg: cfg, setCfg: setCfg, ses: ses, setSes: setSes, rev: rev, dirty: dirty, ready: ready, authed: authed, status: status,
-      login: login, sync: sync, queue: queue, boot: boot, markDirty: function () { queue(); } };
+      login: login, signup: signup, sync: sync, queue: queue, boot: boot, markDirty: function () { queue(); } };
   })();
 
   function cloudCard() {
@@ -831,10 +835,10 @@ if (typeof module !== 'undefined') module.exports = GM;
       (s ? '' : '<label class="fld"><span>إيميل المستخدم</span><input id="clEmail" dir="ltr" type="email" autocomplete="username"></label>' +
         '<label class="fld"><span>الباسورد</span><input id="clPass" dir="ltr" type="password" autocomplete="current-password"></label>') +
       '<div class="qa wrap"><button class="btn" id="clSaveCfg">حفظ الإعدادات</button>' +
-      (CLOUD.ready() && !s ? '<button class="btn primary" id="clLogin">دخول ومزامنة</button>' : '') +
+      (CLOUD.ready() && !s ? '<button class="btn primary" id="clLogin">دخول ومزامنة</button><button class="btn ghost" id="clSignup">إنشاء حساب جديد</button>' : '') +
       (s ? '<button class="btn primary" id="clSync">مزامنة الآن</button><button class="btn ghost" id="clOut">خروج</button>' : '') +
       '</div>' +
-      (s ? '<p class="muted">مسجل كـ ' + esc(s.email || '') + ' — نسخة البيانات ' + CLOUD.rev() + '</p>' : '') +
+      (s ? '<p class="muted">مسجل كـ ' + esc(s.email || '') + ' — نسخة البيانات ' + CLOUD.rev() + '</p>' : '<p class="muted">أول مرة: اكتب إيميلك وباسورد من عندك، اضغط «إنشاء حساب جديد»، وبعدها «دخول ومزامنة».</p>') +
       '<p class="muted">المفتاح ده آمن للنشر لأنه محمي بصلاحيات الصفوف. مفتاح service_role مايتكتبش هنا أبداً.</p>' +
       '</div>';
   }
@@ -1691,6 +1695,20 @@ if (typeof module !== 'undefined') module.exports = GM;
       if (!em || !pw) { toast('اكتب الإيميل والباسورد', true); return; }
       try { await CLOUD.login(em, pw); toast('تم الدخول'); CLOUD.sync(true); }
       catch (err) { toast('الدخول فشل: ' + err.message, true); }
+      return;
+    }
+    if (id === 'clSignup') {
+      var em2 = $('#clEmail') ? $('#clEmail').value.trim() : '', pw2 = $('#clPass') ? $('#clPass').value : '';
+      if (!em2 || !pw2) { toast('اكتب الإيميل والباسورد', true); return; }
+      if (pw2.length < 6) { toast('الباسورد لازم 6 حروف أو أكتر', true); return; }
+      try { await CLOUD.signup(em2, pw2); toast('تم إنشاء الحساب والدخول'); CLOUD.sync(true); }
+      catch (err) {
+        var m = String(err.message || err);
+        if (/already registered|already exists|User already/i.test(m)) toast('الإيميل ده متسجل قبل كده — اضغط «دخول ومزامنة»', true);
+        else if (/confirm/i.test(m)) toast('اتعمل الحساب. افتح إيميلك واضغط لينك التأكيد، وبعدها «دخول ومزامنة»', true);
+        else if (/members|مصرح/i.test(m)) toast('الحساب اتعمل بس لسه مش مضاف على القاعدة — قول لـ Instinct يضيفه', true);
+        else toast('إنشاء الحساب فشل: ' + m, true);
+      }
       return;
     }
     if (id === 'clSync') { CLOUD.sync(true); return; }
