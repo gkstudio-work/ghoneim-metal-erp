@@ -2913,12 +2913,13 @@ var GM_XLSX = (function () {
     location.hash = first;
   }
   ensureAllowedRoute();
-  if (location.search.indexOf('demo') >= 0 && !db.items.length && !db.docs.length) { seedDemo(); save(); }
+  /* بيانات تجريبية للتجربة بس: مش بتشتغل غير بالكود الصريح ده، عشان أي لينك متبعتش يفتحها على دفاتر حقيقية */
+  if (location.search.indexOf('gmseed=1') >= 0 && !db.items.length && !db.docs.length) { seedDemo(); save(); }
   render();
   CLOUD.boot();
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
-  if (location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
+  if (location.search.indexOf('gmseed=1') >= 0 && location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
   window.GM_APP = { printDoc: printDoc, exportWorkbook: exportWorkbook, wbSheets: wbSheets, xlsx: function () { return GM_XLSX.build(wbSheets()); }, companies: coList, activeCompany: coActive, switchCompany: switchCompany, coAdd: coAdd, coRename: coRename, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = usersEnsure().filter(function (x) { return x.name === n; })[0]; if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, phone: u.phone || '' }; return true; } return false; },
     users: usersEnsure, saveUsers: saveUsers, myCompanies: myCompanies, lvl: lvl, meUser: meUser, isOwner: isOwner };
 })();
