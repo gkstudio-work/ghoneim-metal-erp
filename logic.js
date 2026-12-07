@@ -394,7 +394,7 @@ var GM = (function () {
         var it = db.items.find(function (x) { return x.id === k; });
         var onHand = physical(db, k);
         var held = Math.max(0, onHand - freeK);
-        return { error: 'الكمية غير متاحة: ' + (it ? it.name : k) + ' — على المخزن ' + fmt(onHand) + '، محجوز لأوامر بيع مفتوحة ' + fmt(held) + '، المتاح فعلاً ' + fmt(freeK) + '، المطلوب ' + fmt(perItem[k]) };
+        return { error: 'الكمية غير متاحة: ' + (it ? it.name : k) + ' — على المخزن ' + fmt(onHand) + '، محجوز لأوامر بيع تانية ' + fmt(held) + '، المتاح فعلاً ' + fmt(freeK) + '، المطلوب ' + fmt(perItem[k]) };
       }
     }
     var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, lines: need.map(function (n) { return { id: uid('l'), soLineId: n.line.id, itemId: n.line.itemId, qty: n.qty, price: n.line.price, type: n.line.type || '', pieces: n.line.pieces || 0 }; }), status: 'posted' };
