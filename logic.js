@@ -89,6 +89,15 @@ var GM = (function () {
   function docTotal(d) {
     return (d.lines || []).reduce(function (s, l) { return s + (l.qty * l.price); }, 0) + (d.extra || 0);
   }
+  /* المبلغ المتحصّل فعلاً على مستند: التحصيلات/الدفعات غير المعكوسة اللي مرجعها رقمه */
+  function collectedFor(db, d) {
+    if (!d) return 0;
+    var kind = (d.kind === 'payment' || d.kind === 'purchase' || d.kind === 'grn') ? 'payment' : 'receipt';
+    return db.docs.reduce(function (s, x) {
+      if (x.reversed || x.kind !== kind || x.ref !== d.no) return s;
+      return s + docTotal(x);
+    }, 0);
+  }
   function kpis(db, from, to) {
     var inRange = function (d) { return !from || (d.date >= from && d.date <= to); };
     var sales = 0, coll = 0, exp = 0, pay = 0;
@@ -119,6 +128,35 @@ var GM = (function () {
     };
   }
 
+  /* ---------- payment mode & automatic cash posting ---------- */
+  /* defaultPayMode: 'cash' = الفاتورة بتحصّل نفسها على الخزنة | 'credit' = آجل، التحصيل بإيدك
+     autoAccount: الحساب اللي بيتحرك تلقائياً (خزنة أو بنك) */
+  function settingsOf(db) {
+    if (!db.settings) db.settings = {};
+    if (!db.settings.defaultPayMode) db.settings.defaultPayMode = 'cash';
+    if (!db.settings.autoAccount || !(db.accounts || []).some(function (a) { return a.id === db.settings.autoAccount; })) {
+      db.settings.autoAccount = ((db.accounts || [])[0] || {}).id || '';
+    }
+    return db.settings;
+  }
+  function autoDocFor(db, sourceId) {
+    return db.docs.find(function (d) { return d.auto && d.sourceId === sourceId; }) || null;
+  }
+  /* creates the real financial document for a cash invoice / cash goods receipt.
+     credit documents create nothing: the owner records payments himself. */
+  function autoSettle(db, src) {
+    var st = settingsOf(db);
+    if (!src || src.payMode !== 'cash') return null;
+    if (!st.autoAccount) return null;
+    if (autoDocFor(db, src.id)) return null;               // no double posting
+    var amt = docTotal(src);
+    if (!(amt > 0)) return null;
+    var data = { partnerId: src.partnerId, amount: amt, accountId: st.autoAccount, date: src.date, ref: src.no, auto: true, sourceId: src.id };
+    if (src.kind === 'invoice') return addReceipt(db, data);
+    if (src.kind === 'grn') return addPayment(db, data);
+    return null;
+  }
+
   /* ---------- documents ---------- */
   function addMove(db, m) { db.moves.push(Object.assign({ id: uid('m'), date: today() }, m)); }
 
@@ -145,13 +183,13 @@ var GM = (function () {
   }
 
   function createPO(db, data) {
-    var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open' };
+    var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر شراء', d.no); return d;
   }
   function receivePO(db, poId) {
     var po = db.docs.find(function (x) { return x.id === poId; });
     if (!po || po.status !== 'open') return null;
-    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { id: uid('l'), itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), ref: po.no, status: 'posted' };
+    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { id: uid('l'), itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), ref: po.no, status: 'posted', payMode: po.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(grn);
     grn.lines.forEach(function (l) {
       addMove(db, { itemId: l.itemId, whId: 'w1', qty: l.qty, cost: l.price, kind: 'in', docId: grn.id, docNo: grn.no });
@@ -160,10 +198,11 @@ var GM = (function () {
     });
     po.status = 'received'; po.receivedBy = grn.no;
     log(db, 'استلام أمر شراء', po.no + ' → ' + grn.no);
+    grn.autoPayId = (autoSettle(db, grn) || {}).id || '';
     return grn;
   }
   function createSO(db, data) {
-    var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open' };
+    var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر بيع', d.no); return d;
   }
   function deliverSO(db, soId) {
@@ -198,22 +237,25 @@ var GM = (function () {
     if (!dl.length) return { error: 'لازم تسليم أول' };
     var already = db.docs.filter(function (d) { return d.kind === 'invoice' && d.ref === so.no && !d.reversed; });
     if (already.length) return { error: 'الأمر مفوتر بالفعل: ' + already[0].no };
-    var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted',
+    var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted', payMode: so.payMode || settingsOf(db).defaultPayMode,
       lines: dl.map(function (l) { return { id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: l.delivered, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }) };
     db.docs.push(inv);
     if (so.lines.every(function (l) { return (l.delivered || 0) >= l.qty; })) so.status = 'invoiced';
     log(db, 'إصدار فاتورة', so.no + ' → ' + inv.no);
+    inv.autoPayId = (autoSettle(db, inv) || {}).id || '';
     return { ok: inv };
   }
   function addReceipt(db, data) {
     var d = { id: uid('d'), kind: 'receipt', no: nextNo(db, 'RC'), date: data.date || today(), partnerId: data.partnerId, ref: data.ref || '', status: 'posted',
-      lines: [{ qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: Number(data.amount) || 0 }] };
-    db.docs.push(d); log(db, 'تحصيل', d.no + ' ' + money(docTotal(d))); return d;
+      lines: [{ id: uid('l'), qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: Number(data.amount) || 0 }] };
+    if (data.auto) { d.auto = true; d.sourceId = data.sourceId || ''; }
+    db.docs.push(d); log(db, data.auto ? 'تحصيل تلقائي' : 'تحصيل', d.no + ' ' + money(docTotal(d)) + (data.ref ? ' — ' + data.ref : '')); return d;
   }
   function addPayment(db, data) {
     var d = { id: uid('d'), kind: 'payment', no: nextNo(db, 'PY'), date: data.date || today(), partnerId: data.partnerId, ref: data.ref || '', status: 'posted',
-      lines: [{ qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: -(Number(data.amount) || 0) }] };
-    db.docs.push(d); log(db, 'دفعة لمورد', d.no + ' ' + money(docTotal(d))); return d;
+      lines: [{ id: uid('l'), qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: -(Number(data.amount) || 0) }] };
+    if (data.auto) { d.auto = true; d.sourceId = data.sourceId || ''; }
+    db.docs.push(d); log(db, data.auto ? 'دفعة تلقائية' : 'دفعة لمورد', d.no + ' ' + money(docTotal(d)) + (data.ref ? ' — ' + data.ref : '')); return d;
   }
   function addExpense(db, data) {
     var d = { id: uid('d'), kind: 'expense', no: nextNo(db, 'EX'), date: data.date || today(), note: data.note || '', status: 'posted',
@@ -236,6 +278,17 @@ var GM = (function () {
     if (d.kind === 'delivery' && d.ref) {
       var so = db.docs.find(function (x) { return x.no === d.ref; });
       if (so) { d.lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) > 0; }); if (sl) sl.delivered = Math.max(0, (sl.delivered || 0) - l.qty); }); so.status = 'open'; }
+    }
+    // المستند المالي التلقائي بتاعه بيتعكس معاه، عشان مايفضلش رصيد وهمي
+    db.docs.forEach(function (x) {
+      if (x.auto && x.sourceId === d.id && !x.reversed) {
+        x.reversed = true; x.reversedAt = new Date().toISOString(); x.reason = 'عكس تلقائي مع ' + d.no;
+        log(db, 'عكس تلقائي', x.no + ' مع ' + d.no);
+      }
+    });
+    if (d.kind === 'invoice' && d.ref) {
+      var so0 = db.docs.find(function (x) { return x.no === d.ref; });
+      if (so0) so0.status = so0.lines.every(function (l) { return (l.delivered || 0) >= l.qty; }) ? 'delivered' : 'open';
     }
     if (d.kind === 'production') d.status = 'open';
     if (d.kind === 'grn' && d.ref) {
@@ -337,7 +390,8 @@ var GM = (function () {
     addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, reverseDoc: reverseDoc, addMove: addMove,
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
-    createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn
+    createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
+    settingsOf: settingsOf, autoSettle: autoSettle, autoDocFor: autoDocFor, collectedFor: collectedFor
   };
 })();
 if (typeof module !== 'undefined') module.exports = GM;

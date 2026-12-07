@@ -289,6 +289,15 @@ var GM = (function () {
   function docTotal(d) {
     return (d.lines || []).reduce(function (s, l) { return s + (l.qty * l.price); }, 0) + (d.extra || 0);
   }
+  /* المبلغ المتحصّل فعلاً على مستند: التحصيلات/الدفعات غير المعكوسة اللي مرجعها رقمه */
+  function collectedFor(db, d) {
+    if (!d) return 0;
+    var kind = (d.kind === 'payment' || d.kind === 'purchase' || d.kind === 'grn') ? 'payment' : 'receipt';
+    return db.docs.reduce(function (s, x) {
+      if (x.reversed || x.kind !== kind || x.ref !== d.no) return s;
+      return s + docTotal(x);
+    }, 0);
+  }
   function kpis(db, from, to) {
     var inRange = function (d) { return !from || (d.date >= from && d.date <= to); };
     var sales = 0, coll = 0, exp = 0, pay = 0;
@@ -319,6 +328,35 @@ var GM = (function () {
     };
   }
 
+  /* ---------- payment mode & automatic cash posting ---------- */
+  /* defaultPayMode: 'cash' = الفاتورة بتحصّل نفسها على الخزنة | 'credit' = آجل، التحصيل بإيدك
+     autoAccount: الحساب اللي بيتحرك تلقائياً (خزنة أو بنك) */
+  function settingsOf(db) {
+    if (!db.settings) db.settings = {};
+    if (!db.settings.defaultPayMode) db.settings.defaultPayMode = 'cash';
+    if (!db.settings.autoAccount || !(db.accounts || []).some(function (a) { return a.id === db.settings.autoAccount; })) {
+      db.settings.autoAccount = ((db.accounts || [])[0] || {}).id || '';
+    }
+    return db.settings;
+  }
+  function autoDocFor(db, sourceId) {
+    return db.docs.find(function (d) { return d.auto && d.sourceId === sourceId; }) || null;
+  }
+  /* creates the real financial document for a cash invoice / cash goods receipt.
+     credit documents create nothing: the owner records payments himself. */
+  function autoSettle(db, src) {
+    var st = settingsOf(db);
+    if (!src || src.payMode !== 'cash') return null;
+    if (!st.autoAccount) return null;
+    if (autoDocFor(db, src.id)) return null;               // no double posting
+    var amt = docTotal(src);
+    if (!(amt > 0)) return null;
+    var data = { partnerId: src.partnerId, amount: amt, accountId: st.autoAccount, date: src.date, ref: src.no, auto: true, sourceId: src.id };
+    if (src.kind === 'invoice') return addReceipt(db, data);
+    if (src.kind === 'grn') return addPayment(db, data);
+    return null;
+  }
+
   /* ---------- documents ---------- */
   function addMove(db, m) { db.moves.push(Object.assign({ id: uid('m'), date: today() }, m)); }
 
@@ -345,13 +383,13 @@ var GM = (function () {
   }
 
   function createPO(db, data) {
-    var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open' };
+    var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر شراء', d.no); return d;
   }
   function receivePO(db, poId) {
     var po = db.docs.find(function (x) { return x.id === poId; });
     if (!po || po.status !== 'open') return null;
-    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { id: uid('l'), itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), ref: po.no, status: 'posted' };
+    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { id: uid('l'), itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), ref: po.no, status: 'posted', payMode: po.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(grn);
     grn.lines.forEach(function (l) {
       addMove(db, { itemId: l.itemId, whId: 'w1', qty: l.qty, cost: l.price, kind: 'in', docId: grn.id, docNo: grn.no });
@@ -360,10 +398,11 @@ var GM = (function () {
     });
     po.status = 'received'; po.receivedBy = grn.no;
     log(db, 'استلام أمر شراء', po.no + ' → ' + grn.no);
+    grn.autoPayId = (autoSettle(db, grn) || {}).id || '';
     return grn;
   }
   function createSO(db, data) {
-    var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open' };
+    var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر بيع', d.no); return d;
   }
   function deliverSO(db, soId) {
@@ -398,22 +437,25 @@ var GM = (function () {
     if (!dl.length) return { error: 'لازم تسليم أول' };
     var already = db.docs.filter(function (d) { return d.kind === 'invoice' && d.ref === so.no && !d.reversed; });
     if (already.length) return { error: 'الأمر مفوتر بالفعل: ' + already[0].no };
-    var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted',
+    var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted', payMode: so.payMode || settingsOf(db).defaultPayMode,
       lines: dl.map(function (l) { return { id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: l.delivered, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }) };
     db.docs.push(inv);
     if (so.lines.every(function (l) { return (l.delivered || 0) >= l.qty; })) so.status = 'invoiced';
     log(db, 'إصدار فاتورة', so.no + ' → ' + inv.no);
+    inv.autoPayId = (autoSettle(db, inv) || {}).id || '';
     return { ok: inv };
   }
   function addReceipt(db, data) {
     var d = { id: uid('d'), kind: 'receipt', no: nextNo(db, 'RC'), date: data.date || today(), partnerId: data.partnerId, ref: data.ref || '', status: 'posted',
-      lines: [{ qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: Number(data.amount) || 0 }] };
-    db.docs.push(d); log(db, 'تحصيل', d.no + ' ' + money(docTotal(d))); return d;
+      lines: [{ id: uid('l'), qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: Number(data.amount) || 0 }] };
+    if (data.auto) { d.auto = true; d.sourceId = data.sourceId || ''; }
+    db.docs.push(d); log(db, data.auto ? 'تحصيل تلقائي' : 'تحصيل', d.no + ' ' + money(docTotal(d)) + (data.ref ? ' — ' + data.ref : '')); return d;
   }
   function addPayment(db, data) {
     var d = { id: uid('d'), kind: 'payment', no: nextNo(db, 'PY'), date: data.date || today(), partnerId: data.partnerId, ref: data.ref || '', status: 'posted',
-      lines: [{ qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: -(Number(data.amount) || 0) }] };
-    db.docs.push(d); log(db, 'دفعة لمورد', d.no + ' ' + money(docTotal(d))); return d;
+      lines: [{ id: uid('l'), qty: 1, price: Number(data.amount) || 0 }], pay: [{ accountId: data.accountId, amount: -(Number(data.amount) || 0) }] };
+    if (data.auto) { d.auto = true; d.sourceId = data.sourceId || ''; }
+    db.docs.push(d); log(db, data.auto ? 'دفعة تلقائية' : 'دفعة لمورد', d.no + ' ' + money(docTotal(d)) + (data.ref ? ' — ' + data.ref : '')); return d;
   }
   function addExpense(db, data) {
     var d = { id: uid('d'), kind: 'expense', no: nextNo(db, 'EX'), date: data.date || today(), note: data.note || '', status: 'posted',
@@ -436,6 +478,17 @@ var GM = (function () {
     if (d.kind === 'delivery' && d.ref) {
       var so = db.docs.find(function (x) { return x.no === d.ref; });
       if (so) { d.lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) > 0; }); if (sl) sl.delivered = Math.max(0, (sl.delivered || 0) - l.qty); }); so.status = 'open'; }
+    }
+    // المستند المالي التلقائي بتاعه بيتعكس معاه، عشان مايفضلش رصيد وهمي
+    db.docs.forEach(function (x) {
+      if (x.auto && x.sourceId === d.id && !x.reversed) {
+        x.reversed = true; x.reversedAt = new Date().toISOString(); x.reason = 'عكس تلقائي مع ' + d.no;
+        log(db, 'عكس تلقائي', x.no + ' مع ' + d.no);
+      }
+    });
+    if (d.kind === 'invoice' && d.ref) {
+      var so0 = db.docs.find(function (x) { return x.no === d.ref; });
+      if (so0) so0.status = so0.lines.every(function (l) { return (l.delivered || 0) >= l.qty; }) ? 'delivered' : 'open';
     }
     if (d.kind === 'production') d.status = 'open';
     if (d.kind === 'grn' && d.ref) {
@@ -537,7 +590,8 @@ var GM = (function () {
     addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, reverseDoc: reverseDoc, addMove: addMove,
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
-    createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn
+    createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
+    settingsOf: settingsOf, autoSettle: autoSettle, autoDocFor: autoDocFor, collectedFor: collectedFor
   };
 })();
 if (typeof module !== 'undefined') module.exports = GM;
@@ -814,6 +868,13 @@ if (typeof module !== 'undefined') module.exports = GM;
     var html = '<label class="fld"><span>' + (partnerKind === 'supplier' ? 'المورد' : 'العميل') + '</span><select id="dPartner">' +
       opts.map(function (o) { return '<option value="' + o.value + '"' + (existing && existing.partnerId === o.value ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select></label>' +
       '<label class="fld"><span>التاريخ</span><input id="dDate" type="date" value="' + (existing ? existing.date : GM.today()) + '"></label>' +
+      ((kind === 'purchase' || kind === 'sale')
+        ? '<label class="fld"><span>الدفع</span><select id="dPay">' +
+          [['cash', 'نقدي — يتحصّل تلقائي على الخزنة'], ['credit', 'آجل / دفعات — أسجّل التحصيل بإيدي']].map(function (o) {
+            var cur = existing ? (existing.payMode || 'cash') : GM.settingsOf(db).defaultPayMode;
+            return '<option value="' + o[0] + '"' + (cur === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+          }).join('') + '</select></label>'
+        : '') +
       '<div class="lines" id="dLines"></div>' +
       '<button class="btn ghost sm" id="dAdd">+ سطر</button>' +
       '<div class="tot">الإجمالي: <b id="dTotal">0</b></div>';
@@ -859,8 +920,10 @@ if (typeof module !== 'undefined') module.exports = GM;
       });
       if (!keep.length) { toast('أضف كمية', true); return; }
       var data = { partnerId: $('#dPartner').value, date: $('#dDate').value || GM.today(), lines: keep };
+      if ($('#dPay')) data.payMode = $('#dPay').value;
       if (existing) {
         existing.partnerId = data.partnerId; existing.date = data.date; existing.lines = data.lines;
+        if (data.payMode) existing.payMode = data.payMode;
         GM.log(db, 'تعديل مستند', existing.no);
         save(); closeModal(); render(); toast('تم تعديل ' + existing.no);
         return;
@@ -1032,6 +1095,7 @@ if (typeof module !== 'undefined') module.exports = GM;
       '<button class="btn danger" data-act="wipe">مسح كل البيانات</button></div>' +
       '<label class="fld"><span>تاريخ بداية النظام</span><input id="startDate" type="date" value="' + db.meta.startDate + '"><button class="btn sm" id="saveStart">حفظ</button></label>' +
       '</div>' +
+      payCard() +
       cloudCard() +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
       db.whs.map(function (w) {
@@ -1039,6 +1103,22 @@ if (typeof module !== 'undefined') module.exports = GM;
         return '<tr><td>' + esc(w.name) + '</td><td>' + GM.fmt(v) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   };
+  function payCard() {
+    var st = GM.settingsOf(db);
+    return '<div class="card"><div class="card-h"><h3>الدفع التلقائي على الخزنة</h3></div>' +
+      '<div style="padding:0 16px 8px">' +
+      '<p class="muted">كل أمر بيع أو شراء بتختار فيه: <b>نقدي</b> (الفاتورة بتتحصّل لوحدها على الخزنة) أو <b>آجل / دفعات</b> (إنت بتسجل التحصيل والدفعات بإيدك، جزئي أو كامل). الافتراضي هنا بيتطبق على الأوامر الجديدة، وتقدر تغيّره في كل مستند.</p>' +
+      '<label class="fld"><span>الافتراضي للمستندات الجديدة</span><select id="pmDefault">' +
+      [['cash', 'نقدي — يتحصّل تلقائي'], ['credit', 'آجل / دفعات — تسجيل يدوي']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (st.defaultPayMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="fld"><span>الحساب اللي بيتحرك تلقائي</span><select id="pmAcc">' +
+      db.accounts.map(function (a) { return '<option value="' + a.id + '"' + (st.autoAccount === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') +
+      '</select></label>' +
+      '<p class="muted" style="color:#b26a00">تنبيه: في وضع «نقدي» الخزنة هتوريك فلوس اتعملت فواتيرها ولسه ما استلمتهاش فعلاً، ومستحقات العملاء والموردين هتنزل للناقص. لو عايز تشوف اللي لسه متحصّلش، اختار «آجل» في المستند.</p>' +
+      '<div class="qa" style="padding:8px 0 12px"><button class="btn primary sm" id="pmSave">حفظ</button></div>' +
+      '</div></div>';
+  }
   R.audit = function () {
     return '<div class="page-head"><div><h1>السجل</h1></div></div><div class="card">' +
       (db.audit.length ? '<table class="tbl"><thead><tr><th>الوقت</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
@@ -1054,11 +1134,16 @@ if (typeof module !== 'undefined') module.exports = GM;
     var lines = (d.lines || []).map(function (l) {
       return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.price)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.qty * l.price)) + '</td></tr>';
     }).join('');
-    var body = '<div class="doc-meta"><div><span>النوع</span><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</b></div><div><span>التاريخ</span><b>' + d.date + '</b></div>' +
+    var collected = GM.collectedFor(db, d);
+    var payLine = (d.kind === 'invoice' || d.kind === 'grn' || d.kind === 'sale' || d.kind === 'purchase')
+      ? '<div><span>الدفع</span><b>' + (d.payMode === 'credit' ? 'آجل / دفعات' : 'نقدي') + '</b></div>' : '';
+    var body = '<div class="doc-meta"><div><span>النوع</span><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</b></div><div><span>التاريخ</span><b>' + d.date + '</b></div>' + payLine +
       '<div><span>الطرف</span><b>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div>' +
       (d.ref ? '<div><span>مرجع</span><b class="mono">' + esc(d.ref) + '</b></div>' : '') + '</div>' +
       '<table class="tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + lines + '</tbody></table>' +
       '<div class="tot">الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
+      (d.kind === 'invoice' && !hidePrices() ? '<p class="muted">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></p>' : '') +
+      (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
     var foot = '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +
       (docEditable(d) ? '<button class="btn" id="dEdit">تعديل</button><button class="btn danger" id="dDel">حذف</button>' : '') +
@@ -1429,7 +1514,7 @@ if (typeof module !== 'undefined') module.exports = GM;
     }
     if (t.dataset.collect) {
       var d = db.docs.find(function (x) { return x.id === t.dataset.collect; });
-      collectForm(d.partnerId, GM.docTotal(d));
+      collectForm(d.partnerId, Math.max(0, GM.docTotal(d) - GM.collectedFor(db, d)), d.no);
       return;
     }
     var a = t.dataset.act;
@@ -1525,6 +1610,13 @@ if (typeof module !== 'undefined') module.exports = GM;
   });
   document.addEventListener('click', function (e) {
     if (e.target.id === 'saveStart') { db.meta.startDate = $('#startDate').value || GM.today(); save(); toast('تم الحفظ'); render(); }
+    if (e.target.id === 'pmSave') {
+      var st = GM.settingsOf(db);
+      st.defaultPayMode = $('#pmDefault').value;
+      st.autoAccount = $('#pmAcc').value;
+      GM.log(db, 'إعداد الدفع', (st.defaultPayMode === 'cash' ? 'نقدي' : 'آجل') + ' — ' + (acc(st.autoAccount).name || ''));
+      save(); toast('تم الحفظ'); render();
+    }
   });
 
   document.addEventListener('click', async function (e) {
@@ -1566,14 +1658,14 @@ if (typeof module !== 'undefined') module.exports = GM;
       save(); render(); toast('تم الحفظ');
     });
   }
-  function collectForm(partnerId, suggested) {
+  function collectForm(partnerId, suggested, ref) {
     if (!db.partners.some(function (p) { return p.kind === 'customer'; })) return toast('أضف عميل أول', true);
     formModal('تحصيل من عميل', [
       { name: 'partnerId', label: 'العميل', type: 'select', options: custOptions(), value: partnerId || custOptions()[0].value },
       { name: 'amount', label: 'المبلغ', type: 'number', step: '0.01', value: suggested || '' },
       { name: 'accountId', label: 'يُودع في', type: 'select', options: accOptions() },
       { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() },
-      { name: 'ref', label: 'مرجع / ملاحظة' }
+      { name: 'ref', label: 'مرجع / ملاحظة', value: ref || '' }
     ], 'تسجيل', function (d) {
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       act(function () { return GM.addReceipt(db, d); }); toast('تم تسجيل التحصيل');

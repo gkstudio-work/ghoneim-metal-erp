@@ -269,6 +269,13 @@
     var html = '<label class="fld"><span>' + (partnerKind === 'supplier' ? 'المورد' : 'العميل') + '</span><select id="dPartner">' +
       opts.map(function (o) { return '<option value="' + o.value + '"' + (existing && existing.partnerId === o.value ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select></label>' +
       '<label class="fld"><span>التاريخ</span><input id="dDate" type="date" value="' + (existing ? existing.date : GM.today()) + '"></label>' +
+      ((kind === 'purchase' || kind === 'sale')
+        ? '<label class="fld"><span>الدفع</span><select id="dPay">' +
+          [['cash', 'نقدي — يتحصّل تلقائي على الخزنة'], ['credit', 'آجل / دفعات — أسجّل التحصيل بإيدي']].map(function (o) {
+            var cur = existing ? (existing.payMode || 'cash') : GM.settingsOf(db).defaultPayMode;
+            return '<option value="' + o[0] + '"' + (cur === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+          }).join('') + '</select></label>'
+        : '') +
       '<div class="lines" id="dLines"></div>' +
       '<button class="btn ghost sm" id="dAdd">+ سطر</button>' +
       '<div class="tot">الإجمالي: <b id="dTotal">0</b></div>';
@@ -314,8 +321,10 @@
       });
       if (!keep.length) { toast('أضف كمية', true); return; }
       var data = { partnerId: $('#dPartner').value, date: $('#dDate').value || GM.today(), lines: keep };
+      if ($('#dPay')) data.payMode = $('#dPay').value;
       if (existing) {
         existing.partnerId = data.partnerId; existing.date = data.date; existing.lines = data.lines;
+        if (data.payMode) existing.payMode = data.payMode;
         GM.log(db, 'تعديل مستند', existing.no);
         save(); closeModal(); render(); toast('تم تعديل ' + existing.no);
         return;
@@ -487,6 +496,7 @@
       '<button class="btn danger" data-act="wipe">مسح كل البيانات</button></div>' +
       '<label class="fld"><span>تاريخ بداية النظام</span><input id="startDate" type="date" value="' + db.meta.startDate + '"><button class="btn sm" id="saveStart">حفظ</button></label>' +
       '</div>' +
+      payCard() +
       cloudCard() +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
       db.whs.map(function (w) {
@@ -494,6 +504,22 @@
         return '<tr><td>' + esc(w.name) + '</td><td>' + GM.fmt(v) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   };
+  function payCard() {
+    var st = GM.settingsOf(db);
+    return '<div class="card"><div class="card-h"><h3>الدفع التلقائي على الخزنة</h3></div>' +
+      '<div style="padding:0 16px 8px">' +
+      '<p class="muted">كل أمر بيع أو شراء بتختار فيه: <b>نقدي</b> (الفاتورة بتتحصّل لوحدها على الخزنة) أو <b>آجل / دفعات</b> (إنت بتسجل التحصيل والدفعات بإيدك، جزئي أو كامل). الافتراضي هنا بيتطبق على الأوامر الجديدة، وتقدر تغيّره في كل مستند.</p>' +
+      '<label class="fld"><span>الافتراضي للمستندات الجديدة</span><select id="pmDefault">' +
+      [['cash', 'نقدي — يتحصّل تلقائي'], ['credit', 'آجل / دفعات — تسجيل يدوي']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (st.defaultPayMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="fld"><span>الحساب اللي بيتحرك تلقائي</span><select id="pmAcc">' +
+      db.accounts.map(function (a) { return '<option value="' + a.id + '"' + (st.autoAccount === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') +
+      '</select></label>' +
+      '<p class="muted" style="color:#b26a00">تنبيه: في وضع «نقدي» الخزنة هتوريك فلوس اتعملت فواتيرها ولسه ما استلمتهاش فعلاً، ومستحقات العملاء والموردين هتنزل للناقص. لو عايز تشوف اللي لسه متحصّلش، اختار «آجل» في المستند.</p>' +
+      '<div class="qa" style="padding:8px 0 12px"><button class="btn primary sm" id="pmSave">حفظ</button></div>' +
+      '</div></div>';
+  }
   R.audit = function () {
     return '<div class="page-head"><div><h1>السجل</h1></div></div><div class="card">' +
       (db.audit.length ? '<table class="tbl"><thead><tr><th>الوقت</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
@@ -509,11 +535,16 @@
     var lines = (d.lines || []).map(function (l) {
       return '<tr><td>' + esc(item(l.itemId).name) + '</td><td>' + (l.type ? esc(l.type) : '—') + '</td><td>' + GM.fmt(l.qty) + '</td><td>' + (l.pieces ? GM.fmt(l.pieces) : '—') + '</td><td>' + (hpV ? '•••' : GM.fmt(l.price)) + '</td><td>' + (hpV ? '•••' : GM.fmt(l.qty * l.price)) + '</td></tr>';
     }).join('');
-    var body = '<div class="doc-meta"><div><span>النوع</span><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</b></div><div><span>التاريخ</span><b>' + d.date + '</b></div>' +
+    var collected = GM.collectedFor(db, d);
+    var payLine = (d.kind === 'invoice' || d.kind === 'grn' || d.kind === 'sale' || d.kind === 'purchase')
+      ? '<div><span>الدفع</span><b>' + (d.payMode === 'credit' ? 'آجل / دفعات' : 'نقدي') + '</b></div>' : '';
+    var body = '<div class="doc-meta"><div><span>النوع</span><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</b></div><div><span>التاريخ</span><b>' + d.date + '</b></div>' + payLine +
       '<div><span>الطرف</span><b>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div>' +
       (d.ref ? '<div><span>مرجع</span><b class="mono">' + esc(d.ref) + '</b></div>' : '') + '</div>' +
       '<table class="tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + lines + '</tbody></table>' +
       '<div class="tot">الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
+      (d.kind === 'invoice' && !hidePrices() ? '<p class="muted">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></p>' : '') +
+      (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
     var foot = '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +
       (docEditable(d) ? '<button class="btn" id="dEdit">تعديل</button><button class="btn danger" id="dDel">حذف</button>' : '') +
@@ -884,7 +915,7 @@
     }
     if (t.dataset.collect) {
       var d = db.docs.find(function (x) { return x.id === t.dataset.collect; });
-      collectForm(d.partnerId, GM.docTotal(d));
+      collectForm(d.partnerId, Math.max(0, GM.docTotal(d) - GM.collectedFor(db, d)), d.no);
       return;
     }
     var a = t.dataset.act;
@@ -980,6 +1011,13 @@
   });
   document.addEventListener('click', function (e) {
     if (e.target.id === 'saveStart') { db.meta.startDate = $('#startDate').value || GM.today(); save(); toast('تم الحفظ'); render(); }
+    if (e.target.id === 'pmSave') {
+      var st = GM.settingsOf(db);
+      st.defaultPayMode = $('#pmDefault').value;
+      st.autoAccount = $('#pmAcc').value;
+      GM.log(db, 'إعداد الدفع', (st.defaultPayMode === 'cash' ? 'نقدي' : 'آجل') + ' — ' + (acc(st.autoAccount).name || ''));
+      save(); toast('تم الحفظ'); render();
+    }
   });
 
   document.addEventListener('click', async function (e) {
@@ -1021,14 +1059,14 @@
       save(); render(); toast('تم الحفظ');
     });
   }
-  function collectForm(partnerId, suggested) {
+  function collectForm(partnerId, suggested, ref) {
     if (!db.partners.some(function (p) { return p.kind === 'customer'; })) return toast('أضف عميل أول', true);
     formModal('تحصيل من عميل', [
       { name: 'partnerId', label: 'العميل', type: 'select', options: custOptions(), value: partnerId || custOptions()[0].value },
       { name: 'amount', label: 'المبلغ', type: 'number', step: '0.01', value: suggested || '' },
       { name: 'accountId', label: 'يُودع في', type: 'select', options: accOptions() },
       { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() },
-      { name: 'ref', label: 'مرجع / ملاحظة' }
+      { name: 'ref', label: 'مرجع / ملاحظة', value: ref || '' }
     ], 'تسجيل', function (d) {
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       act(function () { return GM.addReceipt(db, d); }); toast('تم تسجيل التحصيل');
