@@ -3711,7 +3711,7 @@ var GM_XLSX = (function () {
       (hp ? '' : '<div class="lvl-box" style="margin-top:8px"><b>أنواع أو مقاسات بسعر مختلف (لو الصنف ليه)</b>' +
         '<div id="itTypes"></div><button class="btn ghost sm" id="itTypeAdd" style="margin-top:8px">+ نوع</button>' +
         '<p class="muted" style="font-size:11px;margin:8px 0 0">أسماء وأسعار بس — المخزون بيفضل رقم واحد للصنف.</p></div>') + settingsBox + peopleBox;
-    openModal(id ? 'تعديل صنف' : 'صنف جديد', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="itSave">حفظ</button>', true);
+    openModal(id ? 'تعديل صنف' : 'صنف جديد', html, '<button class="btn ghost" data-close>إلغاء</button>' + (id ? '<button class="btn danger" id="itDel">حذف الصنف</button>' : '') + '<button class="btn primary" id="itSave">حفظ</button>', true);
     function drawTypes() {
       var box = $('#itTypes'); if (!box) return;
       box.innerHTML = '';
@@ -3765,6 +3765,17 @@ var GM_XLSX = (function () {
       });
     }
     drawPeople();
+    var delBtn = $('#itDel');
+    if (delBtn) delBtn.onclick = function () {
+      var used = (db.moves || []).some(function (m) { return m.itemId === it.id; }) ||
+        (db.docs || []).some(function (d) { return (d.lines || []).some(function (l) { return l.itemId === it.id; }); }) ||
+        (db.items || []).some(function (x) { return (x.recipe || []).some(function (r) { return r.itemId === it.id; }); });
+      if (used) return toast('الصنف ده عليه حركة أو داخل في طقم — مش بينفع يتمسح، عشان المستندات القديمة تفضل صح', true);
+      confirmBox('حذف ' + it.name, 'الصنف هيتشال من القائمة نهائي. مفيش عليه أي حركة مخزون ولا مستندات، فمش هيأثر على أي رصيد.', 'حذف', function () {
+        db.items = db.items.filter(function (x) { return x.id !== it.id; });
+        GM.log(db, 'حذف صنف', it.name); save(); closeModal(); render(); toast('اتمسح ' + it.name);
+      }, true);
+    };
     if ($('#itVendAdd')) $('#itVendAdd').onclick = function () { vendors.push({ partnerId: '', price: 0 }); drawPeople(); };
     if ($('#itCustAdd')) $('#itCustAdd').onclick = function () { custs.push({ partnerId: '', price: 0 }); drawPeople(); };
     $('#itSave').onclick = function () {
@@ -3904,8 +3915,8 @@ var GM_XLSX = (function () {
 
   function seedDemo() {
     db = GM.emptyDB();
-    db.items.push({ id: 'i1', code: 'SB-200', name: 'جانبي 200', unit: 'قطعة', price: 300, min: 20, cost: 0 });
-    db.items.push({ id: 'i2', code: 'MD-150', name: 'وسط 150', unit: 'قطعة', price: 250, min: 20, cost: 0 });
+    db.items.push({ id: 'i1', code: 'DEMO-1', name: 'منتج تجريبي ١', unit: 'قطعة', price: 300, min: 20, cost: 0 });
+    db.items.push({ id: 'i2', code: 'DEMO-2', name: 'منتج تجريبي ٢', unit: 'قطعة', price: 250, min: 20, cost: 0 });
     db.partners.push({ id: 'p1', kind: 'supplier', name: 'مورد تجريبي', phone: '' });
     db.partners.push({ id: 'p2', kind: 'customer', name: 'عميل تجريبي', phone: '' });
     var po = GM.createPO(db, { partnerId: 'p1', lines: [{ itemId: 'i1', qty: 200, price: 100 }, { itemId: 'i2', qty: 150, price: 90 }] });
