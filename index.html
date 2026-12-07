@@ -5095,25 +5095,136 @@ var QUOTES = (function () {
   function itemOf(book, id) {
     return ((book && book.items) || []).filter(function (i) { return i.id === id; })[0] || null;
   }
-  function findQuote(book, id) {
-    return ((book && book.quotes) || []).filter(function (q) { return q.id === id; })[0] || null;
-  }
-  function findByNo(book, no) {
-    return ((book && book.quotes) || []).filter(function (q) { return q.no === no; })[0] || null;
-  }
+  /* ---------- التخزين: عرض السعر مستند في db.docs بـ kind='quotation' ----------
+     ليه مستندات مش مصفوفة لوحدها: المزامنة (sync.js) بتزامن جدول documents بس،
+     والشاشات (كل المستندات، الطباعة، تصدير Excel، الصلاحيات) كلها ماشية على db.docs.
+     الطبقة دي بتحوّل بين شكل المستند المخزّن وشكل العرض اللي الدوال بتشتغل عليه،
+     فالـAPI بره مايتغيّرش، والداتا بتفضل في نفس الجداول اللي بتتزامن. */
+  function isQuoteDoc(d) { return !!d && d.kind === 'quotation'; }
+  function quoteDocs(book) { return ((book && book.docs) || []).filter(isQuoteDoc); }
+  function docOf(book, id) { return quoteDocs(book).filter(function (d) { return d.id === id; })[0] || null; }
+  function docByNo(book, no) { return quoteDocs(book).filter(function (d) { return d.no === no; })[0] || null; }
   function label(s) { return STATUS_AR[s] || s || '؟'; }
 
-  /* نسخة جديدة من الدفتر فيها مكان العروض — الدفتر اللي بيدخل مابيتغيّرش */
+  /* حالة المستند المخزّن → حالة العرض. العروض القديمة (logic.js) كانت open / closed */
+  function statusIn(s) {
+    if (s === 'open') return STATUS.draft;
+    if (s === 'closed') return STATUS.converted;
+    return STATUS[s] ? s : STATUS.draft;
+  }
+  /* التحويلات: التفاصيل في conversions، وأرقام أوامر البيع في convertedTo كنص
+     (شاشات المستندات القديمة بتقرا convertedTo كنص، فبنخليه نص) */
+  function conversionsOf(d) {
+    if (d.conversions instanceof Array && d.conversions.length) return d.conversions.map(clone);
+    var s = String(d.convertedTo == null ? '' : d.convertedTo).trim();
+    if (!s) return [];
+    return s.split(/[،,]/).map(function (x) { return x.trim(); }).filter(Boolean).map(function (no) {
+      return { soId: '', soNo: no, date: d.date || '', amount: 0, lines: [] };
+    });
+  }
+  /* مستند مخزّن → عرض بالشكل اللي الدوال بتشتغل عليه */
+  function fromDoc(book, d) {
+    if (!d) return null;
+    var q = clone(d);
+    q.status = statusIn(d.status);
+    q.validDays = (d.validDays == null || d.validDays === '') ? null : num(d.validDays);
+    q.expiryDate = d.expiryDate || '';
+    q.currency = d.currency || currencyOf(book);
+    q.note = d.note || '';
+    q.terms = d.terms || '';
+    q.convertedTo = conversionsOf(d);
+    q.lines = (d.lines || []).map(function (l) {
+      var conv = (l.converted == null) ? (q.status === STATUS.converted ? num(l.qty) : 0) : num(l.converted);
+      return {
+        id: l.id || GMlib.uid('l'), itemId: l.itemId,
+        itemName: l.itemName || (itemOf(book, l.itemId) || {}).name || '',
+        type: l.type || '', unitName: l.unitName || '', factor: num(l.factor) || 1,
+        qty: num(l.qty), price: num(l.price),
+        discountType: l.discountType === 'amount' ? 'amount' : 'percent', discount: num(l.discount),
+        taxRate: l.taxRate == null ? null : num(l.taxRate),
+        note: l.note || '', converted: conv
+      };
+    });
+    return q;
+  }
+  function quoteOf(book, id) { return fromDoc(book, docOf(book, id)); }
+  function quoteByNoObj(book, no) { return fromDoc(book, docByNo(book, no)); }
+
+  /* إجماليات العرض — مصدر الحساب الوحيد */
+  function computeTotals(book, q) {
+    var t = { subtotal: 0, discount: 0, net: 0, tax: 0, total: 0, convertedTotal: 0, remainingTotal: 0 };
+    (q.lines || []).forEach(function (l) {
+      var m = lineMath(book || {}, l);
+      t.subtotal = r2(t.subtotal + m.gross);
+      t.discount = r2(t.discount + m.discountAmt);
+      t.net = r2(t.net + m.net);
+      t.tax = r2(t.tax + m.taxAmt);
+      t.total = r2(t.total + m.total);
+      t.convertedTotal = r2(t.convertedTotal + num(l.converted) * num(l.price));
+      t.remainingTotal = r2(t.remainingTotal + remainingOf(q, l) * num(l.price));
+    });
+    return t;
+  }
+  /* عرض → حقول المستند المخزّن. extra = سالب الخصم عشان GM.docTotal
+     (اللي الطباعة والتصدير والشاشات بتستخدمها) تطلع نفس إجمالي العرض بالظبط. */
+  function toDocFields(book, q, d) {
+    var t = computeTotals(book, q);
+    var gross = r2((q.lines || []).reduce(function (s, l) { return s + num(l.qty) * num(l.price); }, 0));
+    /* كل حقول العرض بتتنقل للمستند زي ما هي (تواريخ الإرسال والقبول والرفض والملاحظات...)،
+       وبعدها الحقول المحسوبة بتتكتب بالقيم المضبوطة */
+    var src = clone(q) || {};
+    Object.keys(src).forEach(function (k) { if (k !== 'lines') d[k] = src[k]; });
+    d.id = q.id; d.kind = 'quotation'; d.no = q.no;
+    d.date = q.date; d.partnerId = q.partnerId;
+    d.partnerName = q.partnerName || (partnerOf(book, q.partnerId) || {}).name || '';
+    d.validDays = q.validDays == null ? null : q.validDays;
+    d.expiryDate = q.expiryDate || '';
+    d.currency = q.currency || currencyOf(book);
+    d.note = q.note || ''; d.terms = q.terms || '';
+    d.status = q.status;
+    d.conversions = (q.convertedTo || []).map(clone);
+    d.convertedTo = d.conversions.map(function (c) { return c.soNo; }).filter(Boolean).join('، ');
+    d.lines = (q.lines || []).map(function (l) {
+      var m = lineMath(book, l);
+      return {
+        id: l.id, itemId: l.itemId, itemName: l.itemName || '', type: l.type || '',
+        unitName: l.unitName || '', factor: num(l.factor) || 1,
+        qty: num(l.qty), price: num(l.price),
+        discountType: m.discountType, discount: m.discount, discountAmt: m.discountAmt,
+        net: m.net, taxRate: m.taxRate, taxAmt: m.taxAmt, total: m.total,
+        note: l.note || '', converted: num(l.converted)
+      };
+    });
+    d.extra = r2(t.net - gross);
+    d.netAmt = t.net;
+    d.taxAmt = t.tax;
+    d.createdAt = q.createdAt || nowISO();
+    d.updatedAt = q.updatedAt || nowISO();
+    d.history = q.history || [];
+    return d;
+  }
+  function applyQuote(nb, q) {
+    var d = docOf(nb, q.id);
+    if (!d) return null;
+    toDocFields(nb, q, d);
+    return fromDoc(nb, d);
+  }
+  function newDoc(nb, q) {
+    var d = toDocFields(nb, q, {});
+    nb.docs.push(d);
+    return fromDoc(nb, d);
+  }
+
+  /* نسخة جديدة من الدفتر — الدفتر اللي بيدخل مابيتغيّرش */
   function bookWithQuotes(book) {
     var nb = clone(book) || GMlib.emptyDB();
-    if (!(nb.quotes instanceof Array)) nb.quotes = [];
+    if (!(nb.docs instanceof Array)) nb.docs = [];
     if (!nb.seq) nb.seq = {};
     if (!(nb.seq.QT >= 0)) nb.seq.QT = 0;
     return nb;
   }
   function emptyBook(startDate) {
     var nb = GMlib.emptyDB(startDate);
-    nb.quotes = [];
     nb.seq.QT = 0;
     if (!nb.meta.currency) nb.meta.currency = 'EGP';
     return nb;
@@ -5213,7 +5324,7 @@ var QUOTES = (function () {
 
     var nb = bookWithQuotes(book);
     var q = {
-      id: GMlib.uid('q'), no: takeNo(nb), kind: 'quote',
+      id: GMlib.uid('q'), no: takeNo(nb), kind: 'quotation',
       partnerId: p.id, partnerName: p.name,
       date: date, validDays: vd, expiryDate: addDays(date, vd),
       currency: String(i.currency || currencyOf(book)).toUpperCase().trim(),
@@ -5222,15 +5333,15 @@ var QUOTES = (function () {
       createdAt: nowISO(), updatedAt: nowISO(), history: []
     };
     pushHistory(q, 'create', 'مسودة عرض سعر — صالحة ' + vd + ' يوم لحد ' + q.expiryDate);
-    nb.quotes.push(q);
+    var out = newDoc(nb, q);
     GMlib.log(nb, 'عرض سعر جديد', q.no + ' — ' + p.name + ' — ' + GMlib.money(quoteTotals(nb, q.id).total));
-    return { ok: q, book: nb };
+    return { ok: out, book: nb };
   }
 
   /* ---------- تعديل: مسودة بس ---------- */
   function updateQuote(book, id, data) {
     var nb = bookWithQuotes(book);
-    var q = findQuote(nb, id);
+    var q = quoteOf(nb, id);
     if (!q) return { error: 'عرض السعر مش موجود' };
     if (q.status === STATUS.cancelled) return { error: 'العرض ملغي (' + q.no + ') — ميتعدلش' };
     if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — ميتعدلش' };
@@ -5241,8 +5352,11 @@ var QUOTES = (function () {
     var i = data || {};
     var date = i.date == null ? q.date : i.date;
     if (!isDate(date)) return { error: 'تاريخ العرض لازم يكون بصيغة YYYY-MM-DD' };
-    var vd = i.validDays == null ? q.validDays : validDaysOf(nb, i.validDays);
-    if (vd === null) return { error: 'الصلاحية لازم تكون عدد أيام صحيح (صفر أو أكتر)' };
+    var vd = q.validDays;
+    if (i.validDays != null) {
+      vd = validDaysOf(nb, i.validDays);
+      if (vd === null) return { error: 'الصلاحية لازم تكون عدد أيام صحيح (صفر أو أكتر)' };
+    }
     if (i.partnerId != null && i.partnerId !== q.partnerId) {
       var p = partnerOf(nb, i.partnerId);
       if (!p) return { error: 'الطرف مش موجود — اختار العميل الأول' };
@@ -5254,21 +5368,22 @@ var QUOTES = (function () {
       if (nl.error) return { error: nl.error };
       q.lines = nl.lines;
     }
-    q.date = date; q.validDays = vd; q.expiryDate = addDays(date, vd);
+    q.date = date; q.validDays = (vd == null ? null : vd);
+    q.expiryDate = (vd == null ? '' : addDays(date, vd));
     if (i.note != null) q.note = String(i.note || '');
     if (i.terms != null) q.terms = String(i.terms || '');
     if (i.currency != null) q.currency = String(i.currency || currencyOf(nb)).toUpperCase().trim();
     q.updatedAt = nowISO();
-    pushHistory(q, 'update', 'اتعدل — صالح لحد ' + q.expiryDate);
+    pushHistory(q, 'update', q.expiryDate ? ('اتعدل — صالح لحد ' + q.expiryDate) : 'اتعدل — من غير تاريخ انتهاء');
     GMlib.log(nb, 'تعديل عرض سعر', q.no + ' — ' + GMlib.money(quoteTotals(nb, q.id).total));
-    return { ok: q, book: nb };
+    return { ok: applyQuote(nb, q), book: nb };
   }
 
   /* ---------- الإرسال للعميل ---------- */
   function sendQuote(book, id, data) {
     var d = data || {};
     var nb = bookWithQuotes(book);
-    var q = findQuote(nb, id);
+    var q = quoteOf(nb, id);
     if (!q) return { error: 'عرض السعر مش موجود' };
     if (q.status === STATUS.sent) return { error: 'العرض مرسل بالفعل (' + q.no + ')' };
     if (q.status === STATUS.accepted) return { error: 'العرض مقبول بالفعل (' + q.no + ')' };
@@ -5285,14 +5400,14 @@ var QUOTES = (function () {
     q.updatedAt = nowISO();
     pushHistory(q, 'send', 'اتبعت للعميل' + (q.sentTo ? ' — ' + q.sentTo : ''));
     GMlib.log(nb, 'إرسال عرض سعر', q.no + ' — ' + q.partnerName);
-    return { ok: q, book: nb };
+    return { ok: applyQuote(nb, q), book: nb };
   }
 
   /* ---------- القبول ---------- */
   function acceptQuote(book, id, data) {
     var d = data || {};
     var nb = bookWithQuotes(book);
-    var q = findQuote(nb, id);
+    var q = quoteOf(nb, id);
     if (!q) return { error: 'عرض السعر مش موجود' };
     if (q.status === STATUS.accepted) return { error: 'العرض مقبول بالفعل (' + q.no + ')' };
     if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — خلص' };
@@ -5301,24 +5416,25 @@ var QUOTES = (function () {
     if (q.status === STATUS.draft) return { error: 'العرض لسه مسودة — ابعته للعميل الأول' };
     if (q.status !== STATUS.sent) return { error: 'العرض حالته ' + label(q.status) + ' — ميتقبلش' };
     var asOf = isDate(d.asOf) ? d.asOf : todayStr();
-    if (asOf > q.expiryDate && !d.allowExpired) {
+    var late = !!(q.expiryDate && asOf > q.expiryDate);
+    if (late && !d.allowExpired) {
       return { error: 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + ' — جدد الصلاحية أو اقبله بـ allowExpired' };
     }
     q.status = STATUS.accepted;
     q.acceptedAt = nowISO();
     q.acceptedDate = asOf;
-    if (asOf > q.expiryDate) q.expiryOverride = true;
+    if (late) q.expiryOverride = true;
     q.updatedAt = nowISO();
-    pushHistory(q, 'accept', 'العميل قبل العرض' + (asOf > q.expiryDate ? ' — بعد انتهاء الصلاحية (سماح)' : ''));
+    pushHistory(q, 'accept', 'العميل قبل العرض' + (late ? ' — بعد انتهاء الصلاحية (سماح)' : ''));
     GMlib.log(nb, 'قبول عرض سعر', q.no + ' — ' + q.partnerName);
-    return { ok: q, book: nb };
+    return { ok: applyQuote(nb, q), book: nb };
   }
 
   /* ---------- الرفض ---------- */
   function rejectQuote(book, id, data) {
     var d = data || {};
     var nb = bookWithQuotes(book);
-    var q = findQuote(nb, id);
+    var q = quoteOf(nb, id);
     if (!q) return { error: 'عرض السعر مش موجود' };
     if (q.status === STATUS.rejected) return { error: 'العرض مرفوض بالفعل (' + q.no + ')' };
     if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — ميتوقفش' };
@@ -5333,7 +5449,7 @@ var QUOTES = (function () {
     q.updatedAt = nowISO();
     pushHistory(q, 'reject', 'العميل رفض' + (q.rejectReason ? ' — ' + q.rejectReason : ''));
     GMlib.log(nb, 'رفض عرض سعر', q.no + ' — ' + q.partnerName + (q.rejectReason ? ' — ' + q.rejectReason : ''));
-    return { ok: q, book: nb };
+    return { ok: applyQuote(nb, q), book: nb };
   }
 
   /* ---------- الصلاحية ---------- */
@@ -5341,6 +5457,7 @@ var QUOTES = (function () {
     if (!q) return false;
     /* الصلاحية بتحكم المسودة والمرسل بس: المقبول خلص قراره، والقفول مابيتفتحش */
     if (q.status !== STATUS.draft && q.status !== STATUS.sent) return false;
+    if (!q.expiryDate) return false;          /* عرض قديم من غير صلاحية: مابينتهيش */
     var d = isDate(asOf) ? asOf : todayStr();
     return d > q.expiryDate;
   }
@@ -5363,7 +5480,7 @@ var QUOTES = (function () {
   function convertToSO(book, id, data) {
     var d = data || {};
     var nb = bookWithQuotes(book);
-    var q = findQuote(nb, id);
+    var q = quoteOf(nb, id);
     if (!q) return { error: 'عرض السعر مش موجود' };
     if (q.status === STATUS.cancelled) return { error: 'العرض ملغي (' + q.no + ') — ميتحولش' };
     if (q.status === STATUS.rejected) return { error: 'العرض مرفوض (' + q.no + ') — ميتحولش' };
@@ -5374,7 +5491,7 @@ var QUOTES = (function () {
       return { error: 'العرض حالته ' + label(q.status) + ' — ميتحولش' };
     }
     var asOf = isDate(d.date) ? d.date : todayStr();
-    if (asOf > q.expiryDate && !d.allowExpired) {
+    if (q.expiryDate && asOf > q.expiryDate && !d.allowExpired) {
       return { error: 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + ' — جدد الصلاحية أو حوّله بـ allowExpired' };
     }
     var p = partnerOf(nb, q.partnerId);
@@ -5429,18 +5546,18 @@ var QUOTES = (function () {
     });
     var full = quoteRemaining(q) <= 0;
     q.status = full ? STATUS.converted : STATUS.accepted;
-    if (asOf > q.expiryDate) q.expiryOverride = true;
+    if (q.expiryDate && asOf > q.expiryDate) q.expiryOverride = true;
     q.updatedAt = nowISO();
     pushHistory(q, 'convert', 'أمر بيع ' + so.no + ' — ' + GMlib.money(amount) + (full ? ' (تحويل كامل)' : ' (تحويل جزئي، المتبقي ' + GMlib.fmt(quoteRemaining(q)) + ')'));
     GMlib.log(nb, 'تحويل عرض سعر', q.no + ' → ' + so.no + ' — ' + GMlib.money(amount));
-    return { ok: q, so: so, book: nb };
+    return { ok: applyQuote(nb, q), so: so, book: nb };
   }
 
   /* ---------- الإلغاء: بيسجّل حالة، مابيمسحش ---------- */
   function cancelQuote(book, id, data) {
     var d = data || {};
     var nb = bookWithQuotes(book);
-    var q = findQuote(nb, id);
+    var q = quoteOf(nb, id);
     if (!q) return { error: 'عرض السعر مش موجود' };
     if (q.status === STATUS.cancelled) return { error: 'العرض ملغي بالفعل (' + q.no + ')' };
     if (q.status === STATUS.converted) return { error: 'العرض اتحول لأمر بيع (' + q.no + ') — اعكس أمر البيع الأول' };
@@ -5456,42 +5573,33 @@ var QUOTES = (function () {
     var hadSo = (q.convertedTo || []).map(function (c) { return c.soNo; }).join('، ');
     pushHistory(q, 'cancel', 'ملغي' + (reason ? ' — ' + reason : '') + (hadSo ? ' — أوامر البيع القائمة: ' + hadSo : ''));
     GMlib.log(nb, 'إلغاء عرض سعر', q.no + ' — ' + q.partnerName + (reason ? ' — ' + reason : ''));
-    return { ok: q, book: nb };
+    return { ok: applyQuote(nb, q), book: nb };
   }
 
   /* ---------- الإجماليات ---------- */
   function quoteTotals(book, idOrQuote) {
-    var q = (idOrQuote && typeof idOrQuote === 'object') ? idOrQuote : findQuote(book, idOrQuote);
+    var q = (idOrQuote && typeof idOrQuote === 'object') ? (isQuoteDoc(idOrQuote) ? fromDoc(book, idOrQuote) : idOrQuote)
+      : quoteOf(book, idOrQuote);
     if (!q) return { error: 'عرض السعر مش موجود' };
-    var subtotal = 0, discount = 0, net = 0, tax = 0, total = 0, convertedTotal = 0, remainingTotal = 0;
-    (q.lines || []).forEach(function (l) {
-      var m = lineMath(book || {}, l);
-      subtotal = r2(subtotal + m.gross);
-      discount = r2(discount + m.discountAmt);
-      net = r2(net + m.net);
-      tax = r2(tax + m.taxAmt);
-      total = r2(total + m.total);
-      convertedTotal = r2(convertedTotal + num(l.converted) * num(l.price));
-      remainingTotal = r2(remainingTotal + remainingOf(q, l) * num(l.price));
-    });
+    var t = computeTotals(book || {}, q);
     var rate = GMlib.taxRate ? GMlib.taxRate(book || {}) : null;
     return {
       id: q.id, no: q.no, status: q.status, effectiveStatus: effectiveStatus(q),
       currency: q.currency || currencyOf(book), lineCount: (q.lines || []).length,
-      subtotal: subtotal, discount: discount, net: net,
-      taxRate: rate, tax: tax, total: total,
-      convertedTotal: convertedTotal, remainingTotal: remainingTotal
+      subtotal: t.subtotal, discount: t.discount, net: t.net,
+      taxRate: rate, tax: t.tax, total: t.total,
+      convertedTotal: t.convertedTotal, remainingTotal: t.remainingTotal
     };
   }
 
   /* ---------- القراءة ---------- */
-  function quoteById(book, id) { var q = findQuote(book, id); return q ? clone(q) : null; }
-  function quoteByNo(book, no) { var q = findByNo(book, no); return q ? clone(q) : null; }
+  function quoteById(book, id) { return quoteOf(book, id); }
+  function quoteByNo(book, no) { return quoteByNoObj(book, no); }
 
   function listQuotes(book, filter) {
     var f = filter || {};
     var asOf = isDate(f.asOf) ? f.asOf : todayStr();
-    var out = ((book && book.quotes) || []).filter(function (q) {
+    var out = quoteDocs(book).map(function (d) { return fromDoc(book, d); }).filter(function (q) {
       if (f.status && q.status !== f.status) return false;
       if (f.effectiveStatus && effectiveStatus(q, asOf) !== f.effectiveStatus) return false;
       if (f.partnerId && q.partnerId !== f.partnerId) return false;
@@ -5510,13 +5618,14 @@ var QUOTES = (function () {
       if (a.date !== b.date) return a.date < b.date ? 1 : -1;
       return a.no < b.no ? 1 : a.no > b.no ? -1 : 0;
     });
-    return out.map(function (q) { var c = clone(q); c.effectiveStatus = effectiveStatus(q, asOf); return c; });
+    return out.map(function (q) { q.effectiveStatus = effectiveStatus(q, asOf); return q; });
   }
 
   /* ---------- المنتهي: قراءة + تعليم ---------- */
   function expiredQuotes(book, asOf) {
     var d0 = isDate(asOf) ? asOf : todayStr();
-    var rows = ((book && book.quotes) || []).filter(function (q) { return effectiveStatus(q, d0) === STATUS.expired; });
+    var rows = quoteDocs(book).map(function (d) { return fromDoc(book, d); })
+      .filter(function (q) { return effectiveStatus(q, d0) === STATUS.expired; });
     rows.sort(function (a, b) { return a.expiryDate < b.expiryDate ? -1 : a.expiryDate > b.expiryDate ? 1 : (a.no < b.no ? -1 : 1); });
     var totals = {}, count = 0, lines = 0;
     rows.forEach(function (q) {
@@ -5526,20 +5635,22 @@ var QUOTES = (function () {
       lines += t.lineCount;
       totals[t.currency] = r2((totals[t.currency] || 0) + t.total);
     });
-    return { asOf: d0, count: count, lineCount: lines, totals: totals, rows: rows.map(clone) };
+    return { asOf: d0, count: count, lineCount: lines, totals: totals, rows: rows };
   }
   /* تعليم الحالة «منتهي» على الدفتر — المسودة والمرسل بس، والمستند مابيتحذفش */
   function markExpired(book, asOf) {
     var d0 = isDate(asOf) ? asOf : todayStr();
     var nb = bookWithQuotes(book);
     var changed = [];
-    nb.quotes.forEach(function (q) {
+    quoteDocs(nb).forEach(function (doc) {
+      var q = fromDoc(nb, doc);
       if (q.status !== STATUS.draft && q.status !== STATUS.sent) return;
-      if (d0 <= q.expiryDate) return;
+      if (!q.expiryDate || d0 <= q.expiryDate) return;
       q.status = STATUS.expired;
       q.expiredAt = nowISO();
       q.updatedAt = nowISO();
       pushHistory(q, 'expire', 'انتهت الصلاحية (' + q.expiryDate + ')');
+      applyQuote(nb, q);
       changed.push(q.no);
     });
     if (changed.length) GMlib.log(nb, 'انتهاء عروض أسعار', changed.join('، '));
@@ -5549,7 +5660,7 @@ var QUOTES = (function () {
   /* ---------- مراجعة: كل تحويل له أمر بيع قائم، ومفيش تحويل زيادة ---------- */
   function reconcileQuotes(book) {
     var checks = [];
-    var all = (book && book.quotes) || [];
+    var all = quoteDocs(book).map(function (d) { return fromDoc(book, d); });
     var docs = (book && book.docs) || [];
 
     var overConverted = all.filter(function (q) {
@@ -5561,7 +5672,10 @@ var QUOTES = (function () {
     var orphan = [];
     all.forEach(function (q) {
       (q.convertedTo || []).forEach(function (c) {
-        var so = docs.filter(function (x) { return x.id === c.soId; })[0];
+        var so = docs.filter(function (x) {
+          if (c.soId && x.id === c.soId) return true;
+          return !c.soId && !!c.soNo && x.no === c.soNo;
+        })[0];
         if (!so || so.reversed) orphan.push(q.no + ' → ' + c.soNo);
       });
     });
@@ -5571,8 +5685,9 @@ var QUOTES = (function () {
     var dupSo = [], seen = {};
     all.forEach(function (q) {
       (q.convertedTo || []).forEach(function (c) {
-        if (seen[c.soId]) dupSo.push(c.soNo);
-        seen[c.soId] = true;
+        var key = c.soId || c.soNo;
+        if (seen[key]) dupSo.push(c.soNo);
+        seen[key] = true;
       });
     });
     checks.push({ label: 'مفيش أمر بيع متسجل على عرضين', ok: dupSo.length === 0,
@@ -5591,7 +5706,7 @@ var QUOTES = (function () {
 
   return {
     STATUS: STATUS, STATUS_AR: STATUS_AR, FINAL: FINAL, DEFAULT_VALID_DAYS: DEFAULT_VALID_DAYS,
-    emptyBook: emptyBook, bookWithQuotes: bookWithQuotes,
+    emptyBook: emptyBook, bookWithQuotes: bookWithQuotes, quoteDocs: quoteDocs, isQuoteDoc: isQuoteDoc,
     createQuote: createQuote, updateQuote: updateQuote, sendQuote: sendQuote,
     acceptQuote: acceptQuote, rejectQuote: rejectQuote, convertToSO: convertToSO,
     cancelQuote: cancelQuote, listQuotes: listQuotes, quoteTotals: quoteTotals,
