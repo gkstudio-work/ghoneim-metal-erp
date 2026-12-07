@@ -528,7 +528,12 @@ var GM_XLSX = (function () {
       syncPushSoon();
     } catch (e) { }
   }
-  function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); syncCapture(); auditSchedule('save'); }
+  function save() {
+    saveLocal();
+    /* المزامنة مقفولة = مفيش markDirty ومفيش رفع تلقائي. الرفع اليدوي بس، وبتحذير. */
+    if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices() && syncOn()) CLOUD.markDirty();
+    syncCapture(); auditSchedule('save');
+  }
 
   /* ---------- المدقق التلقائي ----------
      بيفحص ثوابت الدفتر لوحده: بعد كل حفظ، وكل دقيقة طول ما البرنامج مفتوح.
@@ -707,6 +712,7 @@ var GM_XLSX = (function () {
     function ready() { var c = cfg(); return !!(c.url && c.key); }
     function authed() { return ready() && !!ses(); }
     function status() {
+      if (!syncOn()) return { s: 'off', t: 'المزامنة مقفولة على الجهاز ده — مفيش رفع تلقائي للسحابة. الدفتر محفوظ على الجهاز بس.' };
       if (!ready()) return { s: 'off', t: 'مش متوصل بقاعدة أونلاين — البيانات محفوظة على الجهاز بس.' };
       if (!authed()) return { s: 'cfg', t: 'الإعدادات متسجلة، محتاج تسجيل دخول.' };
       if (err) return { s: 'err', t: 'آخر محاولة فشلت: ' + err };
@@ -808,7 +814,12 @@ var GM_XLSX = (function () {
       };
       $('#cfPull').onclick = function () { asking = false; closeModal(); adopt(row); toast('اتنزلت بيانات السيرفر على الجهاز'); };
     }
-    async function sync(loud) {
+    async function sync(loud, force) {
+      if (!force && !syncOn()) {
+        err = 'المزامنة مقفولة — مفيش رفع للسحابة';
+        if (loud) toast(err, true);
+        return;
+      }
       if (hidePrices()) { err = 'حساب إدخال: الرفع للسيرفر من حساب مسؤول فقط'; if (loud) toast(err, true); return; }
       if (busy || !authed()) return;
       busy = true; err = '';
@@ -849,8 +860,12 @@ var GM_XLSX = (function () {
         if (location.hash === '#/settings') render();
       }
     }
-    function queue() { setDirty(true); clearTimeout(timer); timer = setTimeout(function () { sync(false); }, 1200); }
-    function boot() { if (authed() && !hidePrices()) sync(false); }
+    function queue() {
+      /* مفيش رفع تلقائي والمزامنة مقفولة — ولا حتى تعليم «فيه تغييرات» */
+      if (!syncOn()) return;
+      setDirty(true); clearTimeout(timer); timer = setTimeout(function () { sync(false); }, 1200);
+    }
+    function boot() { if (!syncOn()) return; if (authed() && !hidePrices()) sync(false); }
     return { cfg: cfg, setCfg: setCfg, ses: ses, setSes: setSes, rev: rev, dirty: dirty, ready: ready, authed: authed, status: status,
       login: login, signup: signup, sync: sync, queue: queue, boot: boot, markDirty: function () { queue(); } };
   })();
@@ -1146,7 +1161,7 @@ var GM_XLSX = (function () {
       (rollbackInfo() ? '<button class="btn ghost" data-act="rollbackNow">رجوع لنسخة ما قبل الاسترجاع (' + GM.fmt((rollbackInfo() || {}).docs || 0) + ' مستند)</button>' : '') + '</div>' +
       (ready ? '' : '<p class="muted" style="color:#b26a00">المزامنة مش شغالة على الجهاز ده. شغّلها من كارت «النسخة الاحتياطية السحابية» تحت الأول.</p>') +
 
-      '<div style="' + sep + '"><b>١) جهاز جديد — كود دعوة (المسار اللي بيشتغل دايماً)</b>' +
+      '<div style="' + sep + '"><b>١) جهاز جديد — كود دعوة</b>' +
       '<p class="muted" style="line-height:1.85">اعمل كود دعوة هنا، وعلى الجهاز الجديد اكتبه في «انضمام بكود»، وبعدها الاسترجاع بينزل الدفتر كامل.</p>' +
       '<div class="qa wrap"><button class="btn" data-act="inviteDevice">اعمل كود دعوة لجهاز جديد</button></div>' +
       '<div id="invBox"></div>' +
@@ -1180,10 +1195,10 @@ var GM_XLSX = (function () {
     else line = SYNC_STATE.ready ? 'كل التعديلات اترفعت.' : 'جاري التشغيل…';
     return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3>' +
       (isPrimaryDevice() ? '<span class="pill ok">الجهاز الأساسي</span>' : '') + '</div>' +
-      /* تحذير لحد ما المزامنة بين جهازين تتأكد فعليًا — جهاز تاني ممكن ياخد داتا ناقصة ويحسب عليها */
-      '<p style="background:#fff3cd;color:#7a4a00;border-radius:8px;padding:10px 12px 14px;line-height:1.8;' +
+      /* رسالة واحدة واضحة: النسخ والاسترجاع شغالين، المزامنة بين جهازين لسه تحت التجهيز */
+      '<p style="background:#eef6ff;color:#123;border:1px solid #cfe3f7;border-radius:8px;padding:9px 12px;line-height:1.8;' +
       'font-weight:600;margin:0 0 8px;white-space:normal;overflow:visible;box-sizing:border-box">' +
-      '⚠ المزامنة بين جهازين تحت التجهيز — ماتستخدمهاش على جهاز تاني دلوقتي</p>' +
+      'النسخ الاحتياطي والاسترجاع بكود الاسترجاع شغالين. المزامنة بين جهازين لسه تحت التجهيز.</p>' +
       '<p class="muted" style="line-height:1.9"><b>شغّل المزامنة على الجهاز اللي فيه شغلك</b> — ده الجهاز الأساسي، وهو اللي بياخد النسخة اليومية.<br>' +
       'على أي جهاز جديد: خد كود الاسترجاع من الجهاز الأساسي، اكتبه في كارت الاسترجاع تحت، ودوس «استرجاع من السحابة».</p>' +
       '<p class="muted"><span class="pill ' + (on ? (SYNC_STATE.last ? 'rev' : 'ok') : 'warn') + '">' + (on ? 'شغالة' : 'مطفية') + '</span> ' + line + '</p>' +
@@ -1230,6 +1245,7 @@ var GM_XLSX = (function () {
     m.querySelectorAll('[data-close]').forEach(function (b) { b.onclick = closeModal; });
     m.onclick = function (e) { if (e.target === m) closeModal(); };
     wrapTables(m);
+    markNegatives(m);
     return m;
   }
   function confirmBox(title, msg, okLabel, cb, danger) {
@@ -1271,8 +1287,17 @@ var GM_XLSX = (function () {
     production: { label: 'أمر تشغيل' }, prodorder: { label: 'أمر إنتاج' },
     acctransfer: { label: 'تحويل بين الحسابات' }, opening: { label: 'رصيد افتتاحي' }, income: { label: 'إيراد' }
   };
+  var QUOTE_ST_AR = { draft: 'مسودة', sent: 'مرسل', accepted: 'مقبول', rejected: 'مرفوض', expired: 'منتهي', cancelled: 'ملغي', converted: 'محوّل' };
+  var QUOTE_ST_CLS = { draft: 'warn', sent: 'info', accepted: 'ok', rejected: 'rev', expired: 'rev', cancelled: 'rev', converted: 'ok' };
   function statusLabel(d) {
     if (d.reversed) return '<span class="pill rev">معكوس</span>';
+    if (d.kind === 'quotation') {
+      var st = (typeof QUOTES !== 'undefined' && QUOTES.quoteById) ? (function () {
+        var q = QUOTES.quoteById(db, d.id);
+        return q ? QUOTES.effectiveStatus(q) : (d.status || 'draft');
+      })() : (d.status || 'draft');
+      return '<span class="pill ' + (QUOTE_ST_CLS[st] || 'warn') + '">' + (QUOTE_ST_AR[st] || st) + '</span>';
+    }
     if (d.kind === 'purchase') return d.status === 'received' ? '<span class="pill ok">مستلم</span>' : d.status === 'partial' ? '<span class="pill info">مستلم جزئي</span>' : '<span class="pill warn">مفتوح</span>';
     if (d.kind === 'production') return d.status === 'done' ? '<span class="pill ok">منتهي</span>' : '<span class="pill warn">مفتوح</span>';
     if (d.kind === 'sale') return d.status === 'open' ? '<span class="pill warn">مفتوح</span>' : d.status === 'partial' ? '<span class="pill info">مسلّم جزئي</span>' : d.status === 'delivered' ? '<span class="pill info">مسلّم</span>' : '<span class="pill ok">مفوتر</span>';
@@ -1563,15 +1588,43 @@ var GM_XLSX = (function () {
   function quoteConvert(id) {
     var q = QUOTES.quoteById(db, id);
     if (!q) return toast('عرض السعر مش موجود', true);
-    var go2 = function (allowExpired) {
-      var r = qAct(function () { return QUOTES.convertToSO(db, id, allowExpired ? { allowExpired: true } : {}); });
-      if (r && r.so) toast('أمر بيع ' + r.so.no + ' من ' + q.no);
+    var st = QUOTES.effectiveStatus(q);
+    var allowExpired = (st === 'expired');
+    var open = (q.lines || []).map(function (l) {
+      return { line: l, rem: QUOTES.remainingOf(q, l) };
+    }).filter(function (x) { return x.rem > 0; });
+    if (!open.length) return toast('مفيش كمية متبقية في العرض ' + q.no, true);
+    var doConv = function (picks) {
+      var r = qAct(function () {
+        return QUOTES.convertToSO(db, id, { lines: picks, allowExpired: allowExpired });
+      });
+      if (r && r.so) { closeModal(); toast('أمر بيع ' + r.so.no + ' من ' + q.no); }
     };
-    if (QUOTES.effectiveStatus(q) === 'expired') {
-      confirmBox('تحويل عرض منتهي', 'العرض ' + q.no + ' انتهت صلاحيته في ' + q.expiryDate + '. تحب تحوله بالسماح؟', 'حوّله', function () { go2(true); });
-      return;
-    }
-    go2(false);
+    /* بند واحد ومفيش تحويل جزئي محتاج: حوّل الكل على طول */
+    var multi = open.length > 1 || open.some(function (x) { return (x.line.converted || 0) > 0; });
+    if (!multi) { doConv([{ lineId: open[0].line.id, qty: open[0].rem }]); return; }
+    var rows = open.map(function (x, i) {
+      return '<tr><td>' + esc(x.line.itemName || (item(x.line.itemId) || {}).name || '—') + (x.line.type ? ' — ' + esc(x.line.type) : '') + '</td>' +
+        '<td>' + GM.fmt(x.line.qty) + '</td><td>' + GM.fmt(x.rem) + '</td>' +
+        '<td><input class="qcv" data-line="' + x.line.id + '" data-rem="' + x.rem + '" type="number" min="0" max="' + x.rem + '" step="0.01" value="' + x.rem + '"></td></tr>';
+    }).join('');
+    openModal('تحويل ' + q.no + ' لأمر بيع', '<p class="muted" style="margin:0 0 8px">حدد الكمية اللي عايز تحولها لكل بند. الباقي بيفضل في العرض تقدر تحوله بعدين.' +
+      (allowExpired ? '<br><b>العرض ده انتهت صلاحيته (' + dmy(q.expiryDate) + ') — التحويل مسموح بالاستثناء.</b>' : '') + '</p>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>المتبقي</th><th>هتحوّل</th></tr></thead><tbody>' + rows + '</tbody></table></div>',
+      '<button class="btn ghost" data-close>إلغاء</button><button class="btn" id="qcAll">حوّل الكل</button><button class="btn primary" id="qcPart">حوّل المحدد</button>', true);
+    $('#qcAll').onclick = function () { doConv(open.map(function (x) { return { lineId: x.line.id, qty: x.rem }; })); };
+    $('#qcPart').onclick = function () {
+      var picks = [], bad = '';
+      document.querySelectorAll('.qcv').forEach(function (i) {
+        var v = Number(i.value) || 0;
+        if (v <= 0) return;
+        if (v > Number(i.dataset.rem) + 1e-9) { bad = 'الكمية أكبر من المتبقي في بند'; return; }
+        picks.push({ lineId: i.dataset.line, qty: v });
+      });
+      if (bad) return toast(bad, true);
+      if (!picks.length) return toast('مفيش كمية محددة للتحويل', true);
+      doConv(picks);
+    };
   }
 
   function qSend(id) {
@@ -1687,7 +1740,7 @@ var GM_XLSX = (function () {
     { id: 'finance', name: 'الحسابات والفلوس', files: ['logic.js (الأرصدة)', 'cheques.js', 'aging.js'],
       screens: ['#/accounts', '#/collect', '#/pay', '#/acctransfer', '#/expenses', '#/assets', '#/moves', '#/reconcile'],
       kinds: ['receipt', 'payment', 'expense', 'acctransfer', 'asset'] },
-    { id: 'partners', name: 'الشركاء', files: ['fastpartner.js'],
+    { id: 'partners', name: 'الشركاء', files: ['app.js (شاشات الشراكة والقسمة)'],
       screens: ['#/partnerCalc', '#/ghoneimShare', '#/partnerAcc'], kinds: ['paDeal'] },
     { id: 'reports', name: 'التقارير', files: ['app.js (التقارير واليومية)', 'aging.js'],
       screens: ['#/reports', '#/dayreport', '#/insights', '#/truecost'], kinds: [] },
@@ -2710,6 +2763,19 @@ var GM_XLSX = (function () {
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
+  /* ذيل طباعة عرض السعر: الصلاحية والملاحظات والشروط */
+  function quotePrintFoot(d) {
+    var q = (typeof QUOTES !== 'undefined' && QUOTES.quoteById) ? QUOTES.quoteById(db, d.id) : null;
+    var exp = (q && q.expiryDate) || d.expiryDate || '';
+    var note = (q && q.note) || d.note || '';
+    var terms = (q && q.terms) || d.terms || '';
+    var valid = (q && q.validDays) || d.validDays || '';
+    return '<div class="p-tot" style="text-align:start;font-weight:400;font-size:12.5px;margin-top:10px">' +
+      (exp ? '<div>صالح لحد: <b>' + dmy(exp) + '</b>' + (valid ? ' (' + GM.fmt(valid) + ' يوم من تاريخ العرض)' : '') + '</div>' : '') +
+      '</div>' +
+      (note ? '<div style="margin-top:10px;font-size:12.5px"><b>ملاحظات:</b><div style="margin-top:3px;line-height:1.7">' + esc(note) + '</div></div>' : '') +
+      (terms ? '<div style="margin-top:8px;font-size:12.5px"><b>الشروط:</b><div style="margin-top:3px;line-height:1.7">' + esc(terms) + '</div></div>' : '');
+  }
   function printDoc(d) {
     var hp = hidePrices();
     if (d.kind === 'expense') {
@@ -2766,7 +2832,7 @@ var GM_XLSX = (function () {
       return;
     }
     var hasTax = (Number(d.taxAmt) || 0) > 0;
-    var taxCol = isTaxDoc && !hp;
+    var taxCol = (isTaxDoc || hasTax) && !hp;
     var rows = (d.lines || []).map(function (l) {
       var uTxt = GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '';
       var taxCell = taxCol ? '<td>' + ((Number(l.taxRate) || 0) ? GM.fmt(l.taxAmt) + ' <span class="muted">(' + GM.fmt(l.taxRate) + '%)</span>' : '—') + '</td>' : '';
@@ -2788,7 +2854,7 @@ var GM_XLSX = (function () {
     var discRows = (!hp && ddVal !== 0) ? ('<div>قبل الخصم: <b>' + GM.money(GM.netTotal(d) + ddVal) + '</b></div>' +
         '<div>خصم على المستند: <b>' + GM.money(ddVal) + '</b></div>') : '';
     var breakdown = '';
-    if (!hp && isTaxDoc) {
+    if (!hp && (isTaxDoc || hasTax)) {
       breakdown = '<div class="p-tot" style="text-align:start">' +
         discRows +
         '<div>الإجمالي قبل الضريبة: <b>' + GM.money(GM.netTotal(d)) + '</b></div>' +
@@ -2804,7 +2870,8 @@ var GM_XLSX = (function () {
     $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p>' + regLine + '</div><div class="p-meta"><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + ' ' + esc(d.no) + '</b><br>التاريخ: ' + dmy(d.date) + '<br>الطرف: ' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</div></div>' +
       warn +
       '<table class="p-tbl"><thead><tr>' + (hp ? '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th>' : '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th>' + (taxCol ? '<th>الضريبة</th>' : '')) + '</tr></thead><tbody>' + rows + '</tbody></table>' +
-      (hp ? '' : (breakdown || '<div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>'));
+      (hp ? '' : (breakdown || '<div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>')) +
+      (d.kind === 'quotation' && !hp ? quotePrintFoot(d) : '');
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
@@ -2961,8 +3028,12 @@ var GM_XLSX = (function () {
       });
       var dd = Number(($('#qDisc') || {}).value) || 0;
       if (dd < 0) dd = 0;
+      /* سقف خصم المستند = صافي البنود، وإلا الإجمالي يطلع سالب في الشاشة وفي المستند */
+      var capDd = Math.max(0, sub - disc);
+      var over = dd > capDd + 0.005;
+      if (over) dd = capDd;
       var netAll = total - dd;
-      $('#qTotal').textContent = 'الإجمالي ' + GM.money(netAll) + (disc ? ' — خصم بنود ' + GM.money(disc) : '') + (dd ? ' — خصم مستند ' + GM.money(dd) : '') + (tax ? ' — ضريبة ' + GM.money(tax) : '');
+      $('#qTotal').textContent = 'الإجمالي ' + GM.money(netAll) + (disc ? ' — خصم بنود ' + GM.money(disc) : '') + (dd ? ' — خصم مستند ' + GM.money(dd) : '') + (tax ? ' — ضريبة ' + GM.money(tax) : '') + (over ? ' — الخصم اتسقّف على صافي البنود ' + GM.money(capDd) : '');
       if ($('#qTotal')) $('#qTotal').style.color = netAll <= 0 ? '#b3261e' : '';
     }
     if ($('#qDisc')) $('#qDisc').addEventListener('input', redraw);
@@ -3009,7 +3080,8 @@ var GM_XLSX = (function () {
     var sum = open.reduce(function (s2, q) { var t = QUOTES.quoteTotals(db, q); return s2 + (t.error ? 0 : t.total); }, 0);
     var acts = function (q) {
       var s2 = q.effectiveStatus, b = [];
-      if (s2 === 'draft') {
+      /* مسودة انتهت صلاحيتها = لسه مسودة: تتعدل وتتبعت، مش طريق مسدود */
+      if (s2 === 'draft' || (q.status === 'draft' && s2 === 'expired')) {
         if (permCan('edit', 'quotation')) b.push('<button class="btn sm ghost" data-qedit="' + q.id + '">تعديل</button>');
         if (permCan('add', 'quotation')) b.push('<button class="btn sm" data-qsend="' + q.id + '">إرسال</button>');
       }
@@ -3017,7 +3089,8 @@ var GM_XLSX = (function () {
         if (permCan('approve', 'quotation')) b.push('<button class="btn sm primary" data-qaccept="' + q.id + '">قبول</button>');
         b.push('<button class="btn sm ghost" data-qreject="' + q.id + '">رفض</button>');
       }
-      if (s2 === 'accepted' || s2 === 'expired') b.push('<button class="btn sm primary" data-qconv="' + q.id + '">تحويل لأمر بيع</button>');
+      /* مسودة منتهية ملهاش تحويل — لازم تتبعت وتتقبل الأول */
+      if ((s2 === 'accepted' || s2 === 'expired') && q.status !== 'draft') b.push('<button class="btn sm primary" data-qconv="' + q.id + '">تحويل لأمر بيع</button>');
       if (QUOTES.FINAL.indexOf(s2) < 0) b.push('<button class="btn sm ghost" data-qcancel="' + q.id + '">إلغاء</button>');
       b.push('<button class="btn sm ghost" data-print="' + q.id + '">طباعة</button>');
       return '<button class="btn sm primary only-mobile" data-view="' + q.id + '">إجراءات</button><span class="desk-only">' + b.join(' ') + '</span>';
@@ -3166,7 +3239,8 @@ var GM_XLSX = (function () {
   var ROLES_KEY = 'gm_roles';
   var PARTNER_VIEW_ONLY = ['#/partners', '#/customers', '#/suppliers'];
   /* شاشات إدارة النظام: للمالك بس. المحاسب بيدخل كل شاشات الشغل ما عداها. */
-  var ACCOUNTANT_HIDDEN = ['#/users', '#/roles', '#/settings', '#/companies', '#/group'];
+  /* المحاسب زي المالك: الإعدادات مفتوحة له. إدارة المستخدمين والصلاحيات والشركات لأ. */
+  var ACCOUNTANT_HIDDEN = ['#/users', '#/roles', '#/companies', '#/group'];
   function makeDefaultRoles() {
     var base = {
       admin: { name: 'المالك', screens: '*', noPrices: false, readOnly: false },
@@ -3279,8 +3353,21 @@ var GM_XLSX = (function () {
   /* الصلاحيات مش محمّلة = مفيش كتابة. القراءة والشاشات تفضل شغالة عشان البرنامج مايقفش،
      بس أي إضافة أو تعديل أو مسح أو عكس أو اعتماد يترفض برسالة واضحة، وبانر ثابت فوق. */
   function permLoaded() { return typeof PERM !== 'undefined' && !!PERM && typeof PERM.loaded === 'function' && PERM.loaded(); }
-  function permCan(action, kind) { if (!permLoaded()) return action === 'view'; return PERM.canOnDoc(role(), action, kind); }
-  function permScreen(h) { return typeof PERM === 'undefined' ? true : PERM.screenAllowed(role(), h); }
+  /* إلغاءات المستخدم بعينه: {userId: {entity: {action: false}}} — الكابتن بيلغي صلاحية شخص مش دور */
+  var PERM_OVER = 'gm_perm_over';
+  function permOverAll() { try { var o = JSON.parse(localStorage.getItem(PERM_OVER) || '{}'); return (o && typeof o === 'object') ? o : {}; } catch (e) { return {}; } }
+  function permOverSet(o) { try { localStorage.setItem(PERM_OVER, JSON.stringify(o || {})); } catch (e) { } }
+  function permOverMe() {
+    var u = meUser();
+    if (!u) return null;
+    var o = permOverAll()[u.id];
+    return (o && typeof o === 'object' && Object.keys(o).length) ? o : null;
+  }
+  function permCan(action, kind) {
+    if (!permLoaded()) return action === 'view';
+    return PERM.canOnDocFor(role(), action, kind, permOverMe());
+  }
+  function permScreen(h) { return typeof PERM === 'undefined' ? true : PERM.screenAllowed(role(), h, permOverMe()); }
   function permDeadMsg() { return 'الصلاحيات مش محمّلة، أعد تحميل الصفحة'; }
   function permBanner() {
     var b = document.getElementById('permBar');
@@ -3413,9 +3500,10 @@ var GM_XLSX = (function () {
       return '<div class="lvl-grp"><b>' + esc(grp.g) + '</b>' + items.map(function (i) { return { h: i.h, t: i.t }; })
         .concat([]).map(function (i) { return '<span class="lvl-name" data-lvlname="' + i.h + '">' + esc(i.t) + '</span>'; }).join('') + '</div>';
     }).join('');
-    var cards = Object.keys(cfg).map(function (k) {
+    /* شاشة الأدوار كانت بتبني ~٩٩ كيلو HTML في المرة (٧ أدوار × ٥٠ شاشة).
+       بقى أول دور بس هو اللي بيتبني، والباقي بيتفتح بالضغط — نفس الشغل، سُبع الحجم. */
+    var roleBody = function (k) {
       var c = cfg[k], lv = roleLevels(c);
-      var used = usersEnsure().filter(function (u) { return u.co[coActive()] === k; }).length;
       var rows = NAV.map(function (grp) {
         var items = grp.items.filter(function (i) { return i.h !== '#/roles' && i.h !== '#/users' && i.h !== '#/companies'; });
         if (!items.length) return '';
@@ -3426,8 +3514,7 @@ var GM_XLSX = (function () {
             '</select></label>';
         }).join('') + '</div>';
       }).join('');
-      return '<div class="card"><div class="card-h"><h3>' + esc(c.name) + '</h3><span class="muted">' + used + ' مستخدم في الشركة دي</span></div>' +
-        '<div style="padding:12px 16px">' +
+      return '<div style="padding:12px 16px">' +
         '<label class="fld"><span>اسم الصلاحية</span><input id="rn_' + k + '" value="' + esc(c.name) + '"></label>' +
         '<label class="chk"><input type="checkbox" id="rnp_' + k + '"' + (c.noPrices ? ' checked' : '') + '> مايشوفش أي أسعار (شاشة، طباعة، تصدير)</label>' +
         '<div class="qa wrap" style="margin:8px 0"><button class="btn sm" data-lvlall="' + k + '|3">الكل كامل</button>' +
@@ -3436,7 +3523,17 @@ var GM_XLSX = (function () {
         '<div class="lvl-box">' + rows + '</div>' +
         '<div class="qa wrap" style="margin-top:10px"><button class="btn primary sm" data-save-role="' + k + '">حفظ</button>' +
         (k !== 'admin' ? '<button class="btn danger sm" data-del-role="' + k + '">حذف الصلاحية</button>' : '') + '</div>' +
-        '</div></div>';
+        '</div>';
+    };
+    R.roles.__body = roleBody;   /* نفس الباني، بيتنادى لما الكارت يتفتح */
+    var keys = Object.keys(cfg);
+    var cards = keys.map(function (k, i) {
+      var c = cfg[k];
+      var used = usersEnsure().filter(function (u) { return u.co[coActive()] === k; }).length;
+      return '<div class="card" data-rolecard="' + k + '"><div class="card-h"><h3>' + esc(c.name) + '</h3>' +
+        '<span class="muted">' + used + ' مستخدم في الشركة دي</span></div>' +
+        (i === 0 ? roleBody(k) : '<div style="padding:12px 16px"><button class="btn sm" data-roleopen="' + k + '">اعرض شاشات الصلاحية دي</button></div>') +
+        '</div>';
     }).join('');
     return '<div class="page-head"><div><h1>الصلاحيات والأدوار</h1><p class="muted">كل دور: اسمه، واللي مسموح له بيه في كل شاشة. الأدوار واحدة لكل الشركات — وكل مستخدم بتحدد له دوره في كل شركة لوحدها.</p></div>' +
       '<div class="qa"><button class="btn primary" data-act="newRole">+ دور جديد</button></div></div>' +
@@ -3450,12 +3547,54 @@ var GM_XLSX = (function () {
       return '<tr><td><b>' + esc(u.name) + '</b>' + (u.owner ? ' <span class="pill ok">المالك</span>' : '') + '<div class="muted" style="font-size:11px">' + esc(u.phone || 'من غير رقم') + '</div></td>' +
         '<td>' + (mine.length ? mine.map(function (c) { return esc(c.name) + ': ' + esc(u.owner ? 'كل حاجة' : roleName2(u.co[c.id], c.id)); }).join('<br>') : '<span class="muted">مش في أي شركة</span>') + '</td>' +
         '<td class="row-act"><button class="btn sm ghost" data-edit-user="' + u.id + '">تعديل</button>' +
+        (!u.owner ? '<button class="btn sm ghost" data-user-perm="' + u.id + '">صلاحيات' + permOverBadge(u.id) + '</button>' : '') +
         (!u.owner ? '<button class="btn sm ghost" data-del-user="' + u.id + '">حذف</button>' : '') + '</td></tr>';
     }).join('');
     return '<div class="page-head"><div><h1>المستخدمون</h1><p class="muted">' + ul.length + ' مستخدم — الشخص الواحد ممكن يكون له دور مختلف في كل شركة</p></div><div class="qa"><button class="btn primary" data-act="newUser">+ مستخدم</button></div></div>' +
       permCard() +
       '<div class="card">' + (ul.length ? '<table class="tbl"><thead><tr><th>الاسم</th><th>الشركات والدور</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p class="empty">مفيش مستخدمين — النظام مفتوح من غير دخول.</p>') + '</div>';
   };
+  function permOverBadge(uid) {
+    var o = permOverAll()[uid];
+    if (!o || !Object.keys(o).length) return '';
+    var n = 0;
+    Object.keys(o).forEach(function (e) { n += Object.keys(o[e] || {}).length; });
+    return n ? ' (' + n + ' ملغي)' : '';
+  }
+  /* صلاحيات مستخدم بعينه: الأساس من دوره، والكابتن بيشيل اللي مش عايزه.
+     اللي مش في الدور مش بيتفتح من هنا — الإلغاء بس. */
+  function permUserForm(uid) {
+    if (!isOwner()) return toast('الصلاحيات للمالك بس', true);
+    var u = usersEnsure().filter(function (x) { return x.id === uid; })[0];
+    if (!u) return toast('المستخدم مش موجود', true);
+    var rk = PERM.canon(u.co && u.co[coActive()] ? u.co[coActive()] : 'viewer');
+    var ov = permOverAll()[uid] || {};
+    var acts = ROLES.actions, ents = ROLES.entityKeys;
+    var head = '<tr><th>المستند</th>' + acts.map(function (a) { return '<th style="text-align:center;font-size:11.5px">' + esc(ROLES.actionsAr[a] || a) + '</th>'; }).join('') + '</tr>';
+    var rows = ents.map(function (e) {
+      var ent = ROLES.entityOf(e);
+      return '<tr><td>' + esc(ent.ar || e) + '</td>' + acts.map(function (a) {
+        var base = ROLES.can(rk, a, e);
+        var off = !!(ov[e] && ov[e][a] === false) || !!(ov['*'] && ov['*'][a] === false);
+        return '<td style="text-align:center"><input type="checkbox" class="pv" data-e="' + e + '" data-a="' + a + '"' +
+          (base && !off ? ' checked' : '') + (base ? '' : ' disabled') + '></td>';
+      }).join('') + '</tr>';
+    }).join('');
+    openModal('صلاحيات ' + u.name, '<p class="muted" style="margin:0 0 8px">دوره: <b>' + esc(ROLES.roleNames[rk] || rk) +
+      '</b>. شيل العلامة عن أي حاجة مش عايزه يعملها — ده بيلغيها للمستخدم ده بس، ومش بيأثر على باقي اللي بنفس الدور.</p>' +
+      '<div class="tblwrap"><table class="tbl"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>',
+      '<button class="btn ghost" data-close>إلغاء</button><button class="btn" id="pvReset">رجّع زي الدور</button><button class="btn primary" id="pvSave">حفظ</button>', true);
+    $('#pvReset').onclick = function () { var all = permOverAll(); delete all[uid]; permOverSet(all); closeModal(); toast('رجعت صلاحيات ' + u.name + ' زي دوره'); render(); };
+    $('#pvSave').onclick = function () {
+      var all = permOverAll(), mine = {};
+      document.querySelectorAll('.pv').forEach(function (cb) {
+        if (cb.disabled || cb.checked) return;
+        (mine[cb.dataset.e] = mine[cb.dataset.e] || {})[cb.dataset.a] = false;
+      });
+      if (Object.keys(mine).length) all[uid] = mine; else delete all[uid];
+      permOverSet(all); closeModal(); toast('اتحفظت صلاحيات ' + u.name); render();
+    };
+  }
   /* كارت الأدوار التلاتة — كل سطر بيتقري من مصفوفة roles.js نفسها */
   function permCard() {
     if (typeof ROLES === 'undefined' || typeof PERM === 'undefined') return '';
@@ -4168,6 +4307,18 @@ var GM_XLSX = (function () {
     docBuilder(newKind, newKind === 'sale' ? 'customer' : 'supplier');
     return true;
   }
+  /* أي رقم سالب في أي خلية: يتعرض LTR بالعلامة في أولها (-18,750) مش (18,750-) */
+  function markNegatives(root) {
+    var r = root || document;
+    if (!r.querySelectorAll) return;
+    r.querySelectorAll('td,b,span,strong').forEach(function (el) {
+      if (el.children.length) return;
+      var t = (el.textContent || '').trim();
+      if (!t || t.charAt(0) !== '-') return;
+      if (!/^-\s*[\d.,]+/.test(t)) return;
+      el.classList.add('neg');
+    });
+  }
   function render() {
     drawNav();
     if (handleNew()) return;
@@ -4185,6 +4336,7 @@ var GM_XLSX = (function () {
     permBanner();
     wrapTables($('#view'));
     trimActions(lvl(hh));
+    markNegatives($('#view'));
     var h = location.hash;
     var titles = { '#/dayreport': 'تقرير آخر اليوم', '#/items': 'المنتجات', '#/consumables': 'المستهلكات', '#/customers': 'العملاء', '#/suppliers': 'الموردون والمسبكات',
       '#/grn': 'إذن استلام البضاعة', '#/deliveries': 'التسليمات', '#/movements': 'الأرصدة والحركات', '#/warehouses': 'المخازن',
@@ -4193,7 +4345,8 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات' };
+      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
+      '#/ghoneimShare': 'قسمة غنيم', '#/partnerAcc': 'حساب الشراكة', '#/settings': 'الإعدادات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
@@ -4201,13 +4354,14 @@ var GM_XLSX = (function () {
 
   /* ---------- events ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-edit-partner],[data-st-count],[data-st-rev],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat],[data-qedit],[data-qsend],[data-qaccept],[data-qreject],[data-qcancel],[data-qconv],[data-qdel]');
+    var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-edit-partner],[data-st-count],[data-st-rev],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-user-perm],[data-roleopen],[data-prmat],[data-qedit],[data-qsend],[data-qaccept],[data-qreject],[data-qcancel],[data-qconv],[data-qdel]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
     if (!permLoaded()) { toast(permDeadMsg(), true); return; }
     if (t.dataset.rev || t.dataset.delDoc) {
       var pd = db.docs.find(function (x) { return x.id === (t.dataset.rev || t.dataset.delDoc); });
+      if (pd && pd.kind === 'quotation') { toast('عرض السعر بيتلغي أو يتحول — مفيش عكس على عرض', true); return; }
       if (pd) {
         var want = t.dataset.rev ? 'approve' : 'delete';   /* العكس = اعتماد، المسح = مسح */
         if (!permCan(want, pd.kind)) { toast(permWhy(want, pd.kind), true); return; }
@@ -4284,6 +4438,12 @@ var GM_XLSX = (function () {
     if (t.dataset.opening) { openingForm(t.dataset.opening); return; }
     if (t.dataset.ledger) { ledgerModal(t.dataset.ledger); return; }
     if (t.dataset.editItem) { editItem(t.dataset.editItem); return; }
+    if (t.dataset.userPerm) { permUserForm(t.dataset.userPerm); return; }
+    if (t.dataset.roleopen) {
+      var rc = document.querySelector('[data-rolecard="' + t.dataset.roleopen + '"]');
+      if (rc) { rc.innerHTML = '<div class="card-h"><h3>' + esc((ensureRoles(db)[t.dataset.roleopen] || {}).name || '') + '</h3></div>' + R.roles.__body(t.dataset.roleopen); }
+      return;
+    }
     if (t.dataset.conv || t.dataset.qconv) { quoteConvert(t.dataset.conv || t.dataset.qconv); return; }
     if (t.dataset.qedit) { quoteForm(t.dataset.qedit); return; }
     if (t.dataset.qsend) { qSend(t.dataset.qsend); return; }
@@ -4966,7 +5126,7 @@ var GM_XLSX = (function () {
     if (id === 'clLogin') {
       var em = $('#clEmail') ? $('#clEmail').value : '', pw = $('#clPass') ? $('#clPass').value : '';
       if (!em || !pw) { toast('اكتب الإيميل والباسورد', true); return; }
-      try { await CLOUD.login(em, pw); toast('تم الدخول'); CLOUD.sync(true); }
+      try { await CLOUD.login(em, pw); toast('تم الدخول'); cloudSyncNow(); }
       catch (err) { toast('الدخول فشل: ' + err.message, true); }
       return;
     }
@@ -4974,7 +5134,7 @@ var GM_XLSX = (function () {
       var em2 = $('#clEmail') ? $('#clEmail').value.trim() : '', pw2 = $('#clPass') ? $('#clPass').value : '';
       if (!em2 || !pw2) { toast('اكتب الإيميل والباسورد', true); return; }
       if (pw2.length < 6) { toast('الباسورد لازم 6 حروف أو أكتر', true); return; }
-      try { await CLOUD.signup(em2, pw2); toast('تم إنشاء الحساب والدخول'); CLOUD.sync(true); }
+      try { await CLOUD.signup(em2, pw2); toast('تم إنشاء الحساب والدخول'); cloudSyncNow(); }
       catch (err) {
         var m = String(err.message || err);
         if (/already registered|already exists|User already/i.test(m)) toast('الإيميل ده متسجل قبل كده — اضغط «دخول ومزامنة»', true);
@@ -4984,11 +5144,22 @@ var GM_XLSX = (function () {
       }
       return;
     }
-    if (id === 'clSync') { CLOUD.sync(true); return; }
+    if (id === 'clSync') { cloudSyncNow(); return; }
     if (id === 'clOut') { CLOUD.setSes(null); toast('تم الخروج من القاعدة'); render(); return; }
   });
 
+  /* الرفع اليدوي: لو المزامنة مقفولة، تحذير واضح الأول إن الدفتر هيروح للسحابة */
+  function cloudSyncNow() {
+    if (typeof CLOUD === 'undefined' || !CLOUD) { toast('النسخة السحابية مش متاحة', true); return; }
+    if (!syncOn()) {
+      confirmBox('المزامنة مقفولة', 'المزامنة مقفولة على الجهاز ده. لو رفعت دلوقتي، الدفتر كله (بالأصناف والأرصدة والمستندات) هيتحفظ على السحابة على حسابك. تحب ترفع برضه؟',
+        'ارفع رغم كده', function () { CLOUD.sync(true, true); }, true);
+      return;
+    }
+    CLOUD.sync(true);
+  }
   function editItem(id, forceCat) {
+    if (!permCan(id ? 'edit' : 'add', 'item')) return toast(permWhy(id ? 'edit' : 'add', 'item'), true);
     var it0 = id ? db.items.find(function (i) { return i.id === id; }) : null;
     if (it0 && GM.isSet(it0)) return setForm(id);
     var it = it0 || { code: '', name: '', unit: '', buy: 0, price: 0, min: 0, cat: forceCat || 'product', types: [] };
@@ -5220,6 +5391,7 @@ var GM_XLSX = (function () {
     if ($('#lgRev')) $('#lgRev').onclick = function () { closeModal(); reverseAsk(ob.id); };
   }
   function collectForm(partnerId, suggested, ref) {
+    if (!permCan('add', 'collection')) return toast(permWhy('add', 'collection'), true);
     if (!db.partners.some(function (p) { return p.kind === 'customer'; })) return toast('أضف عميل أول', true);
     formModal('تحصيل من عميل', [
       { name: 'partnerId', label: 'العميل', type: 'select', options: custOptions(), value: partnerId || custOptions()[0].value },
@@ -5229,6 +5401,7 @@ var GM_XLSX = (function () {
       { name: 'ref', label: 'مرجع / ملاحظة', value: ref || '' },
       { name: 'advance', label: 'نوع الحركة', type: 'select', options: [{ value: '', label: 'تحصيل على المديونية' }, { value: '1', label: 'دفعة مقدمة (أكبر من المديونية)' }] }
     ], 'تسجيل', function (d) {
+      if (!permCan('add', 'collection')) return toast(permWhy('add', 'collection'), true);
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var r = act(function () { return GM.addReceipt(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
       if (r) toast('تم تسجيل التحصيل');
@@ -5252,6 +5425,7 @@ var GM_XLSX = (function () {
     draw();
   }
   function payForm() {
+    if (!permCan('add', 'supplierPayment')) return toast(permWhy('add', 'supplierPayment'), true);
     if (!db.partners.some(function (p) { return p.kind === 'supplier'; })) return toast('أضف مورد أول', true);
     formModal('دفعة لمورد', [
       { name: 'partnerId', label: 'المورد', type: 'select', options: suppOptions() },
@@ -5261,6 +5435,7 @@ var GM_XLSX = (function () {
       { name: 'ref', label: 'مرجع / ملاحظة' },
       { name: 'advance', label: 'نوع الحركة', type: 'select', options: [{ value: '', label: 'دفعة على المستحق' }, { value: '1', label: 'دفعة مقدمة (أكبر من المستحق)' }] }
     ], 'تسجيل', function (d) {
+      if (!permCan('add', 'supplierPayment')) return toast(permWhy('add', 'supplierPayment'), true);
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var r = act(function () { return GM.addPayment(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
       if (r) toast('تم تسجيل الدفعة');
@@ -5268,6 +5443,7 @@ var GM_XLSX = (function () {
     showDebtNote('partnerId', 'payment');
   }
   function expenseForm() {
+    if (!permCan('add', 'expense')) return toast(permWhy('add', 'expense'), true);
     var cats = GM.ensureExpCats(db);
     var st = GM.settingsOf(db);
     var last = st.lastExpCat && cats.some(function (c) { return c.id === st.lastExpCat; }) ? st.lastExpCat : (cats[0] || {}).id || '';
@@ -5961,6 +6137,26 @@ var GM_XLSX = (function () {
     };
     docBtns('[data-rev]', 'approve');
     docBtns('[data-del-doc]', 'delete');
+    /* أزرار الإضافة والتحصيل والتعديل: تختفي لو الدور مابيسمحش، مش ترفض عند الضغط */
+    if (permLoaded()) {
+      var addBtns = [['[data-act="expense"]', 'expense'], ['[data-act="receipt"]', 'collection'], ['[data-act="payment"]', 'supplierPayment'],
+        ['[data-act="newItem"]', 'item'], ['[data-act="newItemC"]', 'item'], ['[data-act="newPartner"]', 'partner'],
+        ['[data-act="newQuote"]', 'salesOrder'], ['[data-act="newReturn"]', 'return'], ['[data-act="newTransfer"]', 'item'],
+        ['[data-act="newStocktake"]', 'item'], ['[data-act="newDamage"]', 'item'], ['[data-collect]', 'collection'],
+        ['[data-act="newAcc"]', 'collection'], ['[data-act="newWh"]', 'item'], ['[data-act="newAsset"]', 'expense'],
+        ['[data-edit-item]', 'item'], ['[data-edit-partner]', 'partner']];
+      addBtns.forEach(function (pr) {
+        if (permCan('add', pr[1])) return;
+        v.querySelectorAll(pr[0]).forEach(function (b) {
+          if (b.tagName === 'BUTTON' || b.tagName === 'A') { b.remove(); return; }
+          b.removeAttribute('data-edit-item'); b.removeAttribute('data-edit-partner'); b.style.cursor = '';
+        });
+      });
+      v.querySelectorAll('[data-edit-doc]').forEach(function (b) {
+        var dd = db.docs.find(function (x) { return x.id === b.getAttribute('data-edit-doc'); });
+        if (dd && !permCan('edit', dd.kind)) b.remove();
+      });
+    }
     var FULL_REST = FULL_ONLY.filter(function (q) { return q !== '[data-rev]' && q !== '[data-del-doc]'; });
     if (lvNow < 3) FULL_REST.forEach(function (q) { v.querySelectorAll(q).forEach(function (b) { b.remove(); }); });
     if (lvNow < 2) EDIT_ONLY.forEach(function (q) {
@@ -5993,5 +6189,6 @@ var GM_XLSX = (function () {
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('gmseed=1') >= 0 && location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
   window.GM_APP = { printDoc: printDoc, backup: (typeof BACKUP !== 'undefined' ? BACKUP : null), exportWorkbook: exportWorkbook, wbSheets: wbSheets, xlsx: function () { return GM_XLSX.build(wbSheets()); }, companies: coList, activeCompany: coActive, switchCompany: switchCompany, coAdd: coAdd, coRename: coRename, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = usersEnsure().filter(function (x) { return x.name === n; })[0]; if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, phone: u.phone || '' }; return true; } return false; },
-    users: usersEnsure, saveUsers: saveUsers, myCompanies: myCompanies, lvl: lvl, meUser: meUser, isOwner: isOwner };
+    users: usersEnsure, saveUsers: saveUsers, myCompanies: myCompanies, lvl: lvl, meUser: meUser, isOwner: isOwner,
+    cloudSyncNow: cloudSyncNow, syncOn: syncOn };
 })();

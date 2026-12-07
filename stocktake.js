@@ -209,6 +209,10 @@ var STOCKTAKE = (function () {
         moved++;
       }
     });
+    /* كل البنود مطابقة = مفيش فرق يترحّل: مفيش مستند فاضي يتسجل */
+    if (moved === 0) {
+      return { error: 'العدّ مطابق للرصيد بالظبط — مفيش فرق يترحّل، فمفيش مستند جرد يتعمل' };
+    }
     doc.totalValue = totalValue;
     doc.movedLines = moved;
     nb.docs.push(doc);

@@ -187,6 +187,19 @@ test('setCount مابيلمسش الدفتر الأصلي', function () {
   eq(snap(b), before, 'الدفتر الأصلي');
 });
 
+/* 12ب — البواب: جرد مطابق بالظبط ميعملش مستند فاضي */
+test('جرد كل بنوده مطابقة: يترفض ومفيش مستند فاضي', function () {
+  var b = stock(stock(baseBook(), 'i1', 10, 40), 'i2', 5, 45);
+  b = session(b);
+  var sid = openSession(b).id;
+  b = ok(T.setCount(b, sid, 'i1', 10)).book;
+  b = ok(T.setCount(b, sid, 'i2', 5)).book;
+  var docsBefore = (b.docs || []).length, movesBefore = b.moves.length;
+  err(T.closeStocktake(b, sid), 'مفيش فرق');
+  eq((b.docs || []).length, docsBefore, 'مفيش مستند اتضاف');
+  eq(b.moves.length, movesBefore, 'مفيش حركة اتضافت');
+});
+
 /* 13 */
 test('اعتماد الجرد: مستند ST-00001 وحركة تسوية لكل بند فيه فرق بس', function () {
   var b = stock(stock(baseBook(), 'i1', 10, 40), 'i2', 5, 45);

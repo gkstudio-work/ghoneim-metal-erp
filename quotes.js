@@ -98,6 +98,18 @@ var QUOTES = (function () {
   }
   function quoteOf(book, id) { return fromDoc(book, docOf(book, id)); }
   function quoteByNoObj(book, no) { return fromDoc(book, docByNo(book, no)); }
+  /* صافي البنود — سقف خصم المستند. الخصم أكبر من الصافي بيعمل إجمالي سالب */
+  function netOfLines(book, lines) {
+    return r2((lines || []).reduce(function (s, l) {
+      var m = lineMath(book || {}, l);
+      return s + (num(l.qty) > 0 ? m.net : 0);
+    }, 0));
+  }
+  function capDocDiscount(book, lines, v) {
+    var dd = Math.max(0, num(v));
+    var cap = netOfLines(book, lines);
+    return r2(cap > 0 ? Math.min(dd, cap) : 0);
+  }
 
   /* إجماليات العرض — مصدر الحساب الوحيد */
   function computeTotals(book, q) {
@@ -295,7 +307,7 @@ var QUOTES = (function () {
       date: date, validDays: vd, expiryDate: addDays(date, vd),
       currency: String(i.currency || currencyOf(book)).toUpperCase().trim(),
       lines: nl.lines, note: String(i.note || ''), terms: String(i.terms || ''),
-      docDiscount: Math.max(0, num(i.docDiscount)),
+      docDiscount: capDocDiscount(book, nl.lines, i.docDiscount),
       status: STATUS.draft, convertedTo: [],
       createdAt: nowISO(), updatedAt: nowISO(), history: []
     };
@@ -339,7 +351,7 @@ var QUOTES = (function () {
     q.expiryDate = (vd == null ? '' : addDays(date, vd));
     if (i.note != null) q.note = String(i.note || '');
     if (i.terms != null) q.terms = String(i.terms || '');
-    if (i.docDiscount != null) q.docDiscount = Math.max(0, num(i.docDiscount));
+    if (i.docDiscount != null) q.docDiscount = capDocDiscount(nb, i.lines || q.lines, i.docDiscount);
     if (i.currency != null) q.currency = String(i.currency || currencyOf(nb)).toUpperCase().trim();
     q.updatedAt = nowISO();
     pushHistory(q, 'update', q.expiryDate ? ('اتعدل — صالح لحد ' + q.expiryDate) : 'اتعدل — من غير تاريخ انتهاء');

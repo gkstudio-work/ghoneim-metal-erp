@@ -82,22 +82,22 @@ test('المدير بيشوف كل حقل في كل مستند', function () {
 });
 
 /* ---------- 3) المحاسب زي المالك ---------- */
-test('المحاسب زي المالك في كل حاجة ما عدا المسح', function () {
+/* الكابتن قال «المحاسب زي المالك» بالحرف (١ ديسمبر ٢٠٢٦)، فالمسح مفتوح له زي المالك.
+   البرنامج نفسه بيعكس المستندات المرحّلة مش بيمسحها — دي قاعدة المستندات، مش الصلاحية. */
+test('المحاسب زي المالك في كل حاجة', function () {
   ENTITY_KEYS.forEach(function (e) {
     ALL.forEach(function (a) {
-      var want = (a === 'delete') ? false : true;   /* قرار الكابتن: المالك ناقص المسح */
-      eq(R.can('accountant', a, e), want, 'المحاسب ' + a + ' ' + e);
-    });
-  });
-  same(R.actionsFor('accountant', 'invoice'), ALL.filter(function (a) { return a !== 'delete'; }), 'المحاسب والفاتورة');
-});
-
-test('المحاسب بيعمل فواتير وأوامر شراء وأوامر بيع ويعتمد، ومايمسحش', function () {
-  ['invoice', 'purchaseOrder', 'salesOrder', 'grn', 'delivery', 'collection', 'supplierPayment'].forEach(function (e) {
-    ['add', 'edit', 'approve'].forEach(function (a) {
       eq(R.can('accountant', a, e), true, 'المحاسب ' + a + ' ' + e);
     });
-    eq(R.can('accountant', 'delete', e), false, 'المحاسب مايمسحش ' + e);
+  });
+  same(R.actionsFor('accountant', 'invoice'), ALL.slice(), 'المحاسب والفاتورة');
+});
+
+test('المحاسب بيعمل الفواتير والأوامر ويعتمد ويمسح زي المالك', function () {
+  ['invoice', 'purchaseOrder', 'salesOrder', 'grn', 'delivery', 'collection', 'supplierPayment'].forEach(function (e) {
+    ['add', 'edit', 'approve', 'delete'].forEach(function (a) {
+      eq(R.can('accountant', a, e), true, 'المحاسب ' + a + ' ' + e);
+    });
   });
 });
 
@@ -364,16 +364,15 @@ test('جدول السياسات مطابق للمصفوفة بالحرف', funct
   });
 });
 
-test('المحاسب في السياسات زي المدير، ما عدا المسح', function () {
+test('المحاسب في السياسات زي المدير', function () {
   R.RLS_POLICIES.forEach(function (p) {
-    if (p.action === 'delete') { eq(p.roles.indexOf('accountant') >= 0, false, 'صف مسح ' + p.table); return; }
     eq(p.roles.indexOf('accountant') >= 0, p.roles.indexOf('admin') >= 0, 'صف ' + p.table + ' ' + p.action);
   });
 });
 
 test('الجدول بيغطي الصلاحيات اللي فعلاً محتاجة تنفيذ', function () {
   same(R.policyFor('docs_invoice', 'view'), ['admin', 'accountant', 'viewer'], 'عرض الفواتير');
-  same(R.policyFor('docs_invoice', 'delete'), ['admin'], 'مسح الفواتير للمالك بس');
+  same(R.policyFor('docs_invoice', 'delete'), ['admin', 'accountant'], 'مسح الفواتير للمالك والمحاسب');
   same(R.policyFor('docs_invoice', 'approve'), ['admin', 'accountant'], 'اعتماد الفواتير');
   same(R.policyFor('docs_sale', 'add'), ['admin', 'accountant', 'employee'], 'إضافة أمر بيع');
   same(R.policyFor('users', 'view'), ['admin', 'accountant'], 'عرض المستخدمين');
@@ -428,7 +427,7 @@ test('جدول تحويل الأدوار القديمة كل قيمه أدوار
 /* ---------- 10) استعلامات مساعدة ---------- */
 test('actionsFor بترجع الحركات المسموحة للدور على المستند', function () {
   same(R.actionsFor('employee', 'delivery'), ['view', 'add'], 'الموظف والتسليم');
-  same(R.actionsFor('accountant', 'invoice'), ALL.filter(function (a) { return a !== 'delete'; }), 'المحاسب والفاتورة');
+  same(R.actionsFor('accountant', 'invoice'), ALL.slice(), 'المحاسب والفاتورة');
   same(R.actionsFor('employee', 'user'), [], 'الموظف والمستخدمين');
   same(R.actionsFor('admin', 'cheque'), ALL, 'المدير والشيك');
 });

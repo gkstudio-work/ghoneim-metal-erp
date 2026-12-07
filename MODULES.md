@@ -11,7 +11,7 @@
 | 3 | المخزون | `logic.js` (الحركات والتقييم FIFO)، `stocktake.js` | `#/items` `#/warehouses` `#/transfer` `#/stocktake` `#/damage` `#/movements` | شغال |
 | 4 | الإنتاج | `app.js` (أوامر التشغيل والمراحل) | `#/prodorders` `#/production` `#/stages` `#/labor` `#/prodreports` | شغال |
 | 5 | الحسابات والفلوس | `logic.js` (الأرصدة)، `cheques.js`، `aging.js` | `#/accounts` `#/collect` `#/pay` `#/acctransfer` `#/expenses` `#/assets` `#/moves` `#/reconcile` | شغال |
-| 6 | الشركاء | `fastpartner.js` | `#/partnerCalc` `#/ghoneimShare` `#/partnerAcc` | شغال |
+| 6 | الشركاء | `app.js` (شاشات الشراكة والقسمة 50:50) | `#/partnerCalc` `#/ghoneimShare` `#/partnerAcc` | شغال |
 | 7 | التقارير | `app.js` (التقارير واليومية)، `aging.js` | `#/reports` `#/dayreport` `#/insights` `#/truecost` | شغال |
 | 8 | التنبيهات | `alerts.js`، `audit.js` | `#/alerts` `#/auditcheck` | شغال |
 | 9 | المستخدمون والصلاحيات | `users.js`، `roles.js`، `perm.js`، `rolefix.js` | `#/users` `#/roles` | شغال |
