@@ -819,6 +819,45 @@ var GM_XLSX = (function () {
   };
   R.items = function () { return itemsScreen('product'); };
   R.consumables = function () { return itemsScreen('consumable'); };
+  var ITQ = { q: '', cat: '', unit: '', attn: false };
+  window.GM_FILT = function (k, v) {
+    if (k === 'attn') ITQ.attn = !!v; else ITQ[k] = v || '';
+    var rows = document.querySelectorAll('#itemsTbl tbody tr'), shown = 0;
+    rows.forEach(function (tr) {
+      var ok = true;
+      if (ITQ.q && (tr.getAttribute('data-nm') || '').indexOf(ITQ.q) < 0) ok = false;
+      if (ITQ.cat && tr.getAttribute('data-cat') !== ITQ.cat) ok = false;
+      if (ITQ.unit && tr.getAttribute('data-unit') !== ITQ.unit) ok = false;
+      if (ITQ.attn && tr.getAttribute('data-attn') !== '1') ok = false;
+      tr.style.display = ok ? '' : 'none';
+      if (ok) shown++;
+    });
+    var c = document.querySelector('#itCount'); if (c) c.textContent = shown;
+    var e = document.querySelector('#itEmpty'); if (e) e.style.display = shown ? 'none' : 'block';
+  };
+  function bulkAdd() {
+    var html = '<label class="fld"><span>كل سطر صنف: الاسم، الكود، الوحدة، التصنيف، سعر الشراء، سعر البيع</span>' +
+      '<textarea id="bulkTa" rows="8" style="width:100%;font-family:inherit;font-size:13px;padding:10px;border:1px solid var(--border);border-radius:10px;line-height:1.9" placeholder="مثال (الفاصلة أو Tab بين الأعمدة):&#10;اسم الصنف, CODE, كرتونة, تصنيف, 40, 60"></textarea></label>' +
+      '<p class="muted" style="font-size:11.5px;line-height:1.7">الصق من إكسل على طول. الأعمدة اللي تسيبها فاضية بتتحسب صفر، وأي سطر من غير اسم بيتخطى.</p>';
+    openModal('إضافة أصناف بالجملة', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="bulkOk">إضافة</button>', true);
+    $('#bulkOk').onclick = function () {
+      var lines = ($('#bulkTa').value || '').split(/\r?\n/), add = 0, skip = 0;
+      lines.forEach(function (ln) {
+        if (!ln.trim()) return;
+        var f = ln.split(/\t|,/).map(function (x) { return String(x || '').trim(); });
+        var nm = f[0] || '';
+        if (!nm) { skip++; return; }
+        db.items.push({ id: GM.uid('i'), name: nm, code: f[1] || '', unit: f[2] || '', catName: f[3] || '',
+          buy: Number(f[4]) || 0, price: Number(f[5]) || 0, min: 0, cost: 0, cat: 'product', types: [] });
+        listOf('units', [f[2]]); listOf('cats', [f[3]]);
+        add++;
+      });
+      if (!add) return toast('مفيش سطور فيها اسم', true);
+      GM.log(db, 'إضافة أصناف بالجملة', add + ' صنف');
+      save(); closeModal(); render();
+      toast('اتضاف ' + add + ' صنف' + (skip ? ' — اتخطى ' + skip + ' سطر' : ''));
+    };
+  }
   function itemsScreen(cat) {
     var list = db.items.filter(function (i) { return (i.cat || 'product') === cat; });
     var hp = hidePrices();
@@ -833,17 +872,33 @@ var GM_XLSX = (function () {
       var leftTxt = isSet && !rawSets ? GM.setLeftover(db, i.id).map(function (x) { return GM.fmt(x.qty) + ' ' + esc(x.name); }).join(' + ') : '';
       var subStyle = 'display:block;font-size:10.5px;color:var(--muted);line-height:1.45';
       var recipeTxt = isSet ? '<span style="' + subStyle + '">' + i.recipe.map(function (x) { var ci = db.items.find(function (y) { return y.id === x.itemId; }); return GM.fmt(x.qty) + ' ' + esc(ci ? ci.name : '?'); }).join(' + ') + '</span>' + (leftTxt ? '<span style="' + subStyle + '">فاضل: ' + leftTxt + '</span>' : '') : '';
-      return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
+      var avail0 = GM.physical(db, i.id) - GM.reserved(db, i.id), mn0 = Number(i.min || 0);
+      var attnNow = (mn0 > 0 && avail0 <= mn0) || avail0 < 0 || ((i.buy || 0) > 0 && (i.price || 0) > 0 && (i.price || 0) < (i.buy || 0)) ? '1' : '0';
+      return '<tr data-nm="' + esc(((i.name || '') + ' ' + (i.code || '')).toLowerCase()) + '" data-cat="' + esc(i.catName || '') + '" data-unit="' + esc(i.unit || '') + '" data-attn="' + attnNow + '"><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (isSet ? ' <span class="pill info">طقم</span>' : '') + (!isSet && i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + recipeTxt + '</td>' +
         '<td class="m-hide">' + esc(i.catName || '—') + '</td><td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
         (hp ? '' : '<td>' + (isSet ? GM.fmt(GM.setRecipeBuy(db, i.id)) + '<span class="muted" style="font-size:10.5px">*</span>' : GM.fmt(i.buy || 0)) + '</td><td><b>' + GM.fmt(isSet ? GM.priceFor(db, i.id, '', 'sale') : (i.price || 0)) + '</b>' + (isSet && i.priceMode !== 'fixed' ? '<span class="muted" style="font-size:10.5px">*</span>' : '') + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
         '<td class="row-act"><button class="btn sm primary only-mobile" style="padding:6px 7px" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
+    var catsNow = [], unitsNow = [];
+    list.forEach(function (i) { if (i.catName && catsNow.indexOf(i.catName) < 0) catsNow.push(i.catName); if (i.unit && unitsNow.indexOf(i.unit) < 0) unitsNow.push(i.unit); });
+    catsNow.sort(); unitsNow.sort();
+    var filterBar = list.length ? '<div class="card" style="margin-bottom:10px"><div style="padding:10px 12px">' +
+      '<input id="itQ" oninput="GM_FILT(\'q\',this.value.toLowerCase())" placeholder="دور بالاسم أو الكود" style="width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:10px;font-family:inherit;font-size:14px">' +
+      '<div class="qa wrap" style="margin-top:8px">' +
+      '<select onchange="GM_FILT(\'cat\',this.value)" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;font-family:inherit;font-size:13px;background:#fff"><option value="">كل التصنيفات</option>' +
+      catsNow.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') + '</select>' +
+      '<select onchange="GM_FILT(\'unit\',this.value)" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;font-family:inherit;font-size:13px;background:#fff"><option value="">كل الوحدات</option>' +
+      unitsNow.map(function (u) { return '<option value="' + esc(u) + '">' + esc(u) + '</option>'; }).join('') + '</select>' +
+      '<button class="btn sm" onclick="this.classList.toggle(\'on\');GM_FILT(\'attn\',this.classList.contains(\'on\'))">محتاج انتباه</button>' +
+      '</div><p class="muted" style="font-size:11.5px;margin:6px 0 0">ظاهر <b id="itCount">' + list.length + '</b> من ' + list.length + ' صنف</p></div></div>' : '';
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
       var setNote = (!hp && list.some(function (i) { return GM.isSet(i); })) ? '<p class="muted" style="font-size:10.5px;line-height:1.6;margin:0;padding:8px 12px 10px;border-top:1px solid hsl(214 18% 94%)">* الطقم: سعر الشراء = مجموع أسعار شراء مكوناته، وسعر البيع محسوب من مكوناته (إلا لو حطيت له سعر ثابت).</p>' : '';
       return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + list.length + ' صنف</p></div>' +
-      '<div class="qa"><button class="btn primary" data-act="newItem' + (cat === 'consumable' ? 'C' : '') + '">+ صنف</button>' + (cat === 'consumable' ? '' : '<button class="btn" data-act="newSet">+ طقم</button>') + '</div></div>' +
-      '<div class="card">' + (list.length ? '<table class="tbl"><thead><tr>' + head + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>' + setNote
-        : '<p class="empty">مفيش أصناف هنا. اضغط «+ صنف».</p>') + '</div>';
+      '<div class="qa"><button class="btn primary" data-act="newItem' + (cat === 'consumable' ? 'C' : '') + '">+ صنف</button><button class="btn" data-act="bulkAdd">+ بالجملة</button>' + (cat === 'consumable' ? '' : '<button class="btn" data-act="newSet">+ طقم</button>') + '</div></div>' +
+      filterBar +
+      '<div class="card">' + (list.length ? '<table class="tbl" id="itemsTbl"><thead><tr>' + head + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>' + setNote
+        : '<p class="empty">مفيش أصناف هنا. اضغط «+ صنف».</p>') + '</div>' +
+      '<p class="empty" id="itEmpty" style="display:none">مفيش صنف مطابق للفلتر.</p>';
   }
   R.partners = function () {
     return '<div class="page-head"><div><h1>العملاء والموردين</h1></div><div class="qa"><button class="btn primary" data-act="newPartner">+ جديد</button></div></div>' +
@@ -2026,6 +2081,7 @@ var GM_XLSX = (function () {
     if (a === 'newItem') { editItem(null, 'product'); return; }
     if (a === 'newItemC') { editItem(null, 'consumable'); return; }
     if (a === 'newUser') userForm();
+    if (a === 'bulkAdd') { bulkAdd(); return; }
     if (a === 'newRole') {
       var keys = Object.keys(ensureRoles(db)).map(function (k) { return { value: k, label: roleName(k) }; });
       formModal('صلاحية جديدة', [{ name: 'name', label: 'اسم الصلاحية' }, { name: 'base', label: 'تبدأ من', type: 'select', options: keys }], 'إضافة', function (d) {
