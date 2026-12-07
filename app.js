@@ -1662,12 +1662,23 @@ var GM_XLSX = (function () {
       '<div class="qa wrap"><button class="btn" data-act="join">انضم بالكود</button></div>' +
       '</div>';
   }
+  /* آخر نسخة احتياطية اتنزلت من الجهاز ده — للعرض بس، مفيش أي رقم بيتحسب منها */
+  var BACKUP_LAST_KEY = 'gm_backup_last';
+  function backupLast() { try { return JSON.parse(localStorage.getItem(BACKUP_LAST_KEY) || 'null'); } catch (e) { return null; } }
+  function backupSetLast(v) { try { localStorage.setItem(BACKUP_LAST_KEY, JSON.stringify(v)); } catch (e) { } }
+  function backupLine() {
+    var b = backupLast();
+    if (!b) return '<p class="muted">لسه مفيش نسخة اتنزلت من الجهاز ده. النسخة ملف واحد تقدر تحفظه في أي مكان وترجع بيه.</p>';
+    return '<p class="muted">آخر نسخة: <b>' + esc(String(b.at || '').slice(0, 16).replace('T', ' ')) + '</b> — ' +
+      GM.fmt(b.docs || 0) + ' مستند — بصمة <span dir="ltr">' + esc(b.hashShort || '') + '</span></p>';
+  }
   R.settings = function () {
     return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
       '<div class="card"><div class="card-h"><h3>البيانات</h3></div>' +
       '<p class="muted">البيانات محفوظة على هذا الجهاز في هذا المتصفح، وكل شركة ليها نسخة لوحدها. اعمل نسخة احتياطية بانتظام.</p>' +
       '<div class="kv"><span>الشركة المفتوحة</span><b>' + esc(coName(coActive()) || '—') + '</b></div>' +
       '<div class="qa wrap" style="margin-bottom:6px"><button class="btn" data-go="#/group">المجموعة</button><button class="btn" data-go="#/companies">الشركات</button></div>' +
+      backupLine() +
       '<div class="qa wrap"><button class="btn primary" data-act="backup">تنزيل نسخة احتياطية</button>' +
       '<button class="btn" data-act="wbExport">تنزيل ملف إكسل (نسخة من البرنامج)</button>' +
       '<label class="btn">استرجاع نسخة<input type="file" id="restoreFile" accept="application/json" hidden></label>' +
@@ -3287,12 +3298,18 @@ var GM_XLSX = (function () {
     }
     if (a === 'wbExport') { exportWorkbook(); return; }
     if (a === 'backup') {
-      var blob = new Blob([JSON.stringify(hidePrices() ? sanitize(db) : db, null, 2)], { type: 'application/json' });
+      /* النسخة بقت ملف موقّع: علامة البرنامج + الإصدار + عدد كل حاجة + بصمة sha256 */
+      var src = hidePrices() ? sanitize(db) : db;
+      var ex = (typeof BACKUP !== 'undefined') ? BACKUP.exportBook(src, { label: 'نسخة يدوية', by: (SESSION && (SESSION.name || SESSION.user)) || '' }) : { error: 'موديول النسخ الاحتياطي مش محمّل' };
+      if (ex.error) { toast(ex.error, true); return; }
+      var blob = new Blob([ex.json], { type: 'application/json' });
       var url = URL.createObjectURL(blob);
       var coFile = (coName(coActive()) || 'backup').replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '-');
       var link = el('a'); link.href = url; link.download = 'ghoneim-metal-' + coFile + '-' + GM.today() + '.json'; link.click();
       setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
-      toast('تم تنزيل النسخة');
+      backupSetLast({ at: new Date().toISOString(), docs: (ex.ok.counts || {}).docs || 0, hashShort: ex.hashShort });
+      save(); render();
+      toast('تم تنزيل النسخة — بصمة ' + ex.hashShort);
     }
     if (a === 'waSave') {
       var c0 = waCfg();
@@ -3540,14 +3557,27 @@ var GM_XLSX = (function () {
     if (e.target.id === 'restoreFile' && e.target.files[0]) {
       var f = e.target.files[0], rd = new FileReader();
       rd.onload = function () {
-        var parsed;
-        try { parsed = JSON.parse(rd.result); if (!parsed || parsed.v !== 1) throw new Error('ملف غير صالح'); }
-        catch (err) { toast('ملف غير صالح: ' + err.message, true); return; }
-        confirmBox('استرجاع نسخة', 'هيتم استبدال بيانات شركة «' + (coName(coActive()) || '') + '» بالنسخة دي (' + ((parsed.docs || []).length) + ' مستند). الشركات التانية ماتتأثرش. متأكد؟', 'استرجاع', function () {
-          db = parsed;
+        var txt = String(rd.result || '');
+        if (typeof BACKUP === 'undefined') { toast('موديول النسخ الاحتياطي مش محمّل', true); return; }
+        var ins = BACKUP.inspectBackup(txt).ok;
+        /* ملف مش نسخة، أو نسخة ناقصة/معدّلة: بنقول السبب ومابنلمسش الدفتر */
+        if (!ins.isBackup) { toast('الملف مش نسخة من البرنامج — الدفتر مالمسش', true); return; }
+        if (ins.problems && ins.problems.length) { toast('النسخة مرفوضة: ' + ins.problems[0], true); return; }
+        var t = ins.totals || {};
+        var sum = 'نسخة ' + String(ins.createdAt || '').slice(0, 16).replace('T', ' ') + ' — ' + GM.fmt(ins.docCount || 0) + ' مستند، ' +
+          GM.fmt((ins.counts || {}).items || 0) + ' صنف، ' + GM.fmt((ins.counts || {}).partners || 0) + ' طرف. ' +
+          'مبيعات ' + GM.fmt(t.sales || 0) + '، خزائن ' + GM.fmt(t.cash || 0) + '. بصمة ' + (ins.hashShort || '') + '.';
+        confirmBox('استرجاع نسخة', 'هيتم استبدال بيانات شركة «' + (coName(coActive()) || '') + '» بالنسخة دي. ' + sum +
+          ' الشركات التانية ماتتأثرش، وفي نسخة رجوع بتتحفظ قبل الاستبدال.', 'استرجاع', function () {
+          var res = BACKUP.restoreBook(db, txt, { by: (SESSION && (SESSION.name || SESSION.user)) || '' });
+          if (res.error) { toast(res.error, true); return; }
+          db = res.book;
           db.meta = db.meta || {};
           db.meta.company = coName(coActive()) || db.meta.company;
-          save(); render(); toast('تم الاسترجاع');
+          /* نسخة الرجوع تتسجل على الجهاز، فلو الاسترجاع مش عاجبه يرجع بضغطة */
+          if (res.rollback && res.rollback.json) backupSetLast({ at: res.restored.at, docs: (res.rollback.counts || {}).docs || 0, hashShort: res.rollback.hashShort, rollback: true });
+          save(); render();
+          toast('تم الاسترجاع — بصمة ' + (res.restored.hashShort || ''));
         }, true);
       };
       rd.readAsText(f);
