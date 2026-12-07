@@ -379,6 +379,11 @@
         return call(table, { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(rows) })
           .then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e.message || e) }; });
       },
+      /* حذف صفوف بمسار كامل — بيستخدمه النسخ الاحتياطي السحابي (تنضيف أجزاء اليوم) */
+      del: function (path) {
+        return call(path, { method: 'DELETE', headers: hdr() })
+          .then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e.message || e) }; });
+      },
       patch: function (path, body) {
         return call(path, { method: 'PATCH', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
           .then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e.message || e) }; });

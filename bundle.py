@@ -2,7 +2,7 @@ import re, sys
 
 # كل الموديولات بتدخل البناء — أي ملف جديد لازم يتضاف هنا، وإلا مش هيوصل للمستخدم.
 MODULES = ['logic.js', 'sync.js', 'inbox.js', 'cheques.js', 'roles.js', 'aging.js', 'stocktake.js', 'alerts.js',
-           'fastpartner.js', 'quotes.js', 'backup.js', 'audit.js', 'perm.js', 'users.js', 'rolefix.js', 'app.js']
+           'fastpartner.js', 'quotes.js', 'backup.js', 'cloudbackup.js', 'audit.js', 'perm.js', 'users.js', 'rolefix.js', 'app.js']
 
 h = open('index.html', encoding='utf-8').read()
 src = {f: open(f, encoding='utf-8').read() for f in MODULES}

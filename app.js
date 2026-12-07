@@ -367,8 +367,19 @@ var GM_XLSX = (function () {
      المزامنة مطفية افتراضيًا لحد ما تتفعّل بـ gm_sync_on = 1 */
   var SYNC_CFG = { url: 'https://waxggskhblwpkvezeoxk.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndheGdnc2toYmx3cGt2ZXplb3hrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzAyMTAsImV4cCI6MjExMjE0NjIxMH0.LYjIk18LYylwemP-0Ae0Xnywok_CKPdmcfYaskSdpd4' };
   var SYNC_STATE = { ready: false, last: '', applied: 0 };
+  /* إعدادات المزامنة: الافتراضي هو مشروع الشركة. ممكن تتحول لمشروع تاني من
+     gm_sync_url/gm_sync_key على الجهاز (اختبار أو مشروع نسخة) من غير أي كود. */
+  function syncCfg() {
+    var c = SYNC_CFG;
+    try {
+      var u = localStorage.getItem('gm_sync_url'), k = localStorage.getItem('gm_sync_key');
+      if (u && k) return { url: String(u).replace(/\/+$/, ''), key: String(k) };
+    } catch (e) { }
+    return c;
+  }
   function syncStart() {
     if (!syncOn() || typeof GM_SYNC === 'undefined' || !coActive() || hidePrices()) return;
+    SYNC_CFG = syncCfg();
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
     var keep = function (r) { try { localStorage.setItem('gm_sync_auth', JSON.stringify(r)); } catch (e) { } return r; };
@@ -388,6 +399,7 @@ var GM_XLSX = (function () {
       }).then(function (dbCoId) {
       SYNCX = GM_SYNC.create({ storage: localStorage, companyId: dbCoId, transport: tr, onDupNo: onDupNo });
       SYNC_STATE.ready = true;
+      SYNC_STATE.tr = tr;
       /* أول مرة: الكتاب اللي على الجهاز لازم يترفع كله، مش بس التعديلات الجديدة */
       try { SYNCX.capture(db); } catch (e) { }
       return SYNCX.push().then(function (r1) {
@@ -396,6 +408,8 @@ var GM_XLSX = (function () {
           SYNC_STATE.last = syncFailText(r1 && r1.failed);
           if (location.hash === '#/settings') render();
           if (r2.applied) render();
+          /* بعد أول مزامنة ناجحة: نسخة سحابية يومية لو لسه مفيش نسخة النهارده */
+          try { cloudBackupDaily(); } catch (e0) { }
           return { pushed: r1.pushed || 0, applied: r2.applied || 0 };
         });
       });
@@ -802,6 +816,140 @@ var GM_XLSX = (function () {
     return { cfg: cfg, setCfg: setCfg, ses: ses, setSes: setSes, rev: rev, dirty: dirty, ready: ready, authed: authed, status: status,
       login: login, signup: signup, sync: sync, queue: queue, boot: boot, markDirty: function () { queue(); } };
   })();
+
+  /* ---------- النسخة الاحتياطية السحابية (كاملة، يومية، بكود استرجاع) ----------
+     الدفتر بيتقسم أجزاء وبيتخزن في gm_slices بشريحة gm_backup — من غير أي جدول جديد.
+     المزامنة بتتجاهل الشريحة دي، فهي مش جزء من الدفتر. */
+  var CLOUDBK_LAST = 'gm_cloud_backup_last', RESTORE_LOG = 'gm_restore_log', RESTORE_CODE = 'gm_restore_code';
+  function cloudbkLast() { try { return JSON.parse(localStorage.getItem(CLOUDBK_LAST) || 'null'); } catch (e) { return null; } }
+  function cloudbkSetLast(v) { try { localStorage.setItem(CLOUDBK_LAST, JSON.stringify(v)); } catch (e) { } }
+  function restoreLogAdd(v) {
+    try { var a = JSON.parse(localStorage.getItem(RESTORE_LOG) || '[]'); a.unshift(v); localStorage.setItem(RESTORE_LOG, JSON.stringify(a.slice(0, 30))); } catch (e) { }
+  }
+  function restoreCodeSaved() { try { return localStorage.getItem(RESTORE_CODE) || ''; } catch (e) { return ''; } }
+  function restoreCodeSet(c) { try { localStorage.setItem(RESTORE_CODE, String(c || '')); } catch (e) { } }
+  function restoreCode() { return (SYNC_STATE.companyId || restoreCodeSaved() || '').trim(); }
+  function cloudReady() { return !!(typeof CLOUDBK !== 'undefined' && SYNC_STATE.tr && SYNC_STATE.companyId); }
+  function bookHasData(b) {
+    if (!b) return false;
+    var ks = ['docs', 'items', 'partners', 'cheques', 'stocktakes', 'fastPartners', 'assets', 'stages'];
+    for (var i = 0; i < ks.length; i++) { var a = b[ks[i]]; if (a && a.length) return true; }
+    return false;
+  }
+  /* المستخدمون في الدفتر المسترجع: بنحوّلهم لسجل الدخول على الجهاز (بالـhash، من غير نص صريح) */
+  function usersFromBook(book) {
+    try {
+      var cur = usersList() || [], cid = coActive();
+      var next = (book.users || []).map(function (u, i) {
+        var prev = null;
+        for (var k = 0; k < cur.length; k++) { if (cur[k] && (cur[k].id === u.id || (u.phone && cur[k].phone === u.phone))) { prev = cur[k]; break; } }
+        prev = prev || {};
+        var rec = { id: u.id || prev.id || GM.uid('u'), name: u.name || prev.name || 'مستخدم', phone: u.phone || '', owner: (u.role === 'admin'), co: {} };
+        if (u.pinHash && u.pinSalt) { rec.pinHash = u.pinHash; rec.pinSalt = u.pinSalt; }
+        else if (prev.pinHash && prev.pinSalt) { rec.pinHash = prev.pinHash; rec.pinSalt = prev.pinSalt; }
+        else if (u.pin) { rec.pin = u.pin; }
+        rec.co[cid] = (u.role === 'admin') ? 'admin' : (u.role || 'viewer');
+        return rec;
+      });
+      if (!next.length) return 0;
+      next[0].owner = true; next[0].co[cid] = 'admin';
+      saveUsers(next);
+      return next.length;
+    } catch (e) { return 0; }
+  }
+  function cloudBackupNow(loud) {
+    if (typeof BACKUP === 'undefined' || typeof CLOUDBK === 'undefined') return Promise.resolve({ error: 'module' });
+    if (!cloudReady()) { if (loud) toast('المزامنة مش جاهزة — شغّل النسخة السحابية من كارت المزامنة', true); return Promise.resolve({ error: 'not-ready' }); }
+    var src = hidePrices() ? sanitize(db) : db;
+    var ex = BACKUP.exportBook(src, { label: 'نسخة سحابية يومية', by: (SESSION && (SESSION.name || SESSION.user)) || '' });
+    if (ex.error) { if (loud) toast(ex.error, true); return Promise.resolve({ error: ex.error }); }
+    var at = new Date().toISOString(), day = CLOUDBK.dayOf(at), tr = SYNC_STATE.tr, cid = SYNC_STATE.companyId;
+    var rows = CLOUDBK.rowsFor(cid, at, ex.json, { day: day, meta: { docs: (ex.ok.counts || {}).docs || 0, hashShort: ex.hashShort } });
+    var q = 'gm_slices?company_id=eq.' + encodeURIComponent(cid) + '&slice=eq.' + CLOUDBK.SLICE;
+    return tr.del(q + '&id=like.' + encodeURIComponent(CLOUDBK.dayPattern(day)))
+      .then(function () { return tr.post('gm_slices', rows); })
+      .then(function (res) {
+        if (!res || !res.ok) throw new Error((res && res.error) || 'الرفع فشل');
+        cloudbkSetLast({ at: at, day: day, docs: (ex.ok.counts || {}).docs || 0, hashShort: ex.hashShort, parts: rows.length, code: cid });
+        /* الاحتفاظ بآخر ٣٠ يوم بس — القديم بيتشال */
+        tr.del(q + '&id=lt.' + encodeURIComponent(CLOUDBK.cutoffDay(at, CLOUDBK.KEEP_DAYS)));
+        if (loud) toast('اتعملت نسخة سحابية — ' + GM.fmt((ex.ok.counts || {}).docs || 0) + ' مستند، ' + rows.length + ' جزء');
+        if (location.hash === '#/settings') render();
+        return { ok: true, parts: rows.length };
+      }, function (e) {
+        if (loud) toast('النسخة السحابية فشلت: ' + String(e.message || e), true);
+        return { error: String(e.message || e) };
+      });
+  }
+  function cloudBackupDaily() {
+    try {
+      if (!syncOn() || hidePrices() || !cloudReady() || !bookHasData(db)) return;
+      var last = cloudbkLast(), today = CLOUDBK.dayOf(new Date().toISOString());
+      if (last && last.day === today) return;
+      cloudBackupNow(false);
+    } catch (e) { }
+  }
+  /* استرجاع نسخة سحابية بكود الشركة — بيسأل قبل أي استبدال، ويسجّل القرار */
+  function cloudRestore(code) {
+    if (typeof BACKUP === 'undefined' || typeof CLOUDBK === 'undefined') return toast('موديول النسخ مش محمّل', true);
+    if (!cloudReady()) return toast('المزامنة مش جاهزة — افتح البرنامج من اللينك وشغّل المزامنة الأول', true);
+    code = String(code || '').trim();
+    if (!code) return toast('اكتب كود الاسترجاع', true);
+    var tr = SYNC_STATE.tr;
+    toast('بندوّر على النسخة…');
+    return tr.get('gm_slices?company_id=eq.' + encodeURIComponent(code) + '&slice=eq.' + CLOUDBK.SLICE + '&order=id.asc&limit=1000')
+      .then(function (rows) {
+        var asm = CLOUDBK.assemble(rows);
+        if (asm.error) { toast(asm.error, true); return; }
+        var v = BACKUP.validateBackup(asm.ok.json);
+        if (v.error) { toast('النسخة مرفوضة — ' + v.error, true); return; }
+        var t = v.ok.totals || {}, c = v.ok.counts || {};
+        var localHas = bookHasData(db);
+        var body = '<p class="muted">نسخة ' + esc(CLOUDBK.label(asm.ok.at)) + ' — ' + GM.fmt(c.docs || 0) + ' مستند، ' +
+          GM.fmt(c.items || 0) + ' صنف، ' + GM.fmt(c.partners || 0) + ' طرف. بصمة <span dir="ltr">' + esc(asm.ok.hashShort) + '</span>.</p>' +
+          (localHas ? '<p class="warnbar" style="margin:8px 0">الجهاز ده فيه بيانات. لو كمّلت، بيانات الجهاز هتتحفظ في نسخة رجوع على المتصفح، والسحابة هي اللي هتبقى المفتوحة.</p>' : '<p class="muted">الجهاز ده فاضي، فالنسخة هتنزل عليه كاملة.</p>') +
+          '<p class="muted">الشركة المفتوحة: <b>' + esc(coName(coActive()) || '') + '</b>.</p>';
+        confirmBox('استرجاع من السحابة', '', 'استرجاع', function () { }, true);
+        /* نستبدل نص المودال بالتفاصيل (confirmBox بياخد نص واحد، فبنكتب فوقه) */
+        var sb = document.querySelector('.sheet-body');
+        if (sb) sb.innerHTML = body;
+        var okBtn = $('#cOk');
+        if (okBtn) okBtn.onclick = function () {
+          var res = BACKUP.restoreBook(db, asm.ok.json, { by: (SESSION && (SESSION.name || SESSION.user)) || '', note: 'سحابي ' + asm.ok.day });
+          closeModal();
+          if (res.error) { toast(res.error, true); return; }
+          db = res.book;
+          db.meta = db.meta || {};
+          db.meta.company = coName(coActive()) || db.meta.company;
+          var un = usersFromBook(db);
+          /* الكود بيتحفظ على الجهاز، والخريطة بتتظبط عشان المزامنة تكمل على نفس الشركة */
+          restoreCodeSet(code);
+          try { var m = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); m[coActive()] = code; localStorage.setItem('gm_sync_co_map', JSON.stringify(m)); } catch (e) { }
+          if (res.rollback && res.rollback.json) backupSetLast({ at: res.restored.at, docs: (res.rollback.counts || {}).docs || 0, hashShort: res.rollback.hashShort, rollback: true });
+          restoreLogAdd({ at: new Date().toISOString(), kind: 'cloud', code: code, day: asm.ok.day, docs: c.docs || 0, localHad: localHas, users: un });
+          save(); render();
+          toast('تم استرجاع بيانات الشركة من السحابة — ' + GM.fmt(c.docs || 0) + ' مستند');
+        };
+      }, function (e) { toast('الاسترجاع فشل: ' + String(e.message || e), true); });
+  }
+  /* كارت الإعدادات */
+  function cloudBackupCard() {
+    var code = restoreCode(), last = cloudbkLast();
+    var ready = cloudReady();
+    return '<div class="card"><div class="card-h"><h3>النسخة اليومية والاسترجاع بكود</h3>' +
+      (last ? '<span class="pill ok">آخر نسخة ' + esc(CLOUDBK.label(last.at)) + '</span>' : '<span class="pill rev">لسه مفيش</span>') + '</div>' +
+      '<div style="padding:0 16px 14px">' +
+      '<p class="muted">نسخة كاملة من دفتر الشركة بتترفع لوحدها مرة كل يوم على السيرفر. لو الجهاز ضاع أو اتغير، بتكتب كود الاسترجاع على الجهاز الجديد وينزل الدفتر كامل.</p>' +
+      (last ? '<div class="kv"><span>آخر نسخة سحابية</span><b dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</b></div>' +
+        '<div class="kv"><span>مستندات النسخة</span><b>' + GM.fmt(last.docs || 0) + '</b></div>' : '') +
+      '<div class="kv"><span>كود الاسترجاع</span><b class="mono" id="rcCode" dir="ltr">' + esc(code || '—') + '</b></div>' +
+      '<div class="qa wrap" style="padding:8px 0"><button class="btn primary" data-act="cloudBk"' + (ready ? '' : ' disabled') + '>نسخة سحابية الآن</button>' +
+      '<button class="btn" data-act="copyCode">نسخ كود الاسترجاع</button></div>' +
+      (ready ? '' : '<p class="muted" style="color:#b26a00">المزامنة مش شغالة على الجهاز ده. شغّلها من كارت «النسخة السحابية» تحت عشان النسخة ترفع.</p>') +
+      '<label class="fld"><span>استرجاع على جهاز جديد — كود الاسترجاع</span><input id="rcInput" placeholder="كود الاسترجاع من الجهاز القديم"></label>' +
+      '<div class="qa wrap"><button class="btn" data-act="cloudRestore">استرجاع من السحابة</button></div>' +
+      '</div></div>';
+  }
 
   /* النسخة الاحتياطية السحابية: مفتاح واحد بيشغّلها ويطفّيها. الدفتر الأساسي على الجهاز دايمًا. */
   function syncCard() {
@@ -1797,6 +1945,7 @@ var GM_XLSX = (function () {
       payCard() +
       taxCard() +
       syncCard() +
+      cloudBackupCard() +
       teamCard() +
       /* الكارت القديم (قاعدة البيانات الأونلاين) مخفي: بقى ملخبط جنب الكارت الجديد، وطريقة قديمة اتستبدلت.
          بيتفتح بالكود gmcloud=1 لو احتجناه يوم من الأيام. */
@@ -3809,6 +3958,18 @@ var GM_XLSX = (function () {
       return;
     }
     if (a === 'wbExport') { exportWorkbook(); return; }
+    if (a === 'cloudBk') { cloudBackupNow(true); return; }
+    if (a === 'copyCode') {
+      var cc = restoreCode();
+      if (!cc) return toast('مفيش كود استرجاع على الجهاز ده', true);
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(cc).then(function () { toast('اتنسخ كود الاسترجاع'); }, function () { toast('مقدرتش أنسخ — الكود مكتوب في الكارت', true); });
+        } else toast('الكود: ' + cc);
+      } catch (eC) { toast('الكود: ' + cc); }
+      return;
+    }
+    if (a === 'cloudRestore') { cloudRestore(($('#rcInput') || {}).value || ''); return; }
     if (a === 'backup') {
       /* النسخة بقت ملف موقّع: علامة البرنامج + الإصدار + عدد كل حاجة + بصمة sha256 */
       var src = hidePrices() ? sanitize(db) : db;
