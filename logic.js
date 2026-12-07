@@ -264,7 +264,7 @@ var GM = (function () {
   /* نفس حساب الربح بس بفترة: من/إلى (شاملين). تقرير اليوم بيستخدم الدالة دي نفسها
      عشان رقم الربح في التقرير يطابق شاشة الأرباح بالجنيه. */
   function profitFor(db, from, to) {
-    var rev = 0, cogs = 0, exp = 0;
+    var rev = 0, cogs = 0, exp = 0, other = 0;   /* other = إيراد مش من الفواتير (حصة شريك مثلًا) */
     (db.docs || []).forEach(function (d) {
       if (d.reversed) return;
       if (from && String(d.date || '') < String(from)) return;
@@ -280,7 +280,7 @@ var GM = (function () {
         return;
       }
       /* إيراد للشركة (زي حصة الشركة من صفقة شريك): بيدخل الإيراد والربح زي الفاتورة */
-      if (d.kind === 'income') { rev += docTotal(d); return; }
+      if (d.kind === 'income') { other += docTotal(d); rev += docTotal(d); return; }
       if (d.kind !== 'invoice') return;
       var so = d.ref ? (db.docs || []).filter(function (x) { return x.kind === 'sale' && x.no === d.ref; })[0] : null;
       (d.lines || []).forEach(function (l) {
@@ -292,7 +292,7 @@ var GM = (function () {
       });
       rev += Number(d.extra) || 0;
     });
-    return { revenue: r2(rev), cogs: r2(cogs), expenses: r2(exp), profit: r2(rev - cogs - exp) };
+    return { revenue: r2(rev), invoices: r2(rev - other), otherIncome: r2(other), cogs: r2(cogs), expenses: r2(exp), profit: r2(rev - cogs - exp) };
   }
 
   /* ---------- payment mode & automatic cash posting ---------- */

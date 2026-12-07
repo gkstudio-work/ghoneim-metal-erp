@@ -474,6 +474,7 @@ var GM_XLSX = (function () {
     var list = auditRuns(); list.unshift(r);
     try { localStorage.setItem(AUDIT_KEY, JSON.stringify(list.slice(0, 50))); } catch (e) { }
   }
+  function auditClearBar() { var b = document.getElementById('auditBar'); if (b && b.parentNode) b.parentNode.removeChild(b); }
   function auditSchedule(why) {
     if (typeof GM_AUDIT === 'undefined') return;
     clearTimeout(AUDIT_T);
@@ -481,6 +482,8 @@ var GM_XLSX = (function () {
   }
   function auditRunNow(why) {
     if (typeof GM_AUDIT === 'undefined') return null;
+    if (!coActive()) return null;   /* مفيش شركة مفتوحة */
+    if (document.querySelector('.login')) return null;   /* شاشة الدخول */
     var r;
     try { r = GM_AUDIT.run(db); } catch (e) { return null; }
     r.why = why || 'auto';
@@ -504,29 +507,44 @@ var GM_XLSX = (function () {
     if (b.note) return b.note + (b.item ? ' · ' + b.item : '');
     return c.detail || '';
   }
+  /* الشريط سطر واحد بس: العنوان + عدد الفروق. التفاصيل في شاشة فحص الحسابات. */
+  function auditSig(r) {
+    return (r.checks || []).filter(function (c) { return !c.ok; }).map(function (c) { return c.id; }).join(',') + '|' + r.failed;
+  }
+  function auditDismissed() { try { return localStorage.getItem('gm_audit_dismissed') || ''; } catch (e) { return ''; } }
+  function auditBarVisibleNow() {
+    /* مفيش شريط على شاشة الدخول ولا قبل اختيار الشركة */
+    if (!coActive()) return false;
+    if (document.querySelector('.login')) return false;
+    return true;
+  }
+  function auditCountAr(n) {
+    if (n === 1) return 'فيه فرق واحد';
+    if (n === 2) return 'فيه فرقين';
+    if (n <= 10) return 'فيه ' + n + ' فروق';
+    return 'فيه ' + n + ' فرق';
+  }
   function auditBar(r) {
     var bar = document.getElementById('auditBar');
-    if (!r || !r.failed || hidePrices()) { if (bar) bar.parentNode.removeChild(bar); return; }
+    var kill = function () { if (bar && bar.parentNode) bar.parentNode.removeChild(bar); };
+    if (!r || !r.failed || hidePrices() || !auditBarVisibleNow()) { kill(); return; }
+    if (auditDismissed() === auditSig(r)) { kill(); return; }
     if (!bar) {
       bar = document.createElement('div'); bar.id = 'auditBar';
       bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#b3261e;color:#fff;' +
-        'padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;direction:rtl;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+        'padding:7px 10px;display:flex;gap:8px;align-items:center;font-size:13px;direction:rtl;' +
+        'box-shadow:0 2px 8px rgba(0,0,0,.3);white-space:nowrap;overflow:hidden';
       document.body.appendChild(bar);
     }
-    var c = r.checks.filter(function (x) { return !x.ok; })[0] || {};
-    var b = (c.bad && c.bad[0]) || null;
-    bar.innerHTML = '<b>⚠ فحص الحسابات: ' + esc(c.title || 'فيه فرق') + '</b>' +
-      '<span style="flex:1;min-width:160px">' + esc(auditBadLine(c, b)) + '</span>' +
-      (b && b.doc ? '<button class="btn sm" id="auditBarGo" style="background:#fff;color:#b3261e">افتح ' + esc(b.doc) + '</button>' : '') +
-      '<button class="btn sm" id="auditBarAll" style="background:#fff;color:#b3261e">كل الفحص</button>' +
-      '<button class="btn sm" id="auditBarX" style="background:transparent;color:#fff;border:1px solid #fff">×</button>';
-    var goBtn = document.getElementById('auditBarGo');
-    if (goBtn) goBtn.onclick = function () {
-      var d = (db.docs || []).filter(function (x) { return String(x.no) === String(b.doc); })[0];
-      if (d) viewDoc(d.id); else go('#/auditcheck');
-    };
+    bar.innerHTML = '<b style="flex:0 0 auto">⚠ فحص الحسابات</b>' +
+      '<span style="flex:1 1 auto;overflow:hidden;text-overflow:ellipsis">' + auditCountAr(r.failed) + '</span>' +
+      '<button class="btn sm" id="auditBarAll" style="flex:0 0 auto;background:#fff;color:#b3261e">اعرض</button>' +
+      '<button class="btn sm" id="auditBarX" style="flex:0 0 auto;background:transparent;color:#fff;border:1px solid #fff;padding:2px 8px">×</button>';
     document.getElementById('auditBarAll').onclick = function () { go('#/auditcheck'); };
-    document.getElementById('auditBarX').onclick = function () { bar.style.display = 'none'; };
+    document.getElementById('auditBarX').onclick = function () {
+      try { localStorage.setItem('gm_audit_dismissed', auditSig(r)); } catch (e) { }
+      kill();
+    };
   }
   function auditSend(r) {
     if (!syncOn() || typeof GM_SYNC === 'undefined' || hidePrices()) return;
@@ -1025,9 +1043,9 @@ var GM_XLSX = (function () {
       }
     });
   }
-  function receiveDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); qtyForm('receive', id); }
-  function deliverDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); qtyForm('deliver', id); }
-  function invoiceDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); qtyForm('invoice', id); }
+  function receiveDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); if (!permCan('approve', 'grn')) return toast(permWhy('approve', 'grn'), true); qtyForm('receive', id); }
+  function deliverDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); if (!permCan('approve', 'delivery')) return toast(permWhy('approve', 'delivery'), true); qtyForm('deliver', id); }
+  function invoiceDoc(id) { if (!canFull()) return toast('دورك مابيسمحش بالترحيل', true); if (!permCan('add', 'invoice')) return toast(permWhy('add', 'invoice'), true); qtyForm('invoice', id); }
   function docEditable(d) {
     if (!d || d.reversed) return false;
     if (['purchase', 'sale', 'quotation'].indexOf(d.kind) < 0) return false;
@@ -2171,7 +2189,16 @@ var GM_XLSX = (function () {
     var c = ensureRoles(db)[role()];
     return Number(roleLevels(c)[h] || 0);
   }
-  function allowed(h) { return lvl(h) > 0; }
+  function allowed(h) { return lvl(h) > 0 && permScreen(h); }
+  /* قرار الصلاحية بييجي من مصفوفة roles.js وقت التشغيل — مفيش صلاحية مكتوبة هنا */
+  function permCan(action, kind) { return typeof PERM === 'undefined' ? true : PERM.canOnDoc(role(), action, kind); }
+  function permScreen(h) { return typeof PERM === 'undefined' ? true : PERM.screenAllowed(role(), h); }
+  function permWhy(action, kind) {
+    var e = (typeof PERM !== 'undefined' && PERM.entityOfKind(kind)) || '';
+    var ent = (typeof ROLES !== 'undefined' && e && ROLES.entityOf(e)) || null;
+    var ar = { add: 'يضيف', edit: 'يعدّل', 'delete': 'يمسح', approve: 'يعتمد', view: 'يشوف' }[action] || action;
+    return 'صلاحيتك ماتسمحش إنك ' + ar + ' ' + ((ent && ent.ar) || 'المستند ده');
+  }
   function canEdit(h) { return lvl(h || location.hash) >= 2; }
   function canFull(h) { return lvl(h || location.hash) >= 3; }
   function readOnly() { return !canEdit(); }
@@ -2183,6 +2210,7 @@ var GM_XLSX = (function () {
   }
   function loginScreen() {
     document.body.classList.add('logging-in');
+    auditClearBar();   /* شاشة الدخول: مفيش شريط فحص قبل ما حد يدخل */
     var html = '<div class="login"><div class="login-card"><div class="brand" style="border:0;padding-bottom:8px"><div class="logo">GM</div><div><b>' + esc(coName(coActive()) || (db.meta && db.meta.group) || 'نظام الإدارة') + '</b><span>نظام الإدارة</span></div></div>' +
       '<label class="fld"><span>المستخدم</span><select id="lgUser">' + usersEnsure().map(function (u) {
         var cs = (coList() || []).filter(function (c) { return u.owner || u.co[c.id]; });
@@ -2205,6 +2233,7 @@ var GM_XLSX = (function () {
       var u = ul.filter(function (x) { return x.id === $('#lgUser').value; })[0];
       if (!u || String(u.pin) !== String($('#lgPin').value)) { $('#lgErr').textContent = 'الرقم السري غلط'; return; }
       SESSION = { id: u.id, name: u.name, phone: u.phone || '' };
+      setTimeout(function () { auditSchedule('login'); }, 600);
       GM.setActor(u.name);
       var mine = myCompanies();
       if (!mine.length) { SESSION = null; $('#lgErr').textContent = 'الحساب ده مش متسجل في أي شركة'; return; }
@@ -2283,8 +2312,27 @@ var GM_XLSX = (function () {
         (!u.owner ? '<button class="btn sm ghost" data-del-user="' + u.id + '">حذف</button>' : '') + '</td></tr>';
     }).join('');
     return '<div class="page-head"><div><h1>المستخدمون</h1><p class="muted">' + ul.length + ' مستخدم — الشخص الواحد ممكن يكون له دور مختلف في كل شركة</p></div><div class="qa"><button class="btn primary" data-act="newUser">+ مستخدم</button></div></div>' +
+      permCard() +
       '<div class="card">' + (ul.length ? '<table class="tbl"><thead><tr><th>الاسم</th><th>الشركات والدور</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p class="empty">مفيش مستخدمين — النظام مفتوح من غير دخول.</p>') + '</div>';
   };
+  /* كارت الأدوار التلاتة — كل سطر بيتقري من مصفوفة roles.js نفسها */
+  function permCard() {
+    if (typeof ROLES === 'undefined' || typeof PERM === 'undefined') return '';
+    var roles = [ROLES.ROLE.ADMIN, ROLES.ROLE.ACCOUNTANT, ROLES.ROLE.EMPLOYEE];
+    var ents = ROLES.entityKeys;
+    var head = '<tr><th>المستند</th>' + roles.map(function (r) { return '<th>' + esc(ROLES.roleNames[r] || r) + '</th>'; }).join('') + '</tr>';
+    var rows = ents.map(function (e) {
+      var ent = ROLES.entityOf(e);
+      return '<tr><td>' + esc(ent.ar || e) + '</td>' + roles.map(function (r) {
+        var acts = ROLES.actionsFor(r, e);
+        return '<td style="font-size:12px">' + (acts.length ? esc(acts.map(function (a) { return ROLES.actionsAr[a] || a; }).join('، ')) : '<span class="muted">—</span>') + '</td>';
+      }).join('') + '</tr>';
+    }).join('');
+    var mine = PERM.canon(role());
+    return '<div class="card"><div class="card-h"><h3>الأدوار التلاتة</h3><span class="muted">دورك الحالي: ' + esc(ROLES.roleNames[mine] || mine) + '</span></div>' +
+      '<div class="tblwrap"><table class="tbl"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div style="padding:8px 16px 14px"><p class="muted">الجدول ده بيتقري من مصفوفة الصلاحيات نفسها اللي بتحكم الزراير والحقول. أي تعديل فيها بيظهر هنا وفي البرنامج على طول.</p></div></div>';
+  }
   function roleName2(k, coId) {
     var b = readBook(coId);
     var cfg = b ? ensureRoles(b) : ensureRoles(db);
@@ -2703,7 +2751,10 @@ var GM_XLSX = (function () {
     box('قراءة الشهر',
       'من ' + monthStart + ' لحد ' + today + '.',
       [
-        { t: 'مبيعات الفترة: ' + GM.money(k.sales), s: 'مجموع الفواتير المرحّلة في الفترة' },
+        { t: 'مبيعات الفترة: ' + GM.money(k.sales), s: 'مجموع الفواتير المرحّلة في الفترة' +
+          ((GM.profitFor(db, monthStart, today).otherIncome || 0) > 0
+            ? ' + إيراد آخر ' + GM.money(GM.profitFor(db, monthStart, today).otherIncome) + ' = إجمالي إيراد ' + GM.money(GM.profitFor(db, monthStart, today).revenue)
+            : '') },
         { t: 'مصروفات الفترة: ' + GM.money(k.expenses), s: 'مستندات المصروفات في الفترة' },
         (function () {
           var es = GM.expenseSummary(db, monthStart, today);
@@ -2795,7 +2846,7 @@ var GM_XLSX = (function () {
           '<div class="kpi green"><span>الكاش والبنوك</span><b>' + GM.fmt(k.cash + k.bank) + '</b><i>ج.م</i></div>' +
           '<div class="kpi ' + (pr.profit < 0 ? 'red' : 'blue') + '"><span>الربح حتى الآن</span><b>' + GM.fmt(pr.profit) + '</b><i>ج.م</i></div>' +
           '</div>' +
-          '<p class="muted" style="font-size:11.5px;margin:10px 0 0;line-height:1.7">الربح = المبيعات المفوترة ' + GM.fmt(pr.revenue) +
+          '<p class="muted" style="font-size:11.5px;margin:10px 0 0;line-height:1.7">' + (pr.otherIncome > 0 ? 'إجمالي الإيراد ' + GM.fmt(pr.revenue) + ' (فواتير ' + GM.fmt(pr.invoices) + ' + إيراد آخر ' + GM.fmt(pr.otherIncome) + ')<br>' : '') + 'الربح = المبيعات المفوترة ' + GM.fmt(pr.revenue) +
           ' − تكلفة البضاعة المبيعة ' + GM.fmt(pr.cogs) + ' − المصروفات ' + GM.fmt(pr.expenses) +
           '<br>مبيعات الشركة دي لوحدها: ' + GM.fmt(k.sales) + ' — مستنداتها: ' + ((b.docs || []).length) + '</p>';
       }
@@ -2974,6 +3025,10 @@ var GM_XLSX = (function () {
     var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-prmat]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
+    if (t.dataset.rev || t.dataset.delDoc) {
+      var pd = db.docs.find(function (x) { return x.id === (t.dataset.rev || t.dataset.delDoc); });
+      if (pd && !permCan('delete', pd.kind)) { toast(permWhy('delete', pd.kind), true); return; }
+    }
     if (!canFull() && (t.dataset.delDoc || t.dataset.rev || t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.finish || t.dataset.conv || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف أو الترحيل', true); return; }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
