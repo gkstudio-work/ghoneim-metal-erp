@@ -263,6 +263,16 @@ var GM = (function () {
   function coProfit(db) { return profitFor(db, null, null); }
   /* نفس حساب الربح بس بفترة: من/إلى (شاملين). تقرير اليوم بيستخدم الدالة دي نفسها
      عشان رقم الربح في التقرير يطابق شاشة الأرباح بالجنيه. */
+  /* تكلفة سطر فاتورة — القاعدة الواحدة اللي كل شاشة وكل مدقق لازم يمشي عليها:
+     تكلفة السطر نفسه ← تكلفة سطر أمر البيع اللي الفاتورة جاية منه ← متوسط التكلفة × معامل الوحدة. */
+  function lineCost(db, d, l) {
+    if (!l) return 0;
+    if (l.cost != null && l.cost !== '') return Number(l.cost) || 0;
+    var so = (d && d.ref) ? (db.docs || []).filter(function (x) { return x.kind === 'sale' && x.no === d.ref; })[0] : null;
+    var sl = so ? (so.lines || []).filter(function (x) { return x.id === l.soLineId; })[0] : null;
+    if (sl && sl.cost != null && sl.cost !== '') return Number(sl.cost) || 0;
+    return avgCost(db, l.itemId) * lineFactor(db, l);
+  }
   function profitFor(db, from, to) {
     var rev = 0, cogs = 0, exp = 0, other = 0;   /* other = إيراد مش من الفواتير (حصة شريك مثلًا) */
     (db.docs || []).forEach(function (d) {
@@ -282,13 +292,10 @@ var GM = (function () {
       /* إيراد للشركة (زي حصة الشركة من صفقة شريك): بيدخل الإيراد والربح زي الفاتورة */
       if (d.kind === 'income') { other += docTotal(d); rev += docTotal(d); return; }
       if (d.kind !== 'invoice') return;
-      var so = d.ref ? (db.docs || []).filter(function (x) { return x.kind === 'sale' && x.no === d.ref; })[0] : null;
       (d.lines || []).forEach(function (l) {
         var q = Number(l.qty) || 0;
         rev += q * (Number(l.price) || 0);
-        var sl = so ? (so.lines || []).filter(function (x) { return x.id === l.soLineId; })[0] : null;
-        var c = (l.cost != null) ? Number(l.cost) : ((sl && sl.cost != null) ? Number(sl.cost) : avgCost(db, l.itemId) * lineFactor(db, l));
-        cogs += q * (Number(c) || 0);
+        cogs += q * (Number(lineCost(db, d, l)) || 0);
       });
       rev += Number(d.extra) || 0;
     });
@@ -1297,7 +1304,7 @@ var GM = (function () {
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
-    accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit, profitFor: profitFor, dayReport: dayReport, dayReportText: dayReportText, kindAr: kindAr,
+    accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit, profitFor: profitFor, lineCost: lineCost, dayReport: dayReport, dayReportText: dayReportText, kindAr: kindAr,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,

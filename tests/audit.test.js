@@ -24,6 +24,30 @@ function cleanBook() {
   return db;
 }
 
+console.log('0) التكلفة على سطر أمر البيع مش على الفاتورة (الحالة اللي كانت بتطلع فرق كاذب)');
+{
+  const db = cleanBook();
+  const inv = db.docs.filter(d => d.kind === 'invoice')[0];
+  const so = db.docs.filter(d => d.kind === 'sale')[0];
+  inv.lines.forEach(l => { delete l.cost; });
+  ok(so.lines[0].cost > 0, 'تكلفة سطر أمر البيع موجودة', String(so.lines[0].cost));
+  const r = AUDIT.run(db);
+  const p2 = check(r, 'profit');
+  ok(p2.ok === true, 'المدقق مابيبلّغش فرق كاذب لما التكلفة على أمر البيع', JSON.stringify(p2.bad || []));
+  ok(r.failed === 0, 'الدفتر كله بيعدّي', String(r.failed));
+  const pf = GM.profitFor(db);
+  ok(Math.abs(pf.cogs - 4000) < 0.01, 'التكلفة اللي الشاشة بتحسبها = ٤ × ١٠٠٠', String(pf.cogs));
+}
+
+console.log('0ب) مرتجع عميل مايعملش فرق كاذب');
+{
+  const db = cleanBook();
+  GM.createReturn(db, { partnerId: 'c1', dir: 'in', lines: [{ itemId: 'i1', qty: 1, price: 1500 }] });
+  const r = AUDIT.run(db);
+  const p3 = check(r, 'profit');
+  ok(p3.ok === true, 'المرتجع داخل في الحساب بنفس القاعدة', JSON.stringify(p3.bad || []));
+}
+
 console.log('1) دفتر سليم');
 {
   const db = cleanBook();

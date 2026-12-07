@@ -434,7 +434,9 @@
         return tables.reduce(function (chain, table) {
           return chain.then(function (acc) {
             function read(withRev) {
-              var useRev = withRev && !noRev[table];
+              /* gm_slices بتتقرا كاملة كل مرة: صفوفها القديمة (اللي اتسجلت قبل ما الجدول يتوجد)
+                 rev بتاعها ١، فلو مشينا بفلتر rev=gt.since جهاز اتزامن قبل كده مش هيشوفها أبدًا. */
+              var useRev = withRev && !noRev[table] && table !== 'gm_slices';
               var qs = useRev
                 ? '?select=*&company_id=eq.' + companyId + '&rev=gt.' + Number(since || 0) + '&order=rev.asc&limit=2000'
                 : '?select=*&company_id=eq.' + companyId + '&limit=5000';

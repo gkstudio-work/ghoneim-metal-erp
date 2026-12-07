@@ -41,7 +41,8 @@ global.fetch = function (url, opt) {
   calls.length = 0;
   var r2 = await t.pull('co-1', 42);
   ok('pull reports ok', r2.ok, true);
-  ok('pull asks only for rows newer than the last rev', calls.every(function (c) { return c.url.indexOf('rev=gt.42') > 0; }), true);
+  ok('pull asks only for rows newer than the last rev', calls.filter(function (c) { return c.url.indexOf('gm_slices') < 0; }).every(function (c) { return c.url.indexOf('rev=gt.42') > 0; }), true);
+  ok('gm_slices is read whole every pull (old rows carry rev 1)', calls.filter(function (c) { return c.url.indexOf('gm_slices') > 0; }).every(function (c) { return c.url.indexOf('rev=gt') < 0; }), true);
   ok('pull reads every synced table', calls.length >= 10, true);
 
   /* a 4xx must not lose the queue */

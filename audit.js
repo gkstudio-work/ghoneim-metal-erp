@@ -125,17 +125,28 @@
 
     /* 5) الربح = الإيراد − تكلفة البيع − المصاريف (من المستندات مباشرة) */
     (function () {
+      /* نفس قواعد شاشة الأرباح بالحرف (profitFor): نفس أنواع المستندات، ونفس حل التكلفة.
+         تكلفة السطر مش لازم تكون مكتوبة على الفاتورة — ممكن تكون على سطر أمر البيع أو متوسط التكلفة. */
       var rev = 0, cogs = 0, exp = 0;
       (db.docs || []).forEach(function (d) {
         if (d.reversed) return;
-        if (d.kind === 'invoice' || d.kind === 'income') rev += GM.docTotal(d);
-        else if (d.kind === 'return') rev -= GM.docTotal(d);
-        else if (d.kind === 'expense') exp += GM.docTotal(d);
-      });
-      (db.docs || []).forEach(function (d) {
-        if (d.reversed) return;
-        if (d.kind === 'invoice') (d.lines || []).forEach(function (l) { cogs += (Number(l.cost) || 0) * (Number(l.qty) || 0); });
-        if (d.kind === 'return') (d.lines || []).forEach(function (l) { cogs -= (Number(l.retCost != null ? l.retCost : l.cost) || 0) * (Number(l.qty) || 0); });
+        if (d.kind === 'expense') { exp += GM.docTotal(d); return; }
+        /* مرتجع العميل: بيقلّل الإيراد والتكلفة بالتكلفة اللي رجعت بيها */
+        if (d.kind === 'ret' && d.dir === 'in') {
+          (d.lines || []).forEach(function (l) {
+            var q = Number(l.qty) || 0;
+            rev -= q * (Number(l.price) || 0);
+            cogs -= q * (Number(l.retCost != null ? l.retCost : GM.avgCost(db, l.itemId)) || 0);
+          });
+          return;
+        }
+        if (d.kind === 'income') { rev += GM.docTotal(d); return; }
+        if (d.kind !== 'invoice') return;
+        (d.lines || []).forEach(function (l) {
+          var q = Number(l.qty) || 0;
+          rev += q * (Number(l.price) || 0);
+          cogs += q * (Number(GM.lineCost ? GM.lineCost(db, d, l) : l.cost) || 0);
+        });
       });
       var net = rev - cogs - exp;
       var bad = [];
