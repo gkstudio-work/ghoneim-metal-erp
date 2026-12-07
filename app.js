@@ -492,7 +492,7 @@
       return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + '</td>' +
         '<td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
         (hp ? '' : '<td>' + GM.fmt(i.buy || 0) + '</td><td>' + GM.fmt(i.price || 0) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
-        '<td class="row-act"><button class="btn sm primary only-mobile" data-edit-item="' + i.id + '">تعديل</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
+        '<td class="row-act"><button class="btn sm primary only-mobile" data-edit-item="' + i.id + '" title="تعديل">✎</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
     return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + list.length + ' صنف</p></div>' +
