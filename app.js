@@ -1014,7 +1014,7 @@ var GM_XLSX = (function () {
     if (v.error) { toast('النسخة مرفوضة — ' + v.error, true); return; }
     var t = v.ok.totals || {}, c = v.ok.counts || {};
     var localHas = bookHasData(db);
-    var body = '<p class="muted">نسخة ' + esc(CLOUDBK.label(asm.ok.at)) + ' — ' + GM.fmt(c.docs || 0) + ' مستند، ' +
+    var body = '<p class="muted">' + (v.ok.legacy ? 'نسخة قديمة (دفتر خام من غير بصمة) — ' : 'نسخة ') + esc(CLOUDBK.label(asm.ok.at)) + ' — ' + GM.fmt(c.docs || 0) + ' مستند، ' +
       GM.fmt(c.items || 0) + ' صنف، ' + GM.fmt(c.partners || 0) + ' طرف. بصمة <span dir="ltr">' + esc(asm.ok.hashShort) + '</span>.</p>' +
       (localHas ? '<p class="warnbar" style="margin:8px 0">الجهاز ده فيه بيانات. لو كمّلت، بيانات الجهاز هتتحفظ في نسخة رجوع على المتصفح، والسحابة هي اللي هتبقى المفتوحة.</p>' : '<p class="muted">الجهاز ده فاضي، فالنسخة هتنزل عليه كاملة.</p>') +
       '<p class="muted">الشركة المفتوحة: <b>' + esc(coName(coActive()) || '') + '</b>.</p>';
@@ -1038,7 +1038,8 @@ var GM_XLSX = (function () {
         SYNC_STATE.companyId = mc;
       }
       if (res.rollback && res.rollback.json) {
-        backupSetLast({ at: res.restored.at, docs: (res.rollback.counts || {}).docs || 0, hashShort: res.rollback.hashShort, rollback: true });
+        /* ملاحظة: مابنلمسش سطر «آخر نسخة» هنا — ده بيتكتب من النسخ الحقيقية بس،
+           عشان مايبانش كأن نسخة نزلت وقت الاسترجاع. */
         /* نسخة رجوع كاملة حقيقية (الدفتر اللي كان على الجهاز قبل الاسترجاع) — مش ميتاداتا */
         try {
           localStorage.setItem('gm_rollback', JSON.stringify({ at: new Date().toISOString(), json: res.rollback.json,
@@ -1600,6 +1601,120 @@ var GM_XLSX = (function () {
   }
   /* ---------- views ---------- */
   var R = {};
+  /* ---------- التنبيهات (ALERTS.computeAlerts) ---------- */
+  var _alertsCache = { key: '', list: [] };
+  var ALERT_CAP = 60;
+  function alertsList() {
+    if (typeof ALERTS === 'undefined' || !ALERTS || typeof ALERTS.computeAlerts !== 'function') return [];
+    /* نفس الدفتر ونفس اليوم → نفس النتيجة: الحساب مش بيتكرر مع كل رسم */
+    var key = [ (db.docs || []).length, (db.moves || []).length, (db.items || []).length,
+      (db.partners || []).length, (db.cheques || []).length, (db.accounts || []).length,
+      (db.docs && db.docs.length ? String(db.docs[db.docs.length - 1].id) : ''), GM.today() ].join('|');
+    if (_alertsCache.key === key) return _alertsCache.list;
+    var list = [];
+    try { list = ALERTS.computeAlerts(db, { today: GM.today() }) || []; } catch (e) { list = []; }
+    _alertsCache = { key: key, list: list };
+    return list;
+  }
+  var ALERT_AR = { danger: 'خطر', warn: 'تحذير', info: 'معلومة' };
+  var ALERT_CLS = { danger: 'rev', warn: 'warn', info: 'ok' };
+  function alertTarget(a) {
+    var t = String(a.refType || ''), id = String(a.refId || '');
+    if (t === 'item') return { go: '#/items' };
+    if (t === 'account') return { go: '#/accounts' };
+    if (t === 'partner') {
+      var p2 = (db.partners || []).filter(function (x) { return x.id === id; })[0];
+      return { go: (p2 && p2.kind === 'supplier') ? '#/suppliers' : '#/customers' };
+    }
+    if (t === 'cheque') return { go: '#/moves' };
+    if (t === 'doc' || t === 'document') return { view: id };
+    return { go: '#/reports' };
+  }
+  R.alerts = function () {
+    var all = alertsList();
+    var shown = all.slice(0, ALERT_CAP);
+    var n = function (lv) { return all.filter(function (x) { return x.level === lv; }).length; };
+    return '<div class="page-head"><div><h1>التنبيهات</h1><p class="muted">' + GM.fmt(all.length) + ' تنبيه — ' +
+      GM.fmt(n('danger')) + ' خطر، ' + GM.fmt(n('warn')) + ' تحذير، ' + GM.fmt(n('info')) + ' معلومة</p></div>' +
+      '<div class="qa"><button class="btn" data-act="alertsRefresh">حدّث</button></div></div>' +
+      (all.length ? '<div class="card" style="padding:6px 0">' + shown.map(function (a) {
+        var tg = alertTarget(a);
+        return '<div style="display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:10px 14px;border-bottom:1px solid hsl(214 18% 95%)">' +
+          '<div style="min-width:0"><span class="pill ' + (ALERT_CLS[a.level] || 'warn') + '">' + (ALERT_AR[a.level] || a.level) + '</span> ' +
+          '<b>' + esc(a.title || '') + '</b><div class="muted" style="font-size:12.5px;line-height:1.7;margin-top:3px">' + esc(a.detail || '') + '</div></div>' +
+          (tg.view ? '<button class="btn sm ghost" data-view="' + esc(tg.view) + '">افتح</button>'
+                   : '<button class="btn sm ghost" data-go="' + esc(tg.go) + '">روح للشاشة</button>') +
+          '</div>';
+      }).join('') + '</div>' +
+      (all.length > shown.length ? '<p class="muted" style="padding:8px 4px">بيظهر أول ' + GM.fmt(shown.length) + ' تنبيه من ' + GM.fmt(all.length) + ' — ظبّط اللي فوقهم وهما هيقلّوا.</p>' : '')
+        : '<div class="card"><p class="empty">مفيش تنبيهات دلوقتي — كل حاجة تحت السيطرة.</p></div>');
+  };
+  /* كارت صغير على الداشبورد: العدد وأعلى ٣ */
+  function alertsCard() {
+    var all = alertsList();
+    if (!all.length) return '<div class="card"><div class="card-h"><h3>التنبيهات</h3><span class="pill ok">مفيش</span></div>' +
+      '<div style="padding:0 16px 14px"><p class="muted">مفيش حاجة محتاجة تصرف النهاردة.</p></div></div>';
+    var top = all.slice(0, 3);
+    var dg = all.filter(function (x) { return x.level === 'danger'; }).length;
+    return '<div class="card"><div class="card-h"><h3>التنبيهات</h3>' +
+      '<span class="pill ' + (dg ? 'rev' : 'warn') + '">' + GM.fmt(all.length) + ' تنبيه</span></div>' +
+      '<div style="padding:0 16px 12px">' + top.map(function (a) {
+        var tg = alertTarget(a);
+        return '<div style="display:flex;gap:8px;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid hsl(214 18% 95%)">' +
+          '<div style="min-width:0"><span class="pill ' + (ALERT_CLS[a.level] || 'warn') + '">' + (ALERT_AR[a.level] || a.level) + '</span> ' +
+          '<b style="font-size:13px">' + esc(a.title || '') + '</b></div>' +
+          (tg.view ? '<button class="btn sm ghost" data-view="' + esc(tg.view) + '">افتح</button>'
+                   : '<button class="btn sm ghost" data-go="' + esc(tg.go) + '">روح</button>') + '</div>';
+      }).join('') +
+      '<div class="qa wrap" style="padding:8px 0 0"><button class="btn" data-go="#/alerts">كل التنبيهات</button></div></div></div>';
+  }
+
+  /* ---------- الموديولات: صورة كاملة للبرنامج ---------- */
+  var MODULES_INFO = [
+    { id: 'sales', name: 'المبيعات', files: ['app.js (أوامر البيع/التسليم/الفواتير/المرتجعات)', 'quotes.js'],
+      screens: ['#/sales', '#/deliveries', '#/invoices', '#/quotations', '#/returns'], kinds: ['sale', 'delivery', 'invoice', 'quotation', 'ret'] },
+    { id: 'purchases', name: 'المشتريات', files: ['app.js (أوامر الشراء/إذن الاستلام)'],
+      screens: ['#/purchases', '#/grn'], kinds: ['purchase', 'grn'] },
+    { id: 'stock', name: 'المخزون', files: ['logic.js (الحركات والتقييم)', 'stocktake.js'],
+      screens: ['#/items', '#/warehouses', '#/transfer', '#/stocktake', '#/damage', '#/movements'], kinds: ['transfer', 'stocktake', 'damage'] },
+    { id: 'production', name: 'الإنتاج', files: ['app.js (أوامر التشغيل والمراحل)'],
+      screens: ['#/prodorders', '#/production', '#/stages', '#/labor', '#/prodreports'], kinds: ['production'] },
+    { id: 'finance', name: 'الحسابات والفلوس', files: ['logic.js (الأرصدة)', 'cheques.js', 'aging.js'],
+      screens: ['#/accounts', '#/collect', '#/pay', '#/acctransfer', '#/expenses', '#/assets', '#/moves', '#/reconcile'],
+      kinds: ['receipt', 'payment', 'expense', 'acctransfer', 'asset'] },
+    { id: 'partners', name: 'الشركاء', files: ['fastpartner.js'],
+      screens: ['#/partnerCalc', '#/ghoneimShare', '#/partnerAcc'], kinds: ['paDeal'] },
+    { id: 'reports', name: 'التقارير', files: ['app.js (التقارير واليومية)', 'aging.js'],
+      screens: ['#/reports', '#/dayreport', '#/insights', '#/truecost'], kinds: [] },
+    { id: 'alerts', name: 'التنبيهات', files: ['alerts.js', 'audit.js'],
+      screens: ['#/alerts', '#/auditcheck'], kinds: [] },
+    { id: 'users', name: 'المستخدمون والصلاحيات', files: ['users.js', 'roles.js', 'perm.js', 'rolefix.js'],
+      screens: ['#/users', '#/roles'], kinds: [] },
+    { id: 'sync', name: 'المزامنة والنسخ الاحتياطي', files: ['sync.js', 'backup.js', 'cloudbackup.js'],
+      screens: ['#/settings'], kinds: [], status: 'تحت التجهيز', note: 'النسخ والاسترجاع شغالين. المزامنة بين جهازين لسه تحت التجربة.' },
+    { id: 'print', name: 'الطباعة والإكسل', files: ['app.js (printDoc / xlsx)'],
+      screens: ['كل شاشة مستند'], kinds: [] }
+  ];
+  function moduleStats(m) {
+    var docs = (db.docs || []).filter(function (d) { return m.kinds.indexOf(d.kind) >= 0; });
+    var last = '';
+    docs.forEach(function (d) { if (String(d.date || '') > last) last = String(d.date || ''); });
+    return { count: docs.length, last: last };
+  }
+  R.modules = function () {
+    var rows = MODULES_INFO.map(function (m) {
+      var st = moduleStats(m);
+      var ready = m.status !== 'تحت التجهيز';
+      return '<tr><td><b>' + esc(m.name) + '</b><div class="muted" style="font-size:11.5px">' + esc(m.screens.join(' · ')) + '</div></td>' +
+        '<td><span class="pill ' + (ready ? 'ok' : 'warn') + '">' + esc(m.status || 'شغال') + '</span></td>' +
+        '<td>' + (m.kinds.length ? GM.fmt(st.count) + ' مستند' : '—') + '</td>' +
+        '<td class="date">' + (st.last ? dmy(st.last) : '—') + '</td></tr>';
+    }).join('');
+    return '<div class="page-head"><div><h1>الموديولات</h1><p class="muted">البرنامج مقسّم لموديولات — وكل واحد بملفاته وشاشاته</p></div></div>' +
+      '<div class="card"><table class="tbl"><thead><tr><th>الموديول</th><th>الحالة</th><th>الحركة في الدفتر</th><th>آخر نشاط</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="muted" style="padding:6px 4px">الملفات المسؤولة عن كل موديول مكتوبة في MODULES.md في الريبو.</p>';
+  };
+
   R.dashboard = function () {
     var k = GM.kpis(db, db.meta.startDate, '9999-12-31');
     var cards = [
@@ -1626,6 +1741,7 @@ var GM_XLSX = (function () {
       '<div class="kpi click" data-go="#/items"><span>أصناف تحت الحد</span><b>' + low.length + '</b><i>›</i></div>' +
       '<div class="kpi click" data-go="#/items"><span>أصناف</span><b>' + db.items.length + '</b><i>›</i></div></div>' +
       ((!hidePrices() && otherStockValue() > 0) ? '<p class="muted" style="font-size:11.5px;margin:8px 0 0;line-height:1.7">قيمة المخزون ' + GM.fmt(k.stock) + ' ج.م — منها <a href="#/otherstock">' + GM.fmt(otherStockValue()) + ' ج.م عند الغير</a>، وفي مخازنك ' + GM.fmt(k.stock - otherStockValue()) + ' ج.م.</p>' : '') +
+      alertsCard() +
       '<div class="card"><div class="card-h"><h3>تنبيهات المخزون</h3></div>' +
       (low.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد</th><th>الحد</th></tr></thead><tbody>' +
         low.map(function (i) { return '<tr><td>' + esc(i.name) + '</td><td>' + GM.fmt(GM.physical(db, i.id)) + '</td><td>' + GM.fmt(i.min || 0) + '</td></tr>'; }).join('') + '</tbody></table>'
@@ -3972,7 +4088,7 @@ var GM_XLSX = (function () {
   /* ---------- router ---------- */
   function route() {
     var h = canonRoute(location.hash || '#/');
-    var map = { '#/': R.dashboard, '#/items': R.items, '#/consumables': R.consumables, '#/partners': R.partners,
+    var map = { '#/': R.dashboard, '#/alerts': R.alerts, '#/modules': R.modules, '#/items': R.items, '#/consumables': R.consumables, '#/partners': R.partners,
       '#/customers': R.customers, '#/suppliers': R.suppliers, '#/purchases': R.purchases, '#/grn': R.grn,
       '#/sales': R.sales, '#/deliveries': R.deliveries, '#/invoices': R.invoices, '#/quotations': R.quotations,
       '#/returns': R.returns, '#/movements': R.movements, '#/warehouses': R.warehouses, '#/transfer': R.transfer,
@@ -3989,7 +4105,7 @@ var GM_XLSX = (function () {
   function routeTitle(h) { return h; }
 
   var NAV = [
-    { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }, { h: '#/dayreport', t: 'تقرير آخر اليوم' }] },
+    { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/alerts', t: 'التنبيهات' }, { h: '#/modules', t: 'الموديولات' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }, { h: '#/dayreport', t: 'تقرير آخر اليوم' }] },
     { g: 'المبيعات', items: [{ h: '#/sales', t: 'أوامر البيع' }, { h: '#/quotations', t: 'عروض الأسعار' }, { h: '#/deliveries', t: 'التسليمات' }, { h: '#/invoices', t: 'الفواتير' }, { h: '#/returns', t: 'المرتجعات' }] },
     { g: 'المشتريات', items: [{ h: '#/purchases', t: 'أوامر الشراء' }, { h: '#/grn', t: 'إذن استلام البضاعة' }] },
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/otherstock', t: 'مخزون عند الغير' }, { h: '#/crossco', t: 'نقل بين الشركات' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
@@ -4047,7 +4163,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات' };
+      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
@@ -4271,6 +4387,7 @@ var GM_XLSX = (function () {
     if (a === 'wbExport') { exportWorkbook(); return; }
     if (a === 'cloudBk') { cloudBackupNow(true); return; }
     if (a === 'rollbackNow') { rollbackRestore(); return; }
+    if (a === 'alertsRefresh') { _alertsCache = { key: '', list: [] }; render(); return toast('اتحدّثت التنبيهات'); }
     if (a === 'syncCloudWins') {
       SYNC_STATE.blocked = ''; SYNC_STATE.last = '';
       try { localStorage.setItem('gm_sync_pushed:' + (SYNC_STATE.companyId || ''), '1'); } catch (e) { }
@@ -4623,7 +4740,8 @@ var GM_XLSX = (function () {
           db.meta.company = coName(coActive()) || db.meta.company;
           /* نسخة الرجوع تتسجل على الجهاز، فلو الاسترجاع مش عاجبه يرجع بضغطة */
           if (res.rollback && res.rollback.json) {
-        backupSetLast({ at: res.restored.at, docs: (res.rollback.counts || {}).docs || 0, hashShort: res.rollback.hashShort, rollback: true });
+        /* ملاحظة: مابنلمسش سطر «آخر نسخة» هنا — ده بيتكتب من النسخ الحقيقية بس،
+           عشان مايبانش كأن نسخة نزلت وقت الاسترجاع. */
         /* نسخة رجوع كاملة حقيقية (الدفتر اللي كان على الجهاز قبل الاسترجاع) — مش ميتاداتا */
         try {
           localStorage.setItem('gm_rollback', JSON.stringify({ at: new Date().toISOString(), json: res.rollback.json,

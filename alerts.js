@@ -33,11 +33,12 @@ var ALERTS = (function () {
 
   var GMlib = (typeof module !== 'undefined' && module.exports) ? require('./logic.js')
     : (typeof GM !== 'undefined' ? GM : null);
-  var AUDITlib = null;
-  if (typeof module !== 'undefined' && module.exports) {
-    try { AUDITlib = require('./audit.js'); } catch (e) { AUDITlib = null; }
-  } else if (typeof GM_AUDIT !== 'undefined') {
-    AUDITlib = GM_AUDIT;
+  /* المدقق بيتقرا وقت الاستدعاء مش وقت التحميل — عشان ترتيب الموديولات مايكسرهوش */
+  function auditLib() {
+    if (typeof module !== 'undefined' && module.exports) {
+      try { return require('./audit.js'); } catch (e) { return null; }
+    }
+    return (typeof GM_AUDIT !== 'undefined' && GM_AUDIT) ? GM_AUDIT : null;
   }
 
   var DEFAULTS = { overdueDays: 30, dueSoonDays: 7, staleDays: 14, chequeDays: 7 };
@@ -176,7 +177,9 @@ var ALERTS = (function () {
     arr(book.items).forEach(function (it) {
       if (!it || !it.id) return;
       var min = num(it.min);
-      var phys = r2(GMlib.physical(book, it.id));
+      /* الطقم: الفيزيكي بيتحسب من مكوناته (setWholeAvailable)، مش صفر */
+      var isSet = GMlib.isSet && GMlib.isSet(it);
+      var phys = isSet && GMlib.setWholeAvailable ? r2(GMlib.setWholeAvailable(book, it.id)) : r2(GMlib.physical(book, it.id));
       var avail = r2(GMlib.available(book, it.id));
       var moved = arr(book.moves).some(function (m) { return m && m.itemId === it.id; });
       var name = str(it.name) || ('صنف ' + it.id);
@@ -319,9 +322,9 @@ var ALERTS = (function () {
        ومدقق audit.js بيحسبه «مستند مفيهوش حركة». ده مش فرق في الدفتر، فالتنبيه بيتشال
        لو كل الملاحظات في الفحص ده أوامر تشغيل مفتوحة. أول ما الأمر يتقفل (أو يكون فيه
        فرق تاني) التنبيه بيرجع عادي. */
-    if (AUDITlib && o.audit !== false) {
+    if (auditLib() && o.audit !== false) {
       var rep = null;
-      try { rep = AUDITlib.run(book); } catch (e) { rep = null; }
+      try { rep = auditLib().run(book); } catch (e) { rep = null; }
       if (rep && rep.checks instanceof Array) {
         var openPR = {};
         arr(book.docs).forEach(function (d) {

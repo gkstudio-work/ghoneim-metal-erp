@@ -447,7 +447,10 @@ test('ملخص نسخة سليمة: الشركة والتاريخ والعدد �
   has(s.text, s.hashShort, 'البصمة في النص');
 
   var plain = ok(B.backupSummary(b)).ok;
-  eq(plain.isBackup, false, 'الدفتر مش ملف نسخة');
+  /* الدفتر الخام (v:1) بقى مقبول كـ«نسخة قديمة» بالشكل والعدد — عشان نسخ الكابتن القديمة تترجع */
+  eq(plain.isBackup, true, 'الدفتر الخام بيتقبل كنسخة قديمة');
+  eq(plain.legacy, true, 'متعلّم إنها نسخة قديمة');
+  eq(plain.counts.docs, b.docs.length, 'عدد مستندات النسخة القديمة');
   has(plain.text, 'الدفتر سليم', 'حالة الدفتر المباشر');
 });
 

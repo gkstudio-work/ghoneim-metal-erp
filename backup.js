@@ -329,6 +329,22 @@ var BACKUP = (function () {
 
     var v = rd.value;
     if (!isObj(v)) { problems.push('الملف مش نسخة — لازم يكون كائن JSON فيه بيانات النسخة'); return { ok: report }; }
+    /* نسخة قديمة: دفتر خام (v:1) من غير غلاف ولا بصمة — بنقبلها بالشكل والعدد */
+    if (!v.format && isArr(v.docs) && isArr(v.items) && isArr(v.partners)) {
+      report.isBackup = true;
+      report.legacy = true;
+      report.formatVersion = 1;
+      report.label = 'نسخة قديمة';
+      report.createdAt = String(v.at || v.exportedAt || v.date || '');
+      report.counts = countsOf(v);
+      report.totals = totalsOf(v);
+      report.docCount = (v.docs || []).length;
+      if (!(v.docs || []).length && !(v.items || []).length && !(v.partners || []).length) {
+        problems.push('النسخة القديمة دي فاضية — مفيش فيها مستندات ولا أصناف ولا عملاء');
+      }
+      report.valid = problems.length === 0;
+      return { ok: report };
+    }
     if (v.format !== FORMAT) {
       problems.push('الملف مش نسخة من برنامج ' + APP + ' (العلامة ' + FORMAT + ' مش موجودة)');
       return { ok: report };
@@ -388,6 +404,16 @@ var BACKUP = (function () {
     if (rep.problems.length) return { error: rep.problems[0], problems: rep.problems.slice() };
 
     var v = typeof input === 'string' ? parseJson(input).value : input;
+    if (rep.legacy) {
+      var raw = clone(v);
+      return { ok: {
+        envelope: { format: 'legacy-raw', payload: raw }, payload: raw,
+        counts: countsOf(raw), totals: totalsOf(raw), hash: '', hashShort: '',
+        createdAt: String(v.at || v.exportedAt || v.date || ''), formatVersion: 1,
+        size: 0, label: 'نسخة قديمة', legacy: true,
+        warnings: ['نسخة قديمة من غير بصمة — اتراجعت بالشكل والعدد بس'], checkedAt: rep.checkedAt
+      } };
+    }
     var counts = countsOf(v.payload);
     if (o.expectDocs != null && Number(o.expectDocs) !== counts.docs) {
       return { error: 'عدد المستندات في النسخة ' + counts.docs + ' مش زي المتوقع (' + o.expectDocs + ')' };
@@ -581,8 +607,8 @@ var BACKUP = (function () {
     var startDate = (payload && payload.meta && payload.meta.startDate) || '';
     var lines = [];
     if (rep.isBackup) {
-      lines.push('نسخة ' + (company || APP) + ' — ' + stamp(rep.createdAt));
-      lines.push('إصدار النسخة ' + rep.formatVersion + ' — البصمة ' + (rep.hashShort || '—'));
+      lines.push((rep.legacy ? 'نسخة قديمة — ' : 'نسخة ') + (company || APP) + ' — ' + stamp(rep.createdAt));
+      lines.push('إصدار النسخة ' + rep.formatVersion + ' — البصمة ' + (rep.hashShort || 'من غير بصمة'));
       if (rep.label) lines.push('الوصف: ' + rep.label);
     } else if (payload) {
       lines.push('الدفتر الحالي — ' + (company || APP));
@@ -597,11 +623,11 @@ var BACKUP = (function () {
     }
     if (startDate) lines.push('بداية النظام: ' + startDate);
     if (rep.isBackup) lines.push('المقاس: ' + kb(rep.size));
-    if (plainBook) lines.push(valid ? 'الحالة: الدفتر سليم' : 'الحالة: فيها مشاكل — ' + (problems[0] || 'بيانات ناقصة'));
+    if (plainBook || rep.legacy) lines.push(valid ? 'الحالة: الدفتر سليم' : 'الحالة: فيها مشاكل — ' + (problems[0] || 'بيانات ناقصة'));
     else lines.push(valid ? 'الحالة: سليمة' : 'الحالة: فيها مشاكل — ' + (problems[0] || 'ملف غير معروف'));
     return {
       ok: {
-        isBackup: rep.isBackup, valid: valid, company: company, startDate: startDate,
+        isBackup: rep.isBackup, legacy: !!rep.legacy, valid: valid, company: company, startDate: startDate,
         createdAt: rep.createdAt, label: rep.label, formatVersion: rep.formatVersion,
         hash: rep.hash, hashShort: rep.hashShort, size: rep.size,
         counts: counts, totals: t, docCount: counts ? counts.docs : 0,
