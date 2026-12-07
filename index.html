@@ -6697,6 +6697,27 @@ if (typeof module !== 'undefined') module.exports = CLOUDBK;
         bad.length ? (bad.length + ' ملاحظة') : 'مفيش تكرار ولا روابط مقطوعة', bad);
     })();
 
+    /* 6) الفاتورة النقدية لازم يكون معاها مستند تلقائي غير معكوس بنفس sourceId.
+       ده اللي بيكشف تحصيل اتولد ناقص أو اتشال أو اتعكس — كان بيعدي من غير ما حد يشوفه */
+    (function () {
+      var bad = [];
+      (db.docs || []).forEach(function (d) {
+        if (d.reversed) return;
+        if (d.kind !== 'invoice' && d.kind !== 'grn') return;
+        if (String(d.payMode || '') !== 'cash') return;
+        if (!(Number(GM.docTotal ? GM.docTotal(d) : 0) > 0)) return;
+        var auto = (db.docs || []).filter(function (x) {
+          return x.sourceId === d.id && x.auto && !x.reversed;
+        });
+        if (!auto.length) {
+          var anyRev = (db.docs || []).filter(function (x) { return x.sourceId === d.id && x.auto; });
+          bad.push({ doc: d.no, note: anyRev.length ? 'التحصيل/الدفعة التلقائية اتعكست' : 'مفيش تحصيل/دفعة تلقائية للفاتورة النقدية', kind: d.kind });
+        }
+      });
+      add('cashauto', 'كل فاتورة نقدية معاها مستند تلقائي غير معكوس', bad.length === 0,
+        bad.length ? (bad.length + ' مستند ناقصه التحصيل التلقائي') : 'كل المستندات النقدية ليها تحصيل/دفعة تلقائية', bad);
+    })();
+
     var failed = checks.filter(function (c) { return !c.ok; }).length;
     return { ranAt: new Date().toISOString(), checks: checks, failed: failed, total: checks.length };
   }
