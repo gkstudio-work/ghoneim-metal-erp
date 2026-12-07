@@ -47,7 +47,7 @@ var GM = (function () {
     return it ? (it.cost || 0) : 0;
   }
   function openSales(db) {
-    return db.docs.filter(function (d) { return d.kind === 'sale' && !d.reversed && (d.status === 'open' || d.status === 'delivered'); });
+    return db.docs.filter(function (d) { return d.kind === 'sale' && !d.reversed && (d.status === 'open' || d.status === 'partial' || d.status === 'delivered'); });
   }
   function reserved(db, itemId, exceptDocId) {
     var r = 0;
@@ -120,6 +120,7 @@ var GM = (function () {
       if (d.kind === 'invoice') b += docTotal(d);
       if (d.kind === 'receipt') b -= docTotal(d);
       if (d.kind === 'payment') b += docTotal(d);
+      if (d.kind === 'ret') b += (d.dir === 'out' ? docTotal(d) : -docTotal(d));
     });
     return b; // positive = they owe us ; negative = we owe them
   }
@@ -160,7 +161,7 @@ var GM = (function () {
       stock: stockValue(db), sales: sales, collections: coll, expenses: exp, payments: pay,
       custDue: custDue, suppDue: suppDue, cash: cash, bank: bank,
       openSO: openSales(db).length,
-      openPO: db.docs.filter(function (d) { return d.kind === 'purchase' && !d.reversed && d.status === 'open'; }).length,
+      openPO: db.docs.filter(function (d) { return d.kind === 'purchase' && !d.reversed && (d.status === 'open' || d.status === 'partial'); }).length,
       lowStock: db.items.filter(function (i) { return available(db, i.id) <= (i.min || 0) && physical(db, i.id) > 0; }).length
     };
   }
@@ -223,18 +224,33 @@ var GM = (function () {
     var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر شراء', d.no); return d;
   }
-  function receivePO(db, poId) {
+  function poRemaining(l) { return Math.max(0, (Number(l.qty) || 0) - (Number(l.received) || 0)); }
+  function receivePO(db, poId, qtys) {
     var po = db.docs.find(function (x) { return x.id === poId; });
-    if (!po || po.status !== 'open') return null;
-    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: po.lines.map(function (l) { return { id: uid('l'), itemId: l.itemId, qty: l.qty, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), ref: po.no, status: 'posted', payMode: po.payMode || settingsOf(db).defaultPayMode };
+    if (!po || po.reversed) return { error: 'أمر الشراء غير صالح' };
+    if (po.status === 'received') return { error: 'اتستلم بالكامل' };
+    var lines = [];
+    po.lines.forEach(function (l) {
+      var rem = poRemaining(l);
+      if (rem <= 0) return;
+      var q = (qtys && qtys[l.id] != null) ? Number(qtys[l.id]) : rem;
+      if (!(q > 0)) return;
+      if (q > rem) q = rem;
+      lines.push({ id: uid('l'), poLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0 });
+    });
+    if (!lines.length) return { error: 'مفيش كمية للاستلام' };
+    var grn = { id: uid('d'), kind: 'grn', no: nextNo(db, 'GRN'), date: today(), partnerId: po.partnerId, lines: lines, ref: po.no, status: 'posted', payMode: po.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(grn);
     grn.lines.forEach(function (l) {
+      var pl = po.lines.find(function (x) { return x.id === l.poLineId; });
+      if (pl) pl.received = (Number(pl.received) || 0) + l.qty;
       addMove(db, { itemId: l.itemId, whId: 'w1', qty: l.qty, cost: l.price, kind: 'in', docId: grn.id, docNo: grn.no });
       var it = db.items.find(function (i) { return i.id === l.itemId; });
       if (it) it.cost = avgCost(db, it.id);
     });
-    po.status = 'received'; po.receivedBy = grn.no;
-    log(db, 'استلام أمر شراء', po.no + ' → ' + grn.no);
+    po.status = po.lines.every(function (l) { return poRemaining(l) <= 0; }) ? 'received' : 'partial';
+    po.receivedBy = grn.no;
+    log(db, 'استلام أمر شراء', po.no + ' → ' + grn.no + ' (' + docTotal(grn) + ')');
     grn.autoPayId = (autoSettle(db, grn) || {}).id || '';
     return grn;
   }
@@ -242,20 +258,29 @@ var GM = (function () {
     var d = { id: uid('d'), kind: 'sale', no: nextNo(db, 'SO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
     db.docs.push(d); log(db, 'إنشاء أمر بيع', d.no); return d;
   }
-  function deliverSO(db, soId) {
+  function soRemaining(l) { return Math.max(0, (Number(l.qty) || 0) - (Number(l.delivered) || 0)); }
+  function deliverSO(db, soId, qtys) {
     var so = db.docs.find(function (x) { return x.id === soId; });
     if (!so || so.reversed) return { error: 'الأمر غير صالح' };
-    var need = so.lines.filter(function (l) { return (l.delivered || 0) < l.qty; });
+    var need = [];
+    so.lines.forEach(function (l) {
+      var rem = soRemaining(l);
+      if (rem <= 0) return;
+      var q = (qtys && qtys[l.id] != null) ? Number(qtys[l.id]) : rem;
+      if (!(q > 0)) return;
+      if (q > rem) q = rem;
+      need.push({ line: l, qty: q });
+    });
     if (!need.length) return { error: 'تم تسليم الأمر بالكامل' };
-    for (var i = 0; i < need.length; i++) {
-      var l = need[i];
-      var want = l.qty - (l.delivered || 0);
-      if (availableFor(db, l.itemId, so.id) < want) {
-        var it = db.items.find(function (x) { return x.id === l.itemId; });
-        return { error: 'الكمية غير متاحة: ' + (it ? it.name : l.itemId) + ' — المتاح ' + fmt(availableFor(db, l.itemId, so.id)) };
+    var perItem = {};
+    need.forEach(function (n) { perItem[n.line.itemId] = (perItem[n.line.itemId] || 0) + n.qty; });
+    for (var k in perItem) {
+      if (availableFor(db, k, so.id) < perItem[k]) {
+        var it = db.items.find(function (x) { return x.id === k; });
+        return { error: 'الكمية غير متاحة: ' + (it ? it.name : k) + ' — المتاح ' + fmt(availableFor(db, k, so.id)) };
       }
     }
-    var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, lines: need.map(function (l) { return { id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: l.qty - (l.delivered || 0), price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }), status: 'posted' };
+    var dn = { id: uid('d'), kind: 'delivery', no: nextNo(db, 'DN'), date: today(), partnerId: so.partnerId, ref: so.no, lines: need.map(function (n) { return { id: uid('l'), soLineId: n.line.id, itemId: n.line.itemId, qty: n.qty, price: n.line.price, type: n.line.type || '', pieces: n.line.pieces || 0 }; }), status: 'posted' };
     db.docs.push(dn);
     dn.lines.forEach(function (l) {
       var c = avgCost(db, l.itemId);
@@ -263,22 +288,33 @@ var GM = (function () {
       var sl = so.lines.find(function (x) { return x.id === l.soLineId; }) || so.lines.find(function (x) { return x.itemId === l.itemId && (x.delivered || 0) < x.qty; });
       if (sl) { sl.delivered = (sl.delivered || 0) + l.qty; sl.cost = c; }
     });
-    if (so.lines.every(function (l) { return (l.delivered || 0) >= l.qty; })) so.status = 'delivered';
+    so.status = so.lines.every(function (l) { return soRemaining(l) <= 0; }) ? 'delivered' : 'partial';
     log(db, 'تسليم أمر بيع', so.no + ' → ' + dn.no);
     return { ok: dn };
   }
-  function invoiceSO(db, soId) {
+  function soToInvoice(l) { return Math.max(0, (Number(l.delivered) || 0) - (Number(l.invoiced) || 0)); }
+  function invoiceSO(db, soId, qtys) {
     var so = db.docs.find(function (x) { return x.id === soId; });
-    if (!so) return { error: 'الأمر غير موجود' };
-    var dl = so.lines.filter(function (l) { return (l.delivered || 0) > 0; });
-    if (!dl.length) return { error: 'لازم تسليم أول' };
-    var already = db.docs.filter(function (d) { return d.kind === 'invoice' && d.ref === so.no && !d.reversed; });
-    if (already.length) return { error: 'الأمر مفوتر بالفعل: ' + already[0].no };
-    var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted', payMode: so.payMode || settingsOf(db).defaultPayMode,
-      lines: dl.map(function (l) { return { id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: l.delivered, price: l.price, type: l.type || '', pieces: l.pieces || 0 }; }) };
+    if (!so || so.reversed) return { error: 'الأمر غير موجود' };
+    var lines = [];
+    so.lines.forEach(function (l) {
+      var rem = soToInvoice(l);
+      if (rem <= 0) return;
+      var q = (qtys && qtys[l.id] != null) ? Number(qtys[l.id]) : rem;
+      if (!(q > 0)) return;
+      if (q > rem) q = rem;
+      lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0 });
+    });
+    if (!lines.length) {
+      if (so.lines.some(function (l) { return soToInvoice(l) > 0; })) return { error: 'مفيش كمية محددة للفاتورة' };
+      if (so.lines.some(function (l) { return (Number(l.delivered) || 0) > 0; })) return { error: 'الأمر مفوتر بالكامل' };
+      return { error: 'لازم تسليم أول' };
+    }
+    var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted', payMode: so.payMode || settingsOf(db).defaultPayMode, lines: lines };
     db.docs.push(inv);
-    if (so.lines.every(function (l) { return (l.delivered || 0) >= l.qty; })) so.status = 'invoiced';
-    log(db, 'إصدار فاتورة', so.no + ' → ' + inv.no);
+    lines.forEach(function (l) { var sl = so.lines.find(function (x) { return x.id === l.soLineId; }); if (sl) sl.invoiced = (Number(sl.invoiced) || 0) + l.qty; });
+    so.status = so.lines.every(function (l) { return soRemaining(l) <= 0 && soToInvoice(l) <= 0; }) ? 'invoiced' : 'partial';
+    log(db, 'إصدار فاتورة', so.no + ' → ' + inv.no + ' (' + docTotal(inv) + ')');
     inv.autoPayId = (autoSettle(db, inv) || {}).id || '';
     return { ok: inv };
   }
@@ -328,7 +364,23 @@ var GM = (function () {
     });
     if (d.kind === 'invoice' && d.ref) {
       var so0 = db.docs.find(function (x) { return x.no === d.ref; });
-      if (so0) so0.status = so0.lines.every(function (l) { return (l.delivered || 0) >= l.qty; }) ? 'delivered' : 'open';
+      if (so0) {
+        d.lines.forEach(function (l) {
+          var sl = so0.lines.find(function (x) { return x.id === l.soLineId; });
+          if (sl) sl.invoiced = Math.max(0, (Number(sl.invoiced) || 0) - l.qty);
+        });
+        so0.status = so0.lines.every(function (l) { return soRemaining(l) <= 0; }) ? 'delivered' : ((so0.lines.some(function (l) { return (l.delivered || 0) > 0; })) ? 'partial' : 'open');
+      }
+    }
+    if (d.kind === 'grn' && d.ref) {
+      var po0 = db.docs.find(function (x) { return x.no === d.ref; });
+      if (po0) {
+        d.lines.forEach(function (l) {
+          var pl = po0.lines.find(function (x) { return x.id === l.poLineId; }) || po0.lines.find(function (x) { return x.itemId === l.itemId && (Number(x.received) || 0) > 0; });
+          if (pl) pl.received = Math.max(0, (Number(pl.received) || 0) - l.qty);
+        });
+        po0.status = po0.lines.every(function (l) { return poRemaining(l) <= 0; }) ? 'received' : ((po0.lines.some(function (l) { return (Number(l.received) || 0) > 0; })) ? 'partial' : 'open');
+      }
     }
     if (d.kind === 'production') d.status = 'open';
     if (d.kind === 'grn' && d.ref) {
@@ -427,6 +479,7 @@ var GM = (function () {
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
     accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
+    poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
     addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, reverseDoc: reverseDoc, addMove: addMove,
     createPR: createPR, finishPR: finishPR, labourTotal: labourTotal,

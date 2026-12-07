@@ -281,9 +281,9 @@
   };
   function statusLabel(d) {
     if (d.reversed) return '<span class="pill rev">معكوس</span>';
-    if (d.kind === 'purchase') return d.status === 'received' ? '<span class="pill ok">مستلم</span>' : '<span class="pill warn">مفتوح</span>';
+    if (d.kind === 'purchase') return d.status === 'received' ? '<span class="pill ok">مستلم</span>' : d.status === 'partial' ? '<span class="pill info">مستلم جزئي</span>' : '<span class="pill warn">مفتوح</span>';
     if (d.kind === 'production') return d.status === 'done' ? '<span class="pill ok">منتهي</span>' : '<span class="pill warn">مفتوح</span>';
-    if (d.kind === 'sale') return d.status === 'open' ? '<span class="pill warn">مفتوح</span>' : d.status === 'delivered' ? '<span class="pill info">مسلّم</span>' : '<span class="pill ok">مفوتر</span>';
+    if (d.kind === 'sale') return d.status === 'open' ? '<span class="pill warn">مفتوح</span>' : d.status === 'partial' ? '<span class="pill info">مسلّم جزئي</span>' : d.status === 'delivered' ? '<span class="pill info">مسلّم</span>' : '<span class="pill ok">مفوتر</span>';
     return '<span class="pill ok">مرحّل</span>';
   }
   function custOptions() { return db.partners.filter(function (p) { return p.kind === 'customer'; }).map(function (p) { return { value: p.id, label: p.name }; }); }
@@ -378,14 +378,36 @@
   /* ---------- actions ---------- */
   function act(fn) { try { var r = fn(); if (r && r.error) { toast(r.error, true); return null; } save(); render(); return r; } catch (e) { toast('خطأ: ' + e.message, true); return null; } }
 
-  function receiveDoc(id) { var r = act(function () { return GM.receivePO(db, id); }); if (r) toast('تم الاستلام ودخل المخزون'); }
-  function deliverDoc(id) { var r = act(function () { return GM.deliverSO(db, id); }); if (r && r.ok) toast('تم التسليم: ' + r.ok.no); }
-  function invoiceDoc(id) { var r = act(function () { return GM.invoiceSO(db, id); }); if (r && r.ok) { toast('فاتورة ' + r.ok.no + ' — ' + GM.money(GM.docTotal(r.ok))); } }
+  function qtyForm(kind, id) {
+    var d = db.docs.find(function (x) { return x.id === id; });
+    if (!d) return;
+    var rows = [];
+    (d.lines || []).forEach(function (l) {
+      var rem = kind === 'receive' ? GM.poRemaining(l) : (kind === 'deliver' ? GM.soRemaining(l) : GM.soToInvoice(l));
+      if (rem > 0) rows.push({ l: l, rem: rem });
+    });
+    if (!rows.length) { toast(kind === 'invoice' ? 'مفيش كمية لسه ما اتفوترتش' : 'مفيش كمية متبقية', true); return; }
+    var fields = rows.map(function (r) {
+      var it = item(r.l.itemId);
+      return { name: 'q_' + r.l.id, label: it.name + (r.l.type ? ' — ' + r.l.type : '') + ' — المتبقي ' + GM.fmt(r.rem), type: 'number', step: '0.01', value: r.rem };
+    });
+    var ttl = kind === 'receive' ? ('استلام ' + d.no) : (kind === 'deliver' ? ('تسليم ' + d.no) : ('فاتورة ' + d.no));
+    formModal(ttl, fields, kind === 'invoice' ? 'إصدار الفاتورة' : 'تأكيد', function (data) {
+      var qtys = {};
+      rows.forEach(function (r) { qtys[r.l.id] = Number(data['q_' + r.l.id]); });
+      if (kind === 'receive') { var g = act(function () { return GM.receivePO(db, id, qtys); }); if (g && !g.error) toast('استلام ' + g.no + ' — ' + GM.money(GM.docTotal(g))); }
+      else if (kind === 'deliver') { var r2 = act(function () { return GM.deliverSO(db, id, qtys); }); if (r2 && r2.ok) toast('تسليم ' + r2.ok.no); }
+      else { var r3 = act(function () { return GM.invoiceSO(db, id, qtys); }); if (r3 && r3.ok) toast('فاتورة ' + r3.ok.no + ' — ' + GM.money(GM.docTotal(r3.ok))); }
+    });
+  }
+  function receiveDoc(id) { qtyForm('receive', id); }
+  function deliverDoc(id) { qtyForm('deliver', id); }
+  function invoiceDoc(id) { qtyForm('invoice', id); }
   function docEditable(d) {
     if (!d || d.reversed) return false;
     if (['purchase', 'sale', 'quotation'].indexOf(d.kind) < 0) return false;
     if (d.status !== 'open') return false;
-    if ((d.lines || []).some(function (l) { return (l.delivered || 0) > 0; })) return false;
+    if ((d.lines || []).some(function (l) { return (l.delivered || 0) > 0 || (l.received || 0) > 0 || (l.invoiced || 0) > 0; })) return false;
     if (db.docs.some(function (x) { return !x.reversed && x.ref === d.no; })) return false;
     return true;
   }
@@ -481,7 +503,8 @@
   }
   R.purchases = function () {
     return docList('purchase', 'أوامر الشراء', function (d) {
-      return d.status === 'open' ? '<button class="btn sm" data-recv="' + d.id + '">استلام</button>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>';
+      if (d.status === 'open' || d.status === 'partial') return '<button class="btn sm" data-recv="' + d.id + '">' + (d.status === 'partial' ? 'استلام الباقي' : 'استلام') + '</button>';
+      return '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>';
     }, '#/purchases/new');
   };
   R.sales = function () {
@@ -866,7 +889,8 @@
       '#/prodorders': R.prodorders, '#/stages': R.stages, '#/labor': R.labor, '#/prodreports': R.prodreports,
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
-      '#/docs': R.docs, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp };
+      '#/docs': R.docs, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
+      '#/reports': R.reports, '#/stock': R.stock, '#/partners': R.partners };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
