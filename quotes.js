@@ -109,8 +109,12 @@ var QUOTES = (function () {
       t.net = r2(t.net + m.net);
       t.tax = r2(t.tax + m.taxAmt);
       t.total = r2(t.total + m.total);
-      t.convertedTotal = r2(t.convertedTotal + num(l.converted) * num(l.price));
-      t.remainingTotal = r2(t.remainingTotal + remainingOf(q, l) * num(l.price));
+      /* المتبقي والمحوّل بالصافي بعد خصم البند — عشان مجموع التحويلات يساوي صافي العرض */
+      var mLine = lineMath(book, l);
+      var qtyLine = num(l.qty);
+      var netUnit = qtyLine > 0 ? (mLine.net / qtyLine) : num(l.price);
+      t.convertedTotal = r2(t.convertedTotal + num(l.converted) * netUnit);
+      t.remainingTotal = r2(t.remainingTotal + remainingOf(q, l) * netUnit);
     });
     return t;
   }
@@ -484,7 +488,19 @@ var QUOTES = (function () {
     });
     var so = GMlib.createSO(nb, { partnerId: q.partnerId, date: asOf, lines: soLines, note: d.note || ('من عرض سعر ' + q.no) });
     so.ref = q.no; so.quoteId = q.id; so.quoteNo = q.no;
-    var amount = r2(picks.reduce(function (s, x) { return s + x.qty * num(x.line.price); }, 0));
+    /* الخصم لازم يمشي مع أمر البيع، وإلا الإجمالي بيرجع للسعر قبل الخصم.
+       GMlib.createSO مابيقراش extra خالص، فبنحطه على المستند بعد الإنشاء.
+       التحويل الجزئي: نصيب البند من الخصم بنسبة الكمية المحوّلة (من غير ما نلمس الأسعار). */
+    var soGross = r2(picks.reduce(function (s, x) { return s + x.qty * num(x.line.price); }, 0));
+    var soDiscount = r2(picks.reduce(function (s, x) {
+      var m = lineMath(nb, x.line);
+      var lineQty = num(x.line.qty);
+      var share = lineQty > 0 ? (x.qty / lineQty) : 0;
+      return s + r2(m.discountAmt * share);
+    }, 0));
+    so.extra = r2(-soDiscount);
+    so.netAmt = r2(GMlib.netTotal(so));
+    var amount = r2(soGross - soDiscount);
     so.quoteAmount = amount;
 
     picks.forEach(function (x) { x.line.converted = r2(num(x.line.converted) + x.qty); });

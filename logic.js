@@ -638,7 +638,15 @@ var GM = (function () {
       return { error: 'لازم تسليم أول' };
     }
     var inv = { id: uid('d'), kind: 'invoice', no: nextNo(db, 'INV'), date: today(), partnerId: so.partnerId, ref: so.no, status: 'posted', payMode: so.payMode || settingsOf(db).defaultPayMode, lines: lines };
-    inv.netAmt = lines.reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0);
+    /* خصم أمر البيع بيمشي مع الفاتورة، بنسبة الجزء المفوتر من قيمة الأمر.
+       من غيره الفاتورة بتطلع بالسعر قبل الخصم وأمر البيع بالصافي. */
+    var soExtra = Number(so.extra) || 0;
+    if (soExtra) {
+      var soGrossAll = (so.lines || []).reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0);
+      var invGross = lines.reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0);
+      inv.extra = soGrossAll > 0 ? r2(soExtra * (invGross / soGrossAll)) : 0;
+    }
+    inv.netAmt = lines.reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0) + (Number(inv.extra) || 0);
     inv.taxAmt = lines.reduce(function (t, l) { return t + (Number(l.taxAmt) || 0); }, 0);
     inv.taxRegNo = taxInfo(db).regNo;
     inv.taxRates = lines.map(function (l) { return Number(l.taxRate) || 0; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
