@@ -846,6 +846,31 @@ var GM_XLSX = (function () {
     var c = document.querySelector('#itCount'); if (c) c.textContent = shown;
     var e = document.querySelector('#itEmpty'); if (e) e.style.display = shown ? 'none' : 'block';
   };
+  /* أصناف البداية اللي هو سمّاها — زر، مش كتابة فوق اللي هو عمله */
+  var START_ITEMS = [
+    { catName: 'حامل أواني زهر', names: ['حامل أواني ناردي', 'حامل أواني يونيفرسال', 'حامل أواني الألمانية', 'حامل أواني الإيطالية', 'حامل أواني الفرنسية'] },
+    { catName: 'بلاستيك', names: ['مفتاح بوتاجاز بلاستيك'] }
+  ];
+  function seedStart() {
+    var all = [];
+    START_ITEMS.forEach(function (g) { g.names.forEach(function (n) { all.push({ name: n, catName: g.catName }); }); });
+    var have = db.items.map(function (i) { return String(i.name || '').trim(); });
+    var add = all.filter(function (x) { return have.indexOf(x.name) < 0; });
+    var skip = all.length - add.length;
+    if (!add.length) return toast('الأصناف دي كلها موجودة بالفعل', true);
+    confirmBox('إضافة أصناف البداية',
+      'هيتضاف ' + add.length + ' صنف لشركة ' + (coName(coActive()) || '') + '، الوحدة «قطعة»، من غير أي أسعار — الأسعار إنت اللي تكتبها.' +
+      (skip ? ' وفيه ' + skip + ' صنف موجودين بالفعل ومش هيتلمسوا.' : ''), 'إضافة', function () {
+        add.forEach(function (x) {
+          db.items.push({ id: GM.uid('i'), name: x.name, code: '', unit: 'قطعة', catName: x.catName, buy: 0, price: 0, min: 0, cost: 0, cat: 'product', types: [] });
+        });
+        listOf('units', ['قطعة']);
+        listOf('cats', add.map(function (x) { return x.catName; }));
+        GM.log(db, 'إضافة أصناف البداية', add.length + ' صنف');
+        save(); render();
+        toast('اتضاف ' + add.length + ' صنف في ' + (coName(coActive()) || ''));
+      });
+  }
   function bulkAdd() {
     var html = '<label class="fld"><span>كل سطر صنف: الاسم، الكود، الوحدة، التصنيف، سعر الشراء، سعر البيع</span>' +
       '<textarea id="bulkTa" rows="8" style="width:100%;font-family:inherit;font-size:13px;padding:10px;border:1px solid var(--border);border-radius:10px;line-height:1.9" placeholder="مثال (الفاصلة أو Tab بين الأعمدة):&#10;اسم الصنف, CODE, كرتونة, تصنيف, 40, 60"></textarea></label>' +
@@ -905,7 +930,7 @@ var GM_XLSX = (function () {
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
       var setNote = (!hp && list.some(function (i) { return GM.isSet(i); })) ? '<p class="muted" style="font-size:10.5px;line-height:1.6;margin:0;padding:8px 12px 10px;border-top:1px solid hsl(214 18% 94%)">* الطقم: سعر الشراء = مجموع أسعار شراء مكوناته، وسعر البيع محسوب من مكوناته (إلا لو حطيت له سعر ثابت).</p>' : '';
       return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + list.length + ' صنف</p></div>' +
-      '<div class="qa"><button class="btn primary" data-act="newItem' + (cat === 'consumable' ? 'C' : '') + '">+ صنف</button><button class="btn" data-act="bulkAdd">+ بالجملة</button>' + (cat === 'consumable' ? '' : '<button class="btn" data-act="newSet">+ طقم</button>') + '</div></div>' +
+      '<div class="qa"><button class="btn primary" data-act="newItem' + (cat === 'consumable' ? 'C' : '') + '">+ صنف</button><button class="btn" data-act="bulkAdd">+ بالجملة</button><button class="btn ghost" data-act="seedStart">أصناف البداية</button>' + (cat === 'consumable' ? '' : '<button class="btn" data-act="newSet">+ طقم</button>') + '</div></div>' +
       filterBar +
       '<div class="card">' + (list.length ? '<table class="tbl" id="itemsTbl"><thead><tr>' + head + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>' + setNote
         : '<p class="empty">مفيش أصناف هنا. اضغط «+ صنف».</p>') + '</div>' +
@@ -2096,6 +2121,7 @@ var GM_XLSX = (function () {
     if (a === 'newItemC') { editItem(null, 'consumable'); return; }
     if (a === 'newUser') userForm();
     if (a === 'bulkAdd') { bulkAdd(); return; }
+    if (a === 'seedStart') { seedStart(); return; }
     if (a === 'newRole') {
       var keys = Object.keys(ensureRoles(db)).map(function (k) { return { value: k, label: roleName(k) }; });
       formModal('صلاحية جديدة', [{ name: 'name', label: 'اسم الصلاحية' }, { name: 'base', label: 'تبدأ من', type: 'select', options: keys }], 'إضافة', function (d) {
