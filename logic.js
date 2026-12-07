@@ -25,8 +25,10 @@ var GM = (function () {
   }
   function nextNo(db, key) { db.seq[key] = (db.seq[key] || 0) + 1; return key + '-' + String(db.seq[key]).padStart(5, '0'); }
 
+  var ACTOR = '—';
+  function setActor(name) { ACTOR = name || '—'; }
   function log(db, action, detail) {
-    db.audit.unshift({ ts: new Date().toISOString(), user: 'admin', action: action, detail: detail || '' });
+    db.audit.unshift({ ts: new Date().toISOString(), user: ACTOR, action: action, detail: detail || '' });
     if (db.audit.length > 500) db.audit.length = 500;
   }
 
@@ -38,11 +40,29 @@ var GM = (function () {
       return s + m.qty;
     }, 0);
   }
+  /* الرصيد الباقي بلوطاته: كل صادر بياخد من أقدم وارد (FIFO)، فقيمة المخزون = تكلفة اللي فاضل بس */
+  function lots(db, itemId) {
+    var L = [];
+    db.moves.forEach(function (m) {
+      if (m.itemId !== itemId) return;
+      if (m.qty > 0) { L.push({ qty: m.qty, cost: Number(m.cost) || 0 }); return; }
+      var need = -m.qty;
+      while (need > 1e-9 && L.length) {
+        var f = L[0], take = Math.min(f.qty, need);
+        f.qty -= take; need -= take;
+        if (f.qty <= 1e-9) L.shift();
+      }
+      if (need > 1e-9) L.push({ qty: -need, cost: Number(m.cost) || 0 });
+    });
+    return L;
+  }
+  function stockValueFor(db, itemId) {
+    return lots(db, itemId).reduce(function (s, l) { return s + l.qty * l.cost; }, 0);
+  }
   function avgCost(db, itemId) {
-    var ins = db.moves.filter(function (m) { return m.itemId === itemId && m.qty > 0; });
-    var q = 0, v = 0;
-    ins.forEach(function (m) { q += m.qty; v += m.qty * m.cost; });
-    if (q > 0) return v / q;
+    var L = lots(db, itemId);
+    var q = L.reduce(function (s, l) { return s + l.qty; }, 0);
+    if (q > 1e-9) return L.reduce(function (s, l) { return s + l.qty * l.cost; }, 0) / q;
     var it = db.items.find(function (i) { return i.id === itemId; });
     return it ? (it.cost || 0) : 0;
   }
@@ -61,7 +81,7 @@ var GM = (function () {
   /* what this document can still take from stock: its own reservation is not held against it */
   function availableFor(db, itemId, docId) { return physical(db, itemId) - reserved(db, itemId, docId); }
   function stockValue(db) {
-    return db.items.reduce(function (s, it) { return s + physical(db, it.id) * avgCost(db, it.id); }, 0);
+    return db.items.reduce(function (s, it) { return s + stockValueFor(db, it.id); }, 0);
   }
 
   /* ---------- derived money ---------- */
@@ -342,6 +362,15 @@ var GM = (function () {
     if (!d) return { error: 'المستند غير موجود' };
     if (d.reversed) return { error: 'معكوس بالفعل' };
     if (d.kind === 'purchase' && d.status === 'received') return { error: 'اعكس إذن الاستلام بدل أمر الشراء' };
+    /* تسليم اتعملت عليه فاتورة: مانعكسوش ونسيب الفاتورة معلقة على بضاعة رجعت */
+    if (d.kind === 'delivery' && d.ref) {
+      var invs = db.docs.filter(function (x) { return x.kind === 'invoice' && !x.reversed && x.ref === d.ref; });
+      if (invs.length) return { error: 'اتعملت فاتورة (' + invs.map(function (x) { return x.no; }).join('، ') + ') على أمر البيع ده — اعكس الفاتورة الأول وبعدين التسليم' };
+    }
+    if (d.kind === 'invoice' && d.ref) {
+      var del = db.docs.filter(function (x) { return x.kind === 'delivery' && !x.reversed && x.ref === d.ref; });
+      if (!del.length) { /* عادي: فاتورة من غير تسليم (فاتورة مباشرة) */ }
+    }
     /* فاتورة عليها تحصيلات/دفعات مسجلة بالإيد: مانعكسش الفاتورة ونسيب التحصيل معلق برصيد وهمي */
     var linked = db.docs.filter(function (x) { return !x.reversed && !x.auto && x.ref === d.no && (x.kind === 'receipt' || x.kind === 'payment'); });
     if (linked.length) return { error: 'عليها مستندات مالية مسجلة (' + linked.map(function (x) { return x.no; }).join('، ') + ') — اعكسها الأول وبعدين اعكس ' + d.no };
@@ -474,7 +503,8 @@ var GM = (function () {
     log(db, dir === 'in' ? 'مرتجع عميل' : 'مرتجع لمورد', d.no); return { ok: d };
   }
 
-  return {
+  return { setActor: setActor, stockValueFor: stockValueFor, lots: lots,
+
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, normLines: normLines, avgCost: avgCost, stockValue: stockValue,
     accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis,

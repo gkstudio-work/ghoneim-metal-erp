@@ -36,17 +36,22 @@
     (c.assets || []).forEach(function (a) { a.cost = 0; });
     return c;
   }
+  function localKeyFor(u) {
+    if (!u) return KEY;
+    var cfg = (db && db.rolesCfg) ? db.rolesCfg[u.role] : null;
+    var np = cfg ? !!cfg.noPrices : (u.role === 'dataentry');
+    return np ? (KEY + ':np:' + u.id) : KEY;
+  }
   function saveLocal() {
     try {
-      if (hidePrices()) {
-        // حساب من غير أسعار: اللي بيتحفظ على الجهاز مفيهوش أي سعر خالص
-        localStorage.setItem(KEY, JSON.stringify(sanitize(db)));
+      if (hidePrices() && SESSION) {
+        localStorage.setItem(localKeyFor(SESSION), JSON.stringify(sanitize(db)));
         return;
       }
       localStorage.setItem(KEY, JSON.stringify(db));
     } catch (e) { toast('تعذر الحفظ على الجهاز'); }
   }
-  function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD) CLOUD.markDirty(); }
+  function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); }
 
   function toast(msg, bad) {
     var t = el('div', 'toast' + (bad ? ' bad' : ''), esc(msg));
@@ -229,12 +234,21 @@
 
   /* ---------- modal ---------- */
   function closeModal() { var m = $('#modal'); m.classList.remove('open'); m.innerHTML = ''; }
+  function wrapTables(root) {
+    (root || document).querySelectorAll('table.tbl').forEach(function (t) {
+      var par = t.parentElement;
+      if (par && par.classList && par.classList.contains('tblwrap')) return;
+      var w = document.createElement('div'); w.className = 'tblwrap';
+      t.parentNode.insertBefore(w, t); w.appendChild(t);
+    });
+  }
   function openModal(title, bodyHTML, footHTML, wide) {
     var m = $('#modal');
     m.innerHTML = '<div class="sheet' + (wide ? ' wide' : '') + '"><div class="sheet-head"><h3>' + esc(title) + '</h3><button class="icon-btn" data-close>&#10005;</button></div><div class="sheet-body">' + bodyHTML + '</div>' + (footHTML ? '<div class="sheet-foot">' + footHTML + '</div>' : '') + '</div>';
     m.classList.add('open');
     m.querySelectorAll('[data-close]').forEach(function (b) { b.onclick = closeModal; });
     m.onclick = function (e) { if (e.target === m) closeModal(); };
+    wrapTables(m);
     return m;
   }
   function confirmBox(title, msg, okLabel, cb, danger) {
@@ -393,7 +407,13 @@
       rows.forEach(function (r) { qtys[r.l.id] = Number(data['q_' + r.l.id]); });
       if (kind === 'receive') { var g = act(function () { return GM.receivePO(db, id, qtys); }); if (g && !g.error) toast('استلام ' + g.no + ' — ' + GM.money(GM.docTotal(g))); }
       else if (kind === 'deliver') { var r2 = act(function () { return GM.deliverSO(db, id, qtys); }); if (r2 && r2.ok) toast('تسليم ' + r2.ok.no); }
-      else { var r3 = act(function () { return GM.invoiceSO(db, id, qtys); }); if (r3 && r3.ok) toast('فاتورة ' + r3.ok.no + ' — ' + GM.money(GM.docTotal(r3.ok))); }
+      else {
+        var r3 = act(function () { return GM.invoiceSO(db, id, qtys); });
+        if (r3 && r3.ok) {
+          toast('فاتورة ' + r3.ok.no + ' — ' + GM.money(GM.docTotal(r3.ok)));
+          waQueue('invoice', r3.ok.partnerId, { name: partner(r3.ok.partnerId).name, no: r3.ok.no, date: r3.ok.date, total: GM.money(GM.docTotal(r3.ok)) });
+        }
+      }
     });
   }
   function receiveDoc(id) { qtyForm('receive', id); }
@@ -441,20 +461,22 @@
       ['تحصيلات الفترة', k.collections, 'green', '#/collect'], ['مصروفات الفترة', k.expenses, 'red', '#/expenses']
     ];
     var low = db.items.filter(function (i) { return GM.physical(db, i.id) <= (i.min || 0); });
+    var negAcc = db.accounts.filter(function (a) { return GM.accountBalance(db, a.id) < -0.009; });
     return '<div class="page-head"><div><h1>لوحة تحكم ' + esc(db.meta.company) + '</h1><p class="muted">من ' + db.meta.startDate + ' لحد النهارده</p></div>' +
       '<div class="qa"><button class="btn primary" data-go="#/sales/new">+ طلب بيع</button><button class="btn" data-go="#/purchases/new">+ أمر شراء</button>' +
-      '<button class="btn" data-act="receipt">+ تحصيل</button><button class="btn" data-act="payment">+ دفع</button>' +
+      (hidePrices() ? '' : '<button class="btn" data-act="receipt">+ تحصيل</button><button class="btn" data-act="payment">+ دفع</button>') +
       (hidePrices() ? '<button class="btn primary" data-act="empExport">تنزيل شغلي للمحاسب</button>' : '') + '</div></div>' +
       '<div class="kpis">' + cards.map(function (c) {
         return '<div class="kpi click ' + c[2] + '" data-go="' + c[3] + '" title="' + c[0] + '"><span>' + c[0] + '</span><b>' + (hidePrices() ? '•••' : GM.fmt(c[1])) + '</b><i>ج.م ›</i></div>';
       }).join('') + '</div>' +
+      (negAcc.length && !hidePrices() ? '<div class="warnbar">تنبيه: ' + negAcc.map(function (a) { return esc(a.name) + ' ' + GM.fmt(GM.accountBalance(db, a.id)); }).join(' — ') + ' ج.م بالسالب. غالباً مصروف أو دفعة اتسجلت قبل الرصيد الافتتاحي — راجع «الحسابات والأرصدة».</div>' : '') +
       '<div class="kpis small">' +
       '<div class="kpi click" data-go="#/sales"><span>أوامر بيع مفتوحة</span><b>' + k.openSO + '</b><i>›</i></div>' +
       '<div class="kpi click" data-go="#/purchases"><span>أوامر شراء مفتوحة</span><b>' + k.openPO + '</b><i>›</i></div>' +
       '<div class="kpi click" data-go="#/items"><span>أصناف تحت الحد</span><b>' + low.length + '</b><i>›</i></div>' +
       '<div class="kpi click" data-go="#/items"><span>أصناف</span><b>' + db.items.length + '</b><i>›</i></div></div>' +
       '<div class="card"><div class="card-h"><h3>تنبيهات المخزون</h3></div>' +
-      (low.length ? '<table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد</th><th>الحد</th></tr></thead><tbody>' +
+      (low.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد</th><th>الحد</th></tr></thead><tbody>' +
         low.map(function (i) { return '<tr><td>' + esc(i.name) + '</td><td>' + GM.fmt(GM.physical(db, i.id)) + '</td><td>' + GM.fmt(i.min || 0) + '</td></tr>'; }).join('') + '</tbody></table>'
         : '<p class="empty">لا توجد أصناف تحت الحد حالياً</p>') + '</div>';
   };
@@ -463,14 +485,14 @@
   function itemsScreen(cat) {
     var list = db.items.filter(function (i) { return (i.cat || 'product') === cat; });
     var hp = hidePrices();
-    var head = '<th>الكود</th><th>الصنف</th><th>الرصيد</th><th>محجوز</th><th>متاح</th>' +
-      (hp ? '' : '<th>سعر الشراء</th><th>سعر البيع</th><th>متوسط التكلفة</th><th>القيمة</th>') + '<th></th>';
+    var head = '<th class="m-hide">الكود</th><th>الصنف</th><th>الرصيد</th><th class="m-hide">محجوز</th><th>متاح</th>' +
+      (hp ? '' : '<th>سعر الشراء</th><th>سعر البيع</th><th class="m-hide">متوسط التكلفة</th><th>القيمة</th>') + '<th></th>';
     var rows = list.map(function (i) {
       var ph = GM.physical(db, i.id), r = GM.reserved(db, i.id), c = GM.avgCost(db, i.id);
-      return '<tr><td class="mono">' + esc(i.code || '') + '</td><td><b>' + esc(i.name) + '</b>' + (i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + '</td>' +
-        '<td>' + GM.fmt(ph) + '</td><td>' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
-        (hp ? '' : '<td>' + GM.fmt(i.buy || 0) + '</td><td>' + GM.fmt(i.price || 0) + '</td><td>' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
-        '<td class="row-act"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></td></tr>';
+      return '<tr><td class="mono m-hide">' + esc(i.code || '') + '</td><td data-edit-item="' + i.id + '" style="cursor:pointer"><b>' + esc(i.name) + '</b>' + (i.unit ? ' <span class="muted">' + esc(i.unit) + '</span>' : '') + '</td>' +
+        '<td>' + GM.fmt(ph) + '</td><td class="m-hide">' + GM.fmt(r) + '</td><td class="' + (ph - r < 0 ? 'neg' : '') + '">' + GM.fmt(ph - r) + '</td>' +
+        (hp ? '' : '<td>' + GM.fmt(i.buy || 0) + '</td><td>' + GM.fmt(i.price || 0) + '</td><td class="m-hide">' + GM.fmt(c) + '</td><td>' + GM.fmt(ph * c) + '</td>') +
+        '<td class="row-act"><button class="btn sm primary only-mobile" data-edit-item="' + i.id + '">تعديل</button><span class="desk-only"><button class="icon-btn" data-edit-item="' + i.id + '">✎</button></span></td></tr>';
     });
     var title = cat === 'consumable' ? 'المستهلكات' : 'المنتجات';
     return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + list.length + ' صنف</p></div>' +
@@ -492,10 +514,11 @@
       '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>' + (kind === 'purchase' ? 'المورد' : 'العميل') + '</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead><tbody>' +
         docs.map(function (d) {
           return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td><td>' + esc(partner(d.partnerId).name) + '</td><td><b>' + money2(GM.docTotal(d)) + '</b></td><td>' + statusLabel(d) + '</td>' +
-            '<td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
+            '<td class="row-act"><button class="btn sm primary only-mobile" data-view="' + d.id + '">إجراءات</button><span class="desk-only">' +
+              '<button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
               '<button class="btn sm ghost" data-print="' + d.id + '">طباعة</button>' +
               (docEditable(d) ? '<button class="btn sm ghost" data-edit-doc="' + d.id + '">تعديل</button><button class="btn sm ghost" data-del-doc="' + d.id + '">حذف</button>' : '') +
-              (d.reversed ? '' : actionsFn(d)) + '</td></tr>';
+              (d.reversed ? '' : actionsFn(d)) + '</span></td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش مستندات.</p>') + '</div>';
   }
   R.purchases = function () {
@@ -578,8 +601,8 @@
   }
   R.audit = function () {
     return '<div class="page-head"><div><h1>السجل</h1></div></div><div class="card">' +
-      (db.audit.length ? '<table class="tbl"><thead><tr><th>الوقت</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
-        db.audit.map(function (a) { return '<tr><td class="mono">' + a.ts.replace('T', ' ').slice(0, 16) + '</td><td>' + esc(a.action) + '</td><td>' + esc(a.detail) + '</td></tr>'; }).join('') + '</tbody></table>'
+      (db.audit.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
+        db.audit.map(function (a) { return '<tr><td class="mono">' + a.ts.replace('T', ' ').slice(0, 16) + '</td><td>' + esc(a.user || '—') + '</td><td>' + esc(a.action) + '</td><td>' + esc(a.detail) + '</td></tr>'; }).join('') + '</tbody></table></div>'
         : '<p class="empty">مفيش عمليات مسجلة.</p>') + '</div>';
   };
 
@@ -614,11 +637,19 @@
         'الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
-    var foot = '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +
+    var ops = '';
+    if (d.kind === 'sale' && d.status !== 'invoiced' && !d.reversed) ops += '<button class="btn primary" id="dDlv">تسليم</button><button class="btn" id="dInv">فاتورة</button>';
+    if (d.kind === 'purchase' && d.status !== 'received' && !d.reversed) ops += '<button class="btn primary" id="dRcv">استلام البضاعة</button>';
+    if (d.kind === 'invoice' && !d.reversed) ops += '<button class="btn primary" id="dCol">تحصيل</button>';
+    var foot = ops + '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +
       (docEditable(d) ? '<button class="btn" id="dEdit">تعديل</button><button class="btn danger" id="dDel">حذف</button>' : '') +
       (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>');
     openModal(d.no, body, foot, true);
     if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
+    if ($('#dDlv')) $('#dDlv').onclick = function () { closeModal(); deliverDoc(id); };
+    if ($('#dInv')) $('#dInv').onclick = function () { closeModal(); invoiceDoc(id); };
+    if ($('#dRcv')) $('#dRcv').onclick = function () { closeModal(); receiveDoc(id); };
+    if ($('#dCol')) $('#dCol').onclick = function () { closeModal(); collectForm(d.partnerId, Math.max(0, GM.docTotal(d) - GM.collectedFor(db, d)), d.no); };
     if ($('#dEdit')) $('#dEdit').onclick = function () { closeModal(); editDoc(id); };
     if ($('#dDel')) $('#dDel').onclick = function () { closeModal(); deleteDoc(id); };
     if ($('#dPrint')) $('#dPrint').onclick = function () { closeModal(); printDoc(d); };
@@ -632,7 +663,8 @@
         docs.map(function (d) {
           return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td><td>' + esc(item(d.itemId).name) + '</td><td>' + GM.fmt(d.qty) + '</td>' +
             '<td><b>' + GM.fmt(GM.labourTotal(d)) + '</b></td><td>' + (d.unitCost ? GM.fmt(d.unitCost) : '—') + '</td><td>' + statusLabel(d) + '</td>' +
-            '<td class="row-act">' + (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm" data-finish="' + d.id + '">إنهاء وإدخال للمخزن</button>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>')) + '</td></tr>';
+            '<td class="row-act"><span class="desk-only">' + (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm" data-finish="' + d.id + '">إنهاء وإدخال للمخزن</button>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>')) + '</span>' +
+            (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm primary only-mobile" data-finish="' + d.id + '">إنهاء</button>' : '<button class="btn sm primary only-mobile" data-rev="' + d.id + '">عكس</button>')) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش أوامر تشغيل.</p>') + '</div>';
   };
   function prForm() {
@@ -721,7 +753,7 @@
     var trs = db.docs.filter(function (d) { return d.kind === 'transfer'; }).slice().reverse();
     var sts = db.docs.filter(function (d) { return d.kind === 'stocktake'; }).slice().reverse();
     var dms = db.docs.filter(function (d) { return d.kind === 'damage'; }).slice().reverse();
-    function row(d, cols) { return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td>' + cols + '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>'; }
+    function row(d, cols) { return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td>' + cols + '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost desk-only" data-rev="' + d.id + '">عكس</button><button class="btn sm primary only-mobile" data-rev="' + d.id + '">عكس</button>') + '</td></tr>'; }
     return '<div class="page-head"><div><h1>عمليات المخزون</h1></div></div>' +
       '<div class="card"><div class="card-h"><h3>تحويل بين المخازن</h3></div><div class="qa" style="padding:12px 16px"><button class="btn primary sm" data-act="newTransfer">+ تحويل</button></div>' +
       (trs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>من</th><th>إلى</th><th></th></tr></thead><tbody>' +
@@ -750,13 +782,18 @@
   function stocktakeForm() {
     if (!db.items.length) return toast('أضف صنف أول', true);
     var rows = db.items.map(function (i) {
-      return '<tr><td>' + esc(i.name) + '</td><td>' + GM.fmt(GM.physical(db, i.id)) + '</td><td><input class="stk" data-id="' + i.id + '" type="number" step="0.01" value="' + GM.physical(db, i.id) + '"></td></tr>';
+      return '<tr><td>' + esc(i.name) + '</td><td>' + GM.fmt(GM.physical(db, i.id)) + '</td><td><input class="stk" data-id="' + i.id + '" type="number" step="0.01" placeholder="—"></td></tr>';
     }).join('');
-    openModal('جرد', '<table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد الحالي</th><th>العد الفعلي</th></tr></thead><tbody>' + rows + '</tbody></table>',
+    var whOpts = db.whs.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('');
+    openModal('جرد', '<p class="muted" style="margin:0 0 8px">اكتب العد الفعلي للأصناف اللي عدّيتها بس. أي خانة تسيبها فاضية يبقى الصنف مش متعدّ ومش هيتغير.</p>' +
+      '<label class="fld"><span>المخزن</span><select id="stWh">' + whOpts + '</select></label>' +
+      '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد الحالي</th><th>العد الفعلي</th></tr></thead><tbody>' + rows + '</tbody></table></div>',
       '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="stOk">ترحيل الفروق</button>', true);
     $('#stOk').onclick = function () {
-      var lines = []; document.querySelectorAll('.stk').forEach(function (i) { lines.push({ itemId: i.dataset.id, counted: Number(i.value) || 0 }); });
-      var r = act(function () { return GM.createStocktake(db, { whId: 'w1', lines: lines }); });
+      var lines = [];
+      document.querySelectorAll('.stk').forEach(function (i) { if (String(i.value).trim() === '') return; lines.push({ itemId: i.dataset.id, counted: Number(i.value) || 0 }); });
+      if (!lines.length) return toast('مفيش أصناف اتعدّت', true);
+      var r = act(function () { return GM.createStocktake(db, { whId: $('#stWh').value, lines: lines }); });
       if (r) { closeModal(); toast('تم الجرد وترحيل الفروق'); }
     };
   }
@@ -778,7 +815,8 @@
         qs.map(function (d) {
           return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td><td>' + esc(partner(d.partnerId).name) + '</td><td>' + GM.fmt(GM.docTotal(d)) + '</td>' +
             '<td>' + (d.convertedTo ? '<span class="pill ok">أمر بيع ' + esc(d.convertedTo) + '</span>' : '<span class="pill warn">مفتوح</span>') + '</td>' +
-            '<td class="row-act">' + (d.convertedTo ? '' : '<button class="btn sm" data-conv="' + d.id + '">تحويل لأمر بيع</button>') + '</td></tr>';
+            '<td class="row-act"><span class="desk-only">' + (d.convertedTo ? '' : '<button class="btn sm" data-conv="' + d.id + '">تحويل لأمر بيع</button>') + '</span>' +
+            (d.convertedTo ? '' : '<button class="btn sm primary only-mobile" data-conv="' + d.id + '">تحويل لبيع</button>') + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش عروض أسعار.</p>') + '</div>';
   };
   R.returns = function () {
@@ -876,6 +914,14 @@
       var u = db.users.find(function (x) { return x.id === $('#lgUser').value; });
       if (!u || String(u.pin) !== String($('#lgPin').value)) { $('#lgErr').textContent = 'الرقم السري غلط'; return; }
       SESSION = { id: u.id, name: u.name, role: u.role };
+      GM.setActor(u.name);
+      if (hidePrices()) {
+        var ownKey = localKeyFor(u), own = null, okOwn = false;
+        try { own = localStorage.getItem(ownKey); } catch (e) { own = null; }
+        if (own) { try { var dd0 = JSON.parse(own); if (dd0 && dd0.v === 1) { db = dd0; okOwn = true; } } catch (e) { } }
+        if (!okOwn) db = sanitize(db);
+        saveLocal();
+      }
       document.querySelector('.login').remove();
       render();
     };
@@ -925,8 +971,12 @@
       { name: 'pin', label: 'الرقم السري', type: 'password' }
     ], 'حفظ', function (d) {
       if (!d.name.trim()) return toast('الاسم مطلوب', true);
-      db.users.push({ id: GM.uid('u'), name: d.name.trim(), role: d.role, pin: d.pin || '0000' });
-      GM.log(db, 'إضافة مستخدم', d.name); save(); render(); toast('تمت الإضافة');
+      var hasOwner = db.users.some(function (u) { return u.role === 'admin'; });
+      var role0 = d.role;
+      if (!hasOwner) { role0 = 'admin'; }
+      db.users.push({ id: GM.uid('u'), name: d.name.trim(), role: role0, pin: d.pin || '0000' });
+      GM.log(db, 'إضافة مستخدم', d.name); save(); render();
+      toast(hasOwner ? 'تمت الإضافة' : 'أول مستخدم لازم يكون المالك — اتعمل كده تلقائي');
     });
   }
 
@@ -982,6 +1032,7 @@
     if (handleNew()) return;
     var v = route();
     $('#view').innerHTML = v();
+    wrapTables($('#view'));
     var h = location.hash;
     var titles = { '#/items': 'المنتجات', '#/consumables': 'المستهلكات', '#/customers': 'العملاء', '#/suppliers': 'الموردون والمسبكات',
       '#/grn': 'إذن استلام البضاعة', '#/deliveries': 'التسليمات', '#/movements': 'الأرصدة والحركات', '#/warehouses': 'المخازن',
@@ -1153,6 +1204,48 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
       toast('تم تنزيل النسخة');
     }
+    if (a === 'waSave') {
+      var c0 = waCfg();
+      c0.phoneId = ($('#waPhone').value || '').trim();
+      var tk = ($('#waTok').value || '').trim();
+      if (tk && tk.indexOf('•') < 0) { try { localStorage.setItem(WA_TOK_KEY, tk); } catch (e) {} }
+      c0.ownerPhone = ($('#waOwner').value || '').trim();
+      save();
+      waApi('GET', '?fields=display_phone_number,verified_name', null, function (r) {
+        if (r.ok) { c0.display = r.ok.display_phone_number || ''; c0.verifiedName = r.ok.verified_name || ''; toast('متصل: ' + (c0.verifiedName || '') + ' ' + (c0.display || '')); }
+        else toast('الاتصال فشل: ' + r.error, true);
+        save(); render();
+      });
+      return;
+    }
+    if (a === 'waToggle') {
+      var c1 = waCfg(); c1.enabled = !c1.enabled; save(); render();
+      toast(c1.enabled ? 'الإرسال اتفعّل' : 'الإرسال اتوقف');
+      if (c1.enabled) waPump();
+      return;
+    }
+    if (a === 'waTestMsg') {
+      var c2 = waCfg();
+      if (!c2.ownerPhone) return toast('اكتب رقم صاحب المصنع الأول', true);
+      db.waQueue.push({ id: GM.uid('w'), at: new Date().toISOString(), to: String(c2.ownerPhone).replace(/[^0-9+]/g, ''), text: 'رسالة تجربة من نظام غنيم ميتل — لو وصلتك يبقى الربط تمام.', status: 'pending', tries: 0, key: 'test' });
+      save(); render(); waPump(true);
+      return;
+    }
+    if (a === 'waSaveTpl') {
+      var c3 = waCfg();
+      ['invoice', 'delivered', 'reminder', 'due'].forEach(function (k) { var elx = $('#waTpl_' + k); if (elx) c3.templates[k] = elx.value; });
+      save(); toast('الرسائل اتحفظت');
+      return;
+    }
+    if (a === 'waPumpNow') { waPump(true); return; }
+    if (t.dataset.waRetry) {
+      var e1 = db.waQueue.filter(function (x) { return x.id === t.dataset.waRetry; })[0];
+      if (e1) { e1.status = 'pending'; e1.tries = 0; e1.err = ''; save(); render(); waPump(true); }
+      return;
+    }
+    if (t.dataset.waDel) {
+      db.waQueue = db.waQueue.filter(function (x) { return x.id !== t.dataset.waDel; }); save(); render(); return;
+    }
     if (a === 'empExport') {
       var safe = sanitize(db);
       var pack = { v: 1, kind: 'employee', at: GM.today(), items: safe.items || [], partners: safe.partners || [], docs: safe.docs || [], moves: safe.moves || [] };
@@ -1174,8 +1267,12 @@
     if (e.target.id === 'restoreFile' && e.target.files[0]) {
       var f = e.target.files[0], rd = new FileReader();
       rd.onload = function () {
-        try { var d = JSON.parse(rd.result); if (!d || d.v !== 1) throw new Error('ملف غير صالح'); db = d; save(); render(); toast('تم الاسترجاع'); }
-        catch (err) { toast('ملف غير صالح: ' + err.message, true); }
+        var parsed;
+        try { parsed = JSON.parse(rd.result); if (!parsed || parsed.v !== 1) throw new Error('ملف غير صالح'); }
+        catch (err) { toast('ملف غير صالح: ' + err.message, true); return; }
+        confirmBox('استرجاع نسخة', 'هيتم استبدال كل البيانات اللي على الجهاز بالنسخة دي (' + ((parsed.docs || []).length) + ' مستند). متأكد؟', 'استرجاع', function () {
+          db = parsed; save(); render(); toast('تم الاسترجاع');
+        }, true);
       };
       rd.readAsText(f);
     }
@@ -1357,9 +1454,10 @@
     var docs = db.docs.filter(function (d) { return d.kind === kind; });
     var rows = docs.slice().reverse().map(function (d) {
       return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + d.date + '</td>' + cols(d) +
-        '<td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
+        '<td class="row-act"><button class="btn sm primary only-mobile" data-view="' + d.id + '">إجراءات</button><span class="desk-only">' +
+        '<button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
         '<button class="btn sm ghost" data-print="' + d.id + '">طباعة</button>' +
-        (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
+        (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</span></td></tr>';
     });
     return cardTable(head, rows, emptyMsg || 'مفيش مستندات.');
   }
@@ -1542,9 +1640,97 @@
     return pageHead('الحركات المالية', docs.length + ' حركة') +
       cardTable(['الرقم', 'النوع', 'التاريخ', 'الطرف', 'المبلغ', ''], rows, 'مفيش حركات مالية.');
   };
+  /* ---------- whatsapp ---------- */
+  var WA_TOK_KEY = 'gm_wa_token';
+  var WA_DEF = {
+    invoice: 'أهلاً {name}، تم تسجيل فاتورة رقم {no} بتاريخ {date} بإجمالي {total} ج.م. شكراً لتعاملكم مع غنيم ميتل.',
+    delivered: 'أهلاً {name}، تم تجهيز وتسليم طلبكم رقم {no} بتاريخ {date}. غنيم ميتل.',
+    reminder: 'أهلاً {name}، تذكير ودّي: المتبقي على حضرتك {due} ج.م من فاتورة رقم {no}. غنيم ميتل.',
+    due: 'أهلاً {name}، إجمالي المتبقي على حضرتك {due} ج.م. غنيم ميتل.'
+  };
+  function waCfg() {
+    db.settings = db.settings || {};
+    var c = db.settings.wa = db.settings.wa || { enabled: false, phoneId: '', verifiedName: '', display: '', ownerPhone: '' };
+    c.templates = c.templates || {};
+    Object.keys(WA_DEF).forEach(function (k) { if (!c.templates[k]) c.templates[k] = WA_DEF[k]; });
+    if (!db.waQueue) db.waQueue = [];
+    return c;
+  }
+  function waToken() { try { return localStorage.getItem(WA_TOK_KEY) || ''; } catch (e) { return ''; } }
+  function waReady() { var c = waCfg(); return !!(c.enabled && c.phoneId && waToken()); }
+  function waQueue(key, partnerId, vars) {
+    var c = waCfg(); if (!c.enabled) return;
+    var p = partner(partnerId); if (!p || !p.phone) return;
+    var tpl = c.templates[key] || '';
+    var txt = tpl.replace(/\{(\w+)\}/g, function (m, k) { return vars && vars[k] !== undefined ? vars[k] : m; });
+    db.waQueue.push({ id: GM.uid('w'), at: new Date().toISOString(), to: String(p.phone).replace(/[^0-9+]/g, ''), text: txt, status: 'pending', tries: 0, key: key });
+    save();
+    waPump();
+  }
+  function waApi(method, path, body, cb) {
+    var c = waCfg(), tok = waToken();
+    if (!c.phoneId || !tok) return cb({ error: 'مفيش رقم ولا توكن محفوظين' });
+    var opt = { method: method, headers: { Authorization: 'Bearer ' + tok } };
+    if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    fetch('https://graph.facebook.com/v19.0/' + encodeURIComponent(c.phoneId) + path, opt)
+      .then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (j) { if (j && j.error) cb({ error: j.error.message || 'خطأ من واتساب' }); else cb({ ok: j || {} }); })
+      .catch(function (e) { cb({ error: (e && e.message) || 'مش قادر أوصل لواتساب' }); });
+  }
+  var waBusy = false;
+  function waPump(force) {
+    var c = waCfg();
+    if (!force && !waReady()) return;
+    if (waBusy) return;
+    var pend = db.waQueue.filter(function (e) { return e.status === 'pending' && (e.tries || 0) < 5; });
+    if (!pend.length) return;
+    var e = pend[0];
+    waBusy = true;
+    e.tries = (e.tries || 0) + 1;
+    waApi('POST', '/messages', { messaging_product: 'whatsapp', to: e.to, type: 'text', text: { body: e.text } }, function (r) {
+      waBusy = false;
+      if (r.ok) { e.status = 'sent'; e.sentAt = new Date().toISOString(); e.err = ''; }
+      else { e.err = r.error; if (e.tries >= 5) e.status = 'failed'; }
+      save();
+      if ((location.hash || '') === '#/whatsapp') render();
+      if (r.ok) setTimeout(function () { waPump(force); }, 300);
+    });
+  }
   R.whatsapp = function () {
-    return pageHead('تنبيهات واتساب', 'قريباً') +
-      '<div class="card"><p class="muted" style="padding:16px">إرسال تنبيهات واتساب (تأكيد أمر بيع، تذكير تحصيل، تنبيه مخزون) لسه مش مفعّل. الشاشة دي هتشتغل بعد ربط رقم واتساب — مش جاهزة دلوقتي ومش هتعرض بيانات وهمية.</p></div>';
+    var c = waCfg(), tok = waToken(), q = db.waQueue.slice().reverse();
+    var st = c.enabled ? (waReady() ? '<span class="pill ok">مفعّل وجاهز</span>' : '<span class="pill warn">مفعّل بس ناقص رقم أو توكن</span>') : '<span class="pill rev">موقوف</span>';
+    var rows = q.slice(0, 30).map(function (e) {
+      var pill = e.status === 'sent' ? '<span class="pill ok">اتبعتت</span>' : (e.status === 'failed' ? '<span class="pill rev">فشلت</span>' : '<span class="pill warn">في الانتظار</span>');
+      return '<tr><td class="mono">' + esc((e.at || '').slice(0, 16).replace('T', ' ')) + '</td><td class="mono">' + esc(e.to) + '</td><td>' + esc((e.text || '').slice(0, 70)) + (e.tries ? ' <span class="muted">(' + e.tries + ' محاولة)</span>' : '') + (e.err ? '<div class="muted" style="color:#c0392b">' + esc(String(e.err).slice(0, 90)) + '</div>' : '') + '</td><td>' + pill + '</td><td class="row-act">' +
+        (e.status !== 'sent' ? '<button class="btn sm ghost" data-wa-retry="' + e.id + '">إعادة</button><button class="btn sm ghost" data-wa-del="' + e.id + '">حذف</button>' : '') + '</td></tr>';
+    }).join('');
+    return pageHead('تنبيهات واتساب', 'تأكيد فاتورة، تذكير تحصيل، تنبيه مخزون') +
+      '<div class="card"><div class="card-h"><h3>الربط برقم واتساب</h3><div>' + st + '</div></div>' +
+      '<div class="wa-form">' +
+      '<label class="fld"><span>Phone number ID (من Meta)</span><input id="waPhone" value="' + esc(c.phoneId || '') + '" placeholder="123456789012345"></label>' +
+      '<label class="fld"><span>التوكن السري (Access token)</span><input id="waTok" type="password" value="' + esc(tok ? '••••••••' : '') + '" placeholder="EAA..."></label>' +
+      '<label class="fld"><span>رقم صاحب المصنع (للتنبيهات الداخلية)</span><input id="waOwner" value="' + esc(c.ownerPhone || '') + '" placeholder="2010xxxxxxxx"></label>' +
+      '<div class="qa wrap"><button class="btn primary" data-act="waSave">حفظ واختبار الاتصال</button>' +
+      '<button class="btn" data-act="waToggle">' + (c.enabled ? 'إيقاف الإرسال' : 'تشغيل الإرسال') + '</button>' +
+      '<button class="btn ghost" data-act="waTestMsg">ابعت رسالة تجربة</button>' +
+      '<button class="btn ghost" data-act="waPumpNow">ابعت اللي في الانتظار</button></div>' +
+      (c.display ? '<p class="muted">الرقم المتصل: <b>' + esc(c.verifiedName || '') + '</b> — ' + esc(c.display) + '</p>' : '') +
+      '<p class="muted" style="font-size:12px">التوكن بيتحفظ على الجهاز ده بس، ومش بيتزامن مع السحابة ومش بيظهر في النسخة الاحتياطية.</p>' +
+      '</div></div>' +
+      '<div class="card"><div class="card-h"><h3>الرسائل الجاهزة</h3></div><div class="wa-form">' +
+      [['invoice', 'تأكيد فاتورة'], ['delivered', 'تم التسليم'], ['reminder', 'تذكير بفاتورة'], ['due', 'تذكير بالمتبقي']].map(function (t) {
+        return '<label class="fld"><span>' + t[1] + '</span><textarea id="waTpl_' + t[0] + '" rows="3">' + esc(c.templates[t[0]]) + '</textarea></label>';
+      }).join('') +
+      '<p class="muted" style="font-size:12px">المتغيرات: {name} اسم العميل، {no} رقم المستند، {date} التاريخ، {total} الإجمالي، {due} المتبقي. زر الحفظ بيلتقط أي تعديل هنا.</p>' +
+      '<div class="qa wrap"><button class="btn primary" data-act="waSaveTpl">حفظ الرسائل</button></div></div></div>' +
+      '<div class="card"><div class="card-h"><h3>قائمة الإرسال</h3><div class="muted">' + q.filter(function (e) { return e.status === 'pending'; }).length + ' في الانتظار</div></div>' +
+      (q.length ? '<table class="tbl"><thead><tr><th>الوقت</th><th>الرقم</th><th>الرسالة</th><th>الحالة</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p class="empty">مفيش رسائل. أي فاتورة جديدة بتتحط هنا أوتوماتيك لما الإرسال يكون مفعّل.</p>') +
+      '</div>' +
+      '<div class="card"><div class="card-h"><h3>المطلوب من حضرتك عشان واتساب يشتغل</h3></div><div style="padding:6px 16px 16px">' +
+      '<p class="muted">١) حساب WhatsApp Business API على Meta (Business account) ورقم مخصص للتنبيهات، مش رقمك الشخصي.</p>' +
+      '<p class="muted">٢) من لوحة Meta: Phone number ID و Permanent Access token — تدخلهم فوق.</p>' +
+      '<p class="muted">٣) موافقة Meta على قالب رسالة (Template) قبل أي رسالة تبدأ إحنا بها. لحد ما توافق، الإرسال بيقف في الانتظار ومش بيتبعت.</p>' +
+      '<p class="muted">٤) الأرقام تتكتب بصيغة دولية بدون + (مثال 201012345678).</p></div></div>';
   };
 
   /* ---------- boot ---------- */
@@ -1566,6 +1752,8 @@
   if (location.search.indexOf('demo') >= 0 && !db.items.length && !db.docs.length) { seedDemo(); save(); }
   render();
   CLOUD.boot();
+  setTimeout(function () { waPump(); }, 4000);
+  setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
   window.GM_APP = { printDoc: printDoc, get db() { return db; }, get session() { return SESSION; }, login: function (n, p) { var u = db.users.find(function (x) { return x.name === n; }); if (u && String(u.pin) === String(p)) { SESSION = { id: u.id, name: u.name, role: u.role }; return true; } return false; } };
 })();
