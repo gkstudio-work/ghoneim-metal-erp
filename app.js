@@ -461,7 +461,86 @@ var GM_XLSX = (function () {
       syncPushSoon();
     } catch (e) { }
   }
-  function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); syncCapture(); }
+  function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); syncCapture(); auditSchedule('save'); }
+
+  /* ---------- المدقق التلقائي ----------
+     بيفحص ثوابت الدفتر لوحده: بعد كل حفظ، وكل دقيقة طول ما البرنامج مفتوح.
+     مابيعدّلش أي حاجة في الدفتر، ومابيكتبش فيه (التاريخ في localStorage عشان ميبقاش
+     كل فحص بيعمل تعديل يرفع للسحابة). أول ما يلاقي فرق: شريط أحمر فيه الرقم والفرق
+     ورقم المستند، ودوسة عليه تفتح المستند. والنتيجة الفاشلة بتتسجل في audit_log. */
+  var AUDIT_T = null, AUDIT_LAST = null, AUDIT_KEY = 'gm_audit_runs';
+  function auditRuns() { try { var l = JSON.parse(localStorage.getItem(AUDIT_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+  function auditKeep(r) {
+    var list = auditRuns(); list.unshift(r);
+    try { localStorage.setItem(AUDIT_KEY, JSON.stringify(list.slice(0, 50))); } catch (e) { }
+  }
+  function auditSchedule(why) {
+    if (typeof GM_AUDIT === 'undefined') return;
+    clearTimeout(AUDIT_T);
+    AUDIT_T = setTimeout(function () { auditRunNow(why || 'auto'); }, why === 'save' ? 900 : 0);
+  }
+  function auditRunNow(why) {
+    if (typeof GM_AUDIT === 'undefined') return null;
+    var r;
+    try { r = GM_AUDIT.run(db); } catch (e) { return null; }
+    r.why = why || 'auto';
+    r.at = new Date().toISOString();
+    r.who = (SESSION && (SESSION.name || SESSION.user)) || '';
+    r.failedList = r.checks.filter(function (c) { return !c.ok; }).map(function (c) { return c.id; });
+    AUDIT_LAST = r;
+    auditKeep(r);
+    auditBar(r);
+    if (r.failed > 0) auditSend(r);
+    if (location.hash === '#/auditcheck') render();
+    return r;
+  }
+  function auditBadLine(c, b) {
+    if (!b) return c.detail || '';
+    if (b.note === 'مستند مفيهوش أي حركة مخزون') return 'المستند ' + (b.doc || '') + ': مفيهوش أي حركة مخزون';
+    if (b.doc) return 'المستند ' + b.doc + (b.item ? ' · ' + b.item : '') + ' · الحركة ' + GM.fmt(b.moves) + ' والسطور ' + (typeof b.lines === 'number' ? GM.fmt(b.lines) : b.lines);
+    if (b.partner) return b.partner + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
+    if (b.account) return b.account + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
+    if (b.field) return b.field + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
+    if (b.note) return b.note + (b.item ? ' · ' + b.item : '');
+    return c.detail || '';
+  }
+  function auditBar(r) {
+    var bar = document.getElementById('auditBar');
+    if (!r || !r.failed || hidePrices()) { if (bar) bar.parentNode.removeChild(bar); return; }
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'auditBar';
+      bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#b3261e;color:#fff;' +
+        'padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;direction:rtl;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+      document.body.appendChild(bar);
+    }
+    var c = r.checks.filter(function (x) { return !x.ok; })[0] || {};
+    var b = (c.bad && c.bad[0]) || null;
+    bar.innerHTML = '<b>⚠ فحص الحسابات: ' + esc(c.title || 'فيه فرق') + '</b>' +
+      '<span style="flex:1;min-width:160px">' + esc(auditBadLine(c, b)) + '</span>' +
+      (b && b.doc ? '<button class="btn sm" id="auditBarGo" style="background:#fff;color:#b3261e">افتح ' + esc(b.doc) + '</button>' : '') +
+      '<button class="btn sm" id="auditBarAll" style="background:#fff;color:#b3261e">كل الفحص</button>' +
+      '<button class="btn sm" id="auditBarX" style="background:transparent;color:#fff;border:1px solid #fff">×</button>';
+    var goBtn = document.getElementById('auditBarGo');
+    if (goBtn) goBtn.onclick = function () {
+      var d = (db.docs || []).filter(function (x) { return String(x.no) === String(b.doc); })[0];
+      if (d) viewDoc(d.id); else go('#/auditcheck');
+    };
+    document.getElementById('auditBarAll').onclick = function () { go('#/auditcheck'); };
+    document.getElementById('auditBarX').onclick = function () { bar.style.display = 'none'; };
+  }
+  function auditSend(r) {
+    if (!syncOn() || typeof GM_SYNC === 'undefined' || hidePrices()) return;
+    var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
+    var cid = SYNC_STATE.companyId || mappedCoId(coActive());
+    if (!au || !au.token || !cid) return;
+    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+    var detail = r.checks.filter(function (c) { return !c.ok; })
+      .map(function (c) { return c.title + ': ' + (c.detail || ''); }).join(' | ').slice(0, 600);
+    try { tr.post('audit_log', [{ company_id: cid, user_id: au.userId || null, action: 'فحص الحسابات: فيه فرق', detail: detail }]).then(function () { }, function () { }); } catch (e) { }
+  }
+  setInterval(function () { if (!document.hidden) auditSchedule('minute'); }, 60000);
+  setTimeout(function () { auditSchedule('boot'); }, 2500);   /* فحص أول ما البرنامج يفتح */
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) auditSchedule('focus'); });
 
   /* فتح شركة تانية: بنحفظ اللي مفتوح، وبعدين بنقرا دفتر الشركة التانية بالكامل.
      مفيش أي حاجة بتتنقل بين الشركتين. */
@@ -1633,6 +1712,29 @@ var GM_XLSX = (function () {
         : '<p class="empty">مفيش عمليات مسجلة.</p>') + '</div>';
   };
 
+  /* ---------- شاشة فحص الحسابات ---------- */
+  R.auditCheck = function () {
+    var r = AUDIT_LAST;
+    if (!r) { try { var l = auditRuns(); r = l[0] || null; } catch (e) { r = null; } }
+    var head = '<div class="page-head"><div><h1>فحص الحسابات</h1><p class="muted">البرنامج بيفحص الأرقام لوحده بعد كل حفظ وكل دقيقة. لو فيه أي فرق بيظهر شريط أحمر فوق، والنتيجة بتتسجل هنا وفي سجل النشاط.</p></div>' +
+      '<div class="qa"><button class="btn primary" data-act="auditnow">افحص دلوقتي</button></div></div>';
+    if (!r) return head + '<div class="card"><p class="empty">لسه مفيش فحص. دوس «افحص دلوقتي».</p></div>';
+    var okAll = !r.failed;
+    var state = '<div class="card" style="border-right:6px solid ' + (okAll ? '#1a7f37' : '#b3261e') + '"><div class="card-h"><h3>' +
+      (okAll ? '✓ كل الأرقام متطابقة' : '⚠ فيه ' + r.failed + ' فرق من ' + r.total) + '</h3>' +
+      '<span class="muted">آخر فحص: ' + esc(String(r.at || '').replace('T', ' ').slice(0, 16)) + ' · ' + esc(r.why || '') + '</span></div></div>';
+    var rows = (r.checks || []).map(function (c) {
+      var bad = (c.bad && c.bad.length) ? '<div class="muted" style="padding:2px 0 8px;font-size:12px">' + c.bad.slice(0, 4).map(function (b) { return esc(auditBadLine(c, b)); }).join('<br>') + (c.bad.length > 4 ? '<br>… و' + (c.bad.length - 4) + ' كمان' : '') + '</div>' : '';
+      return '<div style="padding:8px 16px;border-top:1px solid #eee"><div><b style="color:' + (c.ok ? '#1a7f37' : '#b3261e') + '">' + (c.ok ? '✓' : '✗') + '</b> ' + esc(c.title) + '</div>' +
+        '<div class="muted" style="font-size:12px">' + esc(c.detail || '') + '</div>' + bad + '</div>';
+    }).join('');
+    var hist = auditRuns().slice(1, 11).map(function (h) {
+      return '<tr><td class="mono">' + esc(String(h.at || '').replace('T', ' ').slice(0, 16)) + '</td><td>' + (h.failed ? '<span class="pill rev">' + h.failed + ' فرق</span>' : '<span class="pill ok">سليم</span>') + '</td><td class="muted">' + esc(h.why || '') + '</td></tr>';
+    }).join('');
+    return head + state + '<div class="card"><div class="card-h"><h3>الثوابت الستة</h3></div>' + rows + '</div>' +
+      (hist ? '<div class="card"><div class="card-h"><h3>آخر الفحوصات</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>النتيجة</th><th>السبب</th></tr></thead><tbody>' + hist + '</tbody></table></div></div>' : '');
+  };
+
   /* ---------- doc detail ---------- */
   function viewDoc(id) {
     var d = db.docs.find(function (x) { return x.id === id; });
@@ -1961,6 +2063,7 @@ var GM_XLSX = (function () {
   var SESSION = null;
   var ROUTE_ROLES = {
     '#/': ['admin', 'accountant', 'store', 'sales', 'viewer', 'dataentry'],
+    '#/auditcheck': ['admin'],
     '#/companies': ['admin'],
     '#/group': ['admin'],
     '#/otherstock': ['admin', 'store', 'accountant'],
@@ -2800,7 +2903,7 @@ var GM_XLSX = (function () {
       '#/prodorders': R.prodorders, '#/stages': R.stages, '#/labor': R.labor, '#/prodreports': R.prodreports,
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
-      '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
+      '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/auditcheck': R.auditCheck, '#/users': R.users, '#/whatsapp': R.whatsapp,
       '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
     return map[h] || R.dashboard;
   }
@@ -2814,7 +2917,7 @@ var GM_XLSX = (function () {
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
     { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
-    { g: 'النظام', items: [{ h: '#/inbox', t: 'حركات جاية من واتساب' }, { h: '#/group', t: 'المجموعة' }, { h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
+    { g: 'النظام', items: [{ h: '#/inbox', t: 'حركات جاية من واتساب' }, { h: '#/group', t: 'المجموعة' }, { h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }, { h: '#/auditcheck', t: 'فحص الحسابات' }] }
   ];
   function drawNav() {
     var cur = location.hash || '#/';
@@ -2860,7 +2963,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
@@ -2875,6 +2978,7 @@ var GM_XLSX = (function () {
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
+    if (t.dataset.act === 'auditnow') { auditRunNow('يدوي'); toast('الفحص خلص'); render(); return; }
     if (t.dataset.prmat) {
       var prm = db.docs.find(function (x) { return x.id === t.dataset.prmat; });
       if (!prm) return;

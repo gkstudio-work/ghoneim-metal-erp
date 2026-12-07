@@ -43,6 +43,16 @@ console.log('2) حركة مخزون ناقصة');
   ok(JSON.stringify(check(r, 'moves').bad).includes('DN-'), 'المسؤول عنه مذكور بالرقم', JSON.stringify(check(r, 'moves').bad));
 }
 
+console.log('2ب) أمر تشغيل من غير حركة مخزون');
+{
+  const db = cleanBook();
+  const pr = GM.createPR(db, { itemId: 'i1', qty: 5, stages: [{ pieces: 5, rate: 6 }], materials: 10 });
+  db.moves = db.moves.filter(m => m.docId !== pr.id);   /* نشيل حركة الأمر زي لو ضاعت */
+  const r = AUDIT.run(db);
+  ok(check(r, 'moves').ok === false, 'المدقق لقط أمر التشغيل اللي حركته ضايعة');
+  ok(JSON.stringify(check(r, 'moves').bad).includes('PR-'), 'رقم الأمر مذكور', JSON.stringify(check(r, 'moves').bad));
+}
+
 console.log('3) رصيد صنف مش مطابق للوطات');
 {
   const db = cleanBook();

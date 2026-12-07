@@ -207,6 +207,11 @@
           return j;
         }, function (e) { return { __error: String(e.message || e) }; });
       },
+      /* إدخال صفوف (سجل الفحص مثلًا) — return=minimal عشان القراءة بعد الإدخال بتفشل مع RLS */
+      post: function (table, rows) {
+        return call(table, { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(rows) })
+          .then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e.message || e) }; });
+      },
       patch: function (path, body) {
         return call(path, { method: 'PATCH', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
           .then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e.message || e) }; });

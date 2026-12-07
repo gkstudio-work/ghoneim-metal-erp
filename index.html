@@ -503,6 +503,8 @@ var GM = (function () {
         });
         return;
       }
+      /* إيراد للشركة (زي حصة الشركة من صفقة شريك): بيدخل الإيراد والربح زي الفاتورة */
+      if (d.kind === 'income') { rev += docTotal(d); return; }
       if (d.kind !== 'invoice') return;
       var so = d.ref ? (db.docs || []).filter(function (x) { return x.kind === 'sale' && x.no === d.ref; })[0] : null;
       (d.lines || []).forEach(function (l) {
@@ -1744,6 +1746,11 @@ if (typeof module !== 'undefined') module.exports = GM;
           return j;
         }, function (e) { return { __error: String(e.message || e) }; });
       },
+      /* إدخال صفوف (سجل الفحص مثلًا) — return=minimal عشان القراءة بعد الإدخال بتفشل مع RLS */
+      post: function (table, rows) {
+        return call(table, { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(rows) })
+          .then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e.message || e) }; });
+      },
       patch: function (path, body) {
         return call(path, { method: 'PATCH', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
           .then(function () { return { ok: true }; }, function (e) { return { ok: false, error: String(e.message || e) }; });
@@ -2109,6 +2116,1346 @@ if (typeof module !== 'undefined') module.exports = GM;
   }
 
   return { KINDS: KINDS, resolveCompany: resolveCompany, validate: validate, apply: apply, reverse: reverse, describe: describe, findItem: findItem, findPartner: findPartner };
+});
+/* GHONEIM METAL — وحدة الشيكات (no DOM، ومن غير أي أثر على الدفتر اللي بيدخل).
+   كل دالة بتاخد الدفتر وبترجّع نتيجة جديدة: {ok: ...} أو {error: ...}.
+   الدفتر الأصلي مابيتلمسش خالص — اللي بيتغيّر بيبقى في نسخة جديدة بترجع في .book
+
+   الفكرة الأساسية: الشيك مش فلوس. الشيك بيفضل «ورقة» في المحفظة،
+   ورصيد الخزنة/البنك مابيتغيّرش غير لما الشيك يتحصل فعلاً.
+   عند التحصيل بيتسجل مستند مالي حقيقي في نفس دفتر logic.js:
+     شيك وارد من عميل  → مستند تحصيل (receipt) بيزوّد الحساب وبيقلل رصيد العميل
+     شيك صادر لمورد    → مستند دفعة (payment) بيقلل الحساب وبيقلل اللي علينا للمورد
+   والمرتجع بيعكس المستند ده، فالرصيدين بيرجعوا زي ما كانوا بالظبط.
+   الإلغاء مابيمسحش الشيك، بيسجّل حالة بس. */
+var CHEQUE = (function () {
+  var GMlib = (typeof module !== 'undefined' && module.exports) ? require('./logic.js')
+    : (typeof GM !== 'undefined' ? GM : null);
+
+  var STATUS = { wallet: 'wallet', deposited: 'deposited', collected: 'collected', returned: 'returned', cancelled: 'cancelled' };
+  var STATUS_AR = { wallet: 'في المحفظة', deposited: 'مودع برسم التحصيل', collected: 'محصل', returned: 'مرتجع', cancelled: 'ملغي' };
+  var DIR_AR = { in: 'وارد من عميل', out: 'صادر لمورد' };
+  var BUCKETS = [
+    { key: 'overdue', label: 'استحقاقه فات' },
+    { key: 'due7', label: 'هيستحق خلال 7 يوم' },
+    { key: 'due30', label: 'هيستحق خلال 30 يوم' },
+    { key: 'later', label: 'بعد 30 يوم' }
+  ];
+
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function num(n) { var v = Number(n); return isFinite(v) ? v : 0; }
+  function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+  function nowISO() { return new Date().toISOString(); }
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function isDate(s) {
+    return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
+  }
+  function addDays(s, n) {
+    var d = new Date(s + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+  /* عدد الأيام من a لـ b: موجب = b بعد a */
+  function daysBetween(a, b) {
+    return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+  }
+  function currencyOf(book, acc) {
+    var c = acc && acc.currency ? acc.currency : ((book && book.meta && book.meta.currency) || 'EGP');
+    return String(c || 'EGP').toUpperCase().trim();
+  }
+  function partnerName(book, id) {
+    var p = ((book && book.partners) || []).filter(function (x) { return x.id === id; })[0];
+    return p ? p.name : '';
+  }
+  function accountOf(book, id) {
+    return ((book && book.accounts) || []).filter(function (a) { return a.id === id; })[0] || null;
+  }
+  function findCheque(book, id) {
+    return ((book && book.cheques) || []).filter(function (c) { return c.id === id; })[0] || null;
+  }
+
+  /* نسخة جديدة من الدفتر فيها مكان الشيكات — الدفتر اللي بيدخل مابيتغيّرش */
+  function bookWithCheques(book) {
+    var nb = clone(book) || GMlib.emptyDB();
+    if (!(nb.cheques instanceof Array)) nb.cheques = [];
+    if (!nb.seq) nb.seq = {};
+    if (!(nb.seq.CHQ >= 0)) nb.seq.CHQ = 0;
+    return nb;
+  }
+  function emptyBook(startDate) {
+    var nb = GMlib.emptyDB(startDate);
+    nb.cheques = [];
+    nb.seq.CHQ = 0;
+    if (!nb.meta.currency) nb.meta.currency = 'EGP';
+    return nb;
+  }
+  /* ترقيم الشيكات — على النسخة الجديدة، مش على الدفتر الأصلي */
+  function takeNo(nb, key) {
+    nb.seq[key] = (nb.seq[key] || 0) + 1;
+    return key + '-' + String(nb.seq[key]).padStart(5, '0');
+  }
+  function pushHistory(c, action, note) {
+    c.history = c.history || [];
+    c.history.push({ at: nowISO(), action: action, status: c.status, note: note || '' });
+  }
+
+  /* ---------- إضافة شيك ---------- */
+  function addCheque(book, data) {
+    if (!book || !(book.partners instanceof Array)) return { error: 'الدفتر غير صالح' };
+    var i = data || {};
+    var dir = i.dir === 'out' ? 'out' : (i.dir === 'in' ? 'in' : '');
+    if (!dir) return { error: 'حدد نوع الشيك: وارد من عميل ولا صادر لمورد' };
+    var p = book.partners.filter(function (x) { return x.id === i.partnerId; })[0];
+    if (!p) return { error: 'الطرف مش موجود — اختار العميل أو المورد الأول' };
+    var wantKind = dir === 'in' ? 'customer' : 'supplier';
+    if (p.kind && p.kind !== wantKind) {
+      return { error: (dir === 'in' ? 'الشيك الوارد لازم يكون من عميل، و' : 'الشيك الصادر لازم يكون لمورد، و') + p.name +
+        ' مسجل ' + (p.kind === 'customer' ? 'عميل' : 'مورد') };
+    }
+    var amount = r2(i.amount);
+    if (!(amount > 0)) return { error: 'مبلغ الشيك لازم أكبر من صفر' };
+    var number = String(i.number == null ? '' : i.number).trim();
+    if (!number) return { error: 'رقم الشيك مطلوب' };
+    var bank = String(i.bank == null ? '' : i.bank).trim();
+    if (!bank) return { error: 'اسم البنك مطلوب' };
+    var issueDate = i.issueDate || i.date || todayStr();
+    if (!isDate(issueDate)) return { error: 'تاريخ الشيك لازم يكون بصيغة YYYY-MM-DD' };
+    var dueDate = i.dueDate || issueDate;
+    if (!isDate(dueDate)) return { error: 'تاريخ الاستحقاق لازم يكون بصيغة YYYY-MM-DD' };
+    if (dueDate < issueDate) return { error: 'تاريخ الاستحقاق قبل تاريخ الشيك — راجع التواريخ' };
+    var cur = String(i.currency || currencyOf(book, null)).toUpperCase().trim();
+    var rate = (i.fxRate == null || i.fxRate === '') ? 1 : num(i.fxRate);
+    if (!(rate > 0)) return { error: 'سعر التحويل لازم أكبر من صفر' };
+    /* نفس الشيك ماتتسجلش مرتين: نفس البنك ونفس الرقم على نفس الطرف */
+    var dup = (book.cheques || []).filter(function (c) {
+      return c.bank === bank && c.number === number && c.partnerId === p.id && c.status !== STATUS.cancelled;
+    })[0];
+    if (dup) return { error: 'الشيك ده مسجل قبل كده (' + dup.no + ') — نفس البنك ونفس الرقم على ' + p.name };
+
+    var nb = bookWithCheques(book);
+    var acc = i.accountId ? accountOf(nb, i.accountId) : null;
+    if (i.accountId && !acc) return { error: 'الحساب مش موجود' };
+    var c = {
+      id: GMlib.uid('q'), no: takeNo(nb, 'CHQ'), dir: dir,
+      partnerId: p.id, partnerName: p.name,
+      number: number, bank: bank, branch: String(i.branch || '').trim(),
+      currency: cur, amount: amount, fxRate: rate,
+      issueDate: issueDate, dueDate: dueDate,
+      status: STATUS.wallet, accountId: acc ? acc.id : '',
+      ref: String(i.ref || '').trim(), note: String(i.note || '').trim(),
+      createdAt: nowISO(), history: []
+    };
+    pushHistory(c, 'add', 'اتسجل في المحفظة — ' + c.currency + ' ' + GMlib.fmt(amount));
+    nb.cheques.push(c);
+    GMlib.log(nb, 'شيك جديد', c.no + ' — ' + DIR_AR[dir] + ' — ' + p.name + ' — ' + GMlib.money(amount));
+    return { ok: c, book: nb };
+  }
+
+  /* ---------- إيداع برسم التحصيل (لسه مفيش فلوس في الحساب) ---------- */
+  function depositCheque(book, id, data) {
+    var d = data || {};
+    var nb = bookWithCheques(book);
+    var c = findCheque(nb, id);
+    if (!c) return { error: 'الشيك مش موجود' };
+    if (c.status === STATUS.deposited) return { error: 'الشيك مودع بالفعل (' + c.no + ')' };
+    if (c.status === STATUS.collected) return { error: 'الشيك اتحصل خلاص (' + c.no + ')' };
+    if (c.status === STATUS.cancelled) return { error: 'الشيك ملغي — ميتودعش' };
+    if (c.status !== STATUS.wallet && c.status !== STATUS.returned) {
+      return { error: 'الشيك في حالة ' + STATUS_AR[c.status] + ' — ميتودعش' };
+    }
+    if (d.accountId) {
+      var acc = accountOf(nb, d.accountId);
+      if (!acc) return { error: 'الحساب مش موجود' };
+      c.accountId = acc.id;
+    }
+    var date = d.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ الإيداع لازم يكون بصيغة YYYY-MM-DD' };
+    c.status = STATUS.deposited;
+    c.depositDate = date;
+    pushHistory(c, 'deposit', 'مودع برسم التحصيل' + (d.accountId ? ' — ' + accountOf(nb, d.accountId).name : ''));
+    GMlib.log(nb, 'إيداع شيك', c.no + ' — ' + c.bank + ' — ' + GMlib.money(c.amount));
+    return { ok: c, book: nb };
+  }
+
+  /* ---------- التحصيل: هنا بس الفلوس بتتحرك ---------- */
+  function collectCheque(book, id, data) {
+    var d = data || {};
+    var nb = bookWithCheques(book);
+    var c = findCheque(nb, id);
+    if (!c) return { error: 'الشيك مش موجود' };
+    if (c.status === STATUS.collected) return { error: 'الشيك متحصل بالفعل (' + c.no + ')' };
+    if (c.status === STATUS.cancelled) return { error: 'الشيك ملغي — ميتحصلش' };
+    if (c.status === STATUS.returned) return { error: 'الشيك رجع — لازم يتودع تاني قبل التحصيل' };
+    if (c.status !== STATUS.wallet && c.status !== STATUS.deposited) {
+      return { error: 'الشيك في حالة ' + STATUS_AR[c.status] + ' — ميتحصلش' };
+    }
+    if (!d.accountId) return { error: 'اختار الخزنة أو البنك اللي الفلوس داخلة عليه' };
+    var acc = accountOf(nb, d.accountId);
+    if (!acc) return { error: 'الحساب مش موجود' };
+    var date = d.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ التحصيل لازم يكون بصيغة YYYY-MM-DD' };
+    var accCur = currencyOf(nb, acc);
+    var rate = c.currency === accCur ? 1 : num(d.fxRate);
+    if (!(rate > 0)) {
+      return { error: 'الشيك بـ' + c.currency + ' والحساب بـ' + accCur + ' — اكتب سعر التحويل (الشيك بكام من عملة الحساب)' };
+    }
+    var post = r2(c.amount * rate);
+    if (!(post > 0)) return { error: 'المبلغ بعد التحويل صفر — راجع سعر التحويل' };
+
+    var isIn = c.dir === 'in';
+    var doc = {
+      id: GMlib.uid('d'), kind: isIn ? 'receipt' : 'payment',
+      no: takeNo(nb, isIn ? 'RC' : 'PY'), date: date,
+      partnerId: c.partnerId, ref: c.no, status: 'posted',
+      lines: [{ id: GMlib.uid('l'), qty: 1, price: post }],
+      pay: [{ accountId: acc.id, amount: isIn ? post : -post }],
+      chequeId: c.id, chequeNo: c.number, chequeBank: c.bank,
+      currency: c.currency, origAmount: c.amount, fxRate: rate,
+      note: 'شيك ' + c.number + ' — ' + c.bank
+    };
+    nb.docs.push(doc);
+    c.status = STATUS.collected;
+    c.collectedDate = date;
+    c.accountId = acc.id;
+    c.postedAmount = post;
+    c.fxRate = rate;
+    c.docId = doc.id;
+    c.docNo = doc.no;
+    pushHistory(c, 'collect', doc.no + ' — ' + acc.name + ' ' + GMlib.money(post));
+    GMlib.log(nb, 'تحصيل شيك', c.no + ' → ' + doc.no + ' — ' + GMlib.money(post));
+    return { ok: c, doc: doc, book: nb };
+  }
+
+  /* ---------- المرتجع: بيرجّع رصيد الطرف زي ما كان ---------- */
+  function returnCheque(book, id, data) {
+    var d = data || {};
+    var nb = bookWithCheques(book);
+    var c = findCheque(nb, id);
+    if (!c) return { error: 'الشيك مش موجود' };
+    if (c.status === STATUS.returned) return { error: 'الشيك مسجل مرتجع بالفعل (' + c.no + ')' };
+    if (c.status === STATUS.cancelled) return { error: 'الشيك ملغي — ميتسجلش مرتجع' };
+    if (c.status !== STATUS.deposited && c.status !== STATUS.collected) {
+      return { error: 'الشيك لسه في المحفظة — مفيش تحصيل يترجع' };
+    }
+    var date = d.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ الرجوع لازم يكون بصيغة YYYY-MM-DD' };
+    var reason = String(d.reason || '').trim();
+    var reversedDoc = null;
+    if (c.docId) {
+      var doc = nb.docs.filter(function (x) { return x.id === c.docId; })[0];
+      if (doc && !doc.reversed) {
+        doc.reversed = true;
+        doc.reversedAt = nowISO();
+        doc.reason = 'شيك مرتجع — ' + c.no + (reason ? ' — ' + reason : '');
+        reversedDoc = doc;
+      }
+    }
+    c.status = STATUS.returned;
+    c.returnedDate = date;
+    c.returnReason = reason;
+    pushHistory(c, 'return', 'مرتجع' + (reason ? ' — ' + reason : '') + (reversedDoc ? ' — عكس ' + reversedDoc.no : ' — مفيش تحصيل يتعكس'));
+    GMlib.log(nb, 'شيك مرتجع', c.no + ' — ' + c.partnerName + ' — ' + GMlib.money(c.amount) + (reversedDoc ? ' (عكس ' + reversedDoc.no + ')' : ''));
+    return { ok: c, reversed: reversedDoc, book: nb };
+  }
+
+  /* ---------- الإلغاء: بيسجّل حالة، مابيمسحش الشيك ---------- */
+  function cancelCheque(book, id, data) {
+    var d = data || {};
+    var nb = bookWithCheques(book);
+    var c = findCheque(nb, id);
+    if (!c) return { error: 'الشيك مش موجود' };
+    if (c.status === STATUS.cancelled) return { error: 'الشيك ملغي بالفعل (' + c.no + ')' };
+    if (c.status === STATUS.collected) return { error: 'الشيك اتحصل — اعمل مرتجع الأول وبعدين الغيه' };
+    var date = d.date || todayStr();
+    if (!isDate(date)) return { error: 'تاريخ الإلغاء لازم يكون بصيغة YYYY-MM-DD' };
+    var reason = String(d.reason || '').trim();
+    c.status = STATUS.cancelled;
+    c.cancelledDate = date;
+    c.cancelReason = reason;
+    pushHistory(c, 'cancel', 'ملغي' + (reason ? ' — ' + reason : ''));
+    GMlib.log(nb, 'إلغاء شيك', c.no + ' — ' + c.partnerName + (reason ? ' — ' + reason : ''));
+    return { ok: c, book: nb };
+  }
+
+  /* ---------- قراءة ---------- */
+  function chequeById(book, id) { var c = findCheque(book, id); return c ? clone(c) : null; }
+
+  function isOpen(c) { return c && (c.status === STATUS.wallet || c.status === STATUS.deposited); }
+
+  function listCheques(book, filter) {
+    var f = filter || {};
+    var out = ((book && book.cheques) || []).filter(function (c) {
+      if (f.dir && c.dir !== f.dir) return false;
+      if (f.status && c.status !== f.status) return false;
+      if (f.partnerId && c.partnerId !== f.partnerId) return false;
+      if (f.bank && c.bank !== f.bank) return false;
+      if (f.currency && c.currency !== String(f.currency).toUpperCase()) return false;
+      if (f.from && c.dueDate < f.from) return false;
+      if (f.to && c.dueDate > f.to) return false;
+      if (f.openOnly && !isOpen(c)) return false;
+      return true;
+    });
+    out.sort(function (a, b) {
+      if (a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
+      return a.no < b.no ? -1 : a.no > b.no ? 1 : 0;
+    });
+    return out.map(clone);
+  }
+
+  function sumByCurrency(rows) {
+    var t = {};
+    rows.forEach(function (r) { t[r.currency] = r2((t[r.currency] || 0) + num(r.amount)); });
+    return t;
+  }
+
+  /* ---------- أعمار الشيكات ---------- */
+  function chequeAging(book, asOf, opts) {
+    var o = opts || {};
+    var d0 = isDate(asOf) ? asOf : todayStr();
+    var rows = [];
+    ((book && book.cheques) || []).forEach(function (c) {
+      if (!isOpen(c)) return;                          // المحصل والمرتجع والملغي مش مستحقين
+      if (o.dir && c.dir !== o.dir) return;
+      if (o.partnerId && c.partnerId !== o.partnerId) return;
+      if (o.currency && c.currency !== String(o.currency).toUpperCase()) return;
+      var days = daysBetween(d0, c.dueDate);            // موجب = لسه هيستحق
+      var key = days < 0 ? 'overdue' : (days <= 7 ? 'due7' : (days <= 30 ? 'due30' : 'later'));
+      rows.push({
+        id: c.id, no: c.no, dir: c.dir, partnerId: c.partnerId, partnerName: c.partnerName,
+        bank: c.bank, number: c.number, currency: c.currency, amount: c.amount,
+        dueDate: c.dueDate, status: c.status, days: days, bucket: key
+      });
+    });
+    rows.sort(function (a, b) {
+      if (a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
+      return a.no < b.no ? -1 : a.no > b.no ? 1 : 0;
+    });
+    var buckets = {};
+    BUCKETS.forEach(function (b) {
+      var inB = rows.filter(function (r) { return r.bucket === b.key; });
+      buckets[b.key] = { key: b.key, label: b.label, count: inB.length, amounts: sumByCurrency(inB), rows: inB };
+    });
+    return {
+      asOf: d0, rows: rows, buckets: buckets,
+      order: BUCKETS.map(function (b) { return b.key; }),
+      totals: sumByCurrency(rows), count: rows.length
+    };
+  }
+
+  /* ---------- شيكات طرف واحد + التراكمي ---------- */
+  function partnerCheques(book, partnerId, opts) {
+    var o = opts || {};
+    var all = ((book && book.cheques) || []).filter(function (c) { return c.partnerId === partnerId; });
+    if (o.dir) all = all.filter(function (c) { return c.dir === o.dir; });
+    all.sort(function (a, b) {
+      if (a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
+      return a.no < b.no ? -1 : a.no > b.no ? 1 : 0;
+    });
+    var run = {}, runOpen = {};
+    var rows = all.map(function (c) {
+      run[c.currency] = r2((run[c.currency] || 0) + num(c.amount));
+      var r = {
+        id: c.id, no: c.no, dir: c.dir, bank: c.bank, number: c.number,
+        currency: c.currency, amount: c.amount, dueDate: c.dueDate, status: c.status,
+        cum: run[c.currency]
+      };
+      if (isOpen(c)) {
+        runOpen[c.currency] = r2((runOpen[c.currency] || 0) + num(c.amount));
+        r.cumOpen = runOpen[c.currency];
+      } else {
+        r.cumOpen = runOpen[c.currency] || 0;
+      }
+      return r;
+    });
+    var byStatus = {};
+    Object.keys(STATUS).forEach(function (s) {
+      var inS = all.filter(function (c) { return c.status === s; });
+      byStatus[s] = { count: inS.length, amounts: sumByCurrency(inS) };
+    });
+    return {
+      partnerId: partnerId, partnerName: partnerName(book, partnerId),
+      rows: rows, count: rows.length,
+      totals: sumByCurrency(all),
+      openTotals: sumByCurrency(all.filter(isOpen)),
+      byStatus: byStatus
+    };
+  }
+
+  /* ---------- الأثر على الأرصدة ---------- */
+  /* الفرق اللي الشيك عمله فعلاً: صفر لغاية التحصيل، وسالب/موجب بعد التحصيل، وصفر تاني بعد المرتجع */
+  function chequeEffect(book, id) {
+    var c = findCheque(book, id);
+    if (!c) return { error: 'الشيك مش موجود' };
+    var live = c.docId ? ((book.docs || []).filter(function (d) { return d.id === c.docId; })[0] || null) : null;
+    var posted = live && !live.reversed ? r2(GMlib.docTotal(live)) : 0;
+    var isIn = c.dir === 'in';
+    return {
+      id: c.id, no: c.no, status: c.status, currency: c.currency, amount: c.amount,
+      postedAmount: posted, docId: c.docId || '', docNo: c.docNo || '',
+      accountDelta: isIn ? posted : -posted,
+      partnerDelta: isIn ? -posted : posted
+    };
+  }
+
+  /* رصيد الحساب المسجّل + الشيكات اللي لسه في الطريق (مش داخلة في الرصيد) */
+  function accountChequeImpact(book, accId) {
+    var acc = accountOf(book, accId);
+    if (!acc) return { error: 'الحساب مش موجود' };
+    var posted = GMlib.accountBalance(book, accId);
+    var pendingIn = 0, pendingOut = 0, count = 0;
+    ((book && book.cheques) || []).forEach(function (c) {
+      if (!isOpen(c) || c.accountId !== acc.id) return;
+      count++;
+      if (c.dir === 'in') pendingIn = r2(pendingIn + num(c.amount)); else pendingOut = r2(pendingOut + num(c.amount));
+    });
+    return {
+      accountId: acc.id, name: acc.name, currency: currencyOf(book, acc),
+      posted: r2(posted), pendingIn: pendingIn, pendingOut: pendingOut,
+      expected: r2(posted + pendingIn - pendingOut), pendingCount: count
+    };
+  }
+
+  /* ملخّص بالحالة والاتجاه */
+  function chequesSummary(book) {
+    var all = (book && book.cheques) || [];
+    var byStatus = {}, byDir = {};
+    Object.keys(STATUS).forEach(function (s) {
+      var rows = all.filter(function (c) { return c.status === s; });
+      byStatus[s] = { key: s, label: STATUS_AR[s], count: rows.length, amounts: sumByCurrency(rows) };
+    });
+    ['in', 'out'].forEach(function (dir) {
+      var rows = all.filter(function (c) { return c.dir === dir; });
+      byDir[dir] = {
+        key: dir, label: DIR_AR[dir], count: rows.length, amounts: sumByCurrency(rows),
+        openAmounts: sumByCurrency(rows.filter(isOpen))
+      };
+    });
+    return {
+      count: all.length, byStatus: byStatus, byDir: byDir,
+      openTotals: sumByCurrency(all.filter(isOpen)),
+      collectedTotals: sumByCurrency(all.filter(function (c) { return c.status === STATUS.collected; })),
+      returnedTotals: sumByCurrency(all.filter(function (c) { return c.status === STATUS.returned; }))
+    };
+  }
+
+
+  /* ---------- توافق مع وحدة aging.js ----------
+     aging.js بتاخد الشيكات بشكل: { dueDate, direction: 'out'|'in', amount, status: 'open'|'paid'|'cancelled' }
+     الدالة دي بتطلّع نفس الشكل بالظبط، من غير أي تحويل برّه.
+     خريطة الحالات: في المحفظة / مودع برسم التحصيل → open | محصل → paid | مرتجع أو ملغي → cancelled
+     (المرتجع مش مفتوح: الشيك رجع ومش هيتدفع، فمينفعش يتخصم من الكاش المتاح.)
+     العملات: aging.js بتحسب بعملة واحدة، فافتراضياً بنطلّع شيكات عملة الدفتر بس.
+     عايز العملات التانية كمان: { includeForeign: true } وبتبقى محوّلة بسعر التحويل المسجل على الشيك. */
+  function toAgingCheques(book, opts) {
+    var o = opts || {};
+    var baseCur = String(o.currency || currencyOf(book, null)).toUpperCase();
+    var out = [];
+    ((book && book.cheques) || []).forEach(function (c) {
+      if (!o.includeForeign && c.currency !== baseCur) return;
+      if (o.dir && c.dir !== o.dir) return;
+      var amount = c.currency === baseCur ? r2(c.amount) : r2(c.amount * (num(c.fxRate) || 1));
+      out.push({
+        dueDate: c.dueDate,
+        direction: c.dir,
+        amount: amount,
+        status: c.status === STATUS.collected ? 'paid'
+          : ((c.status === STATUS.wallet || c.status === STATUS.deposited) ? 'open' : 'cancelled')
+      });
+    });
+    out.sort(function (a, b) { return a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0; });
+    return out;
+  }
+
+  /* ---------- مراجعة: كل شيك محصل له مستنده، وكل مستند شيك له شيك ---------- */
+  function reconcileCheques(book) {
+    var checks = [];
+    var all = (book && book.cheques) || [];
+    var docs = (book && book.docs) || [];
+    var liveOf = function (c) { return c.docId ? (docs.filter(function (d) { return d.id === c.docId; })[0] || null) : null; };
+
+    var collectedNoDoc = all.filter(function (c) { return c.status === STATUS.collected && !(liveOf(c) && !liveOf(c).reversed); });
+    checks.push({ label: 'كل شيك محصل له مستند مالي قائم', ok: collectedNoDoc.length === 0,
+      detail: collectedNoDoc.length ? collectedNoDoc.map(function (c) { return c.no; }).join('، ') : 'كله مطابق' });
+
+    var openWithDoc = all.filter(function (c) { return c.status !== STATUS.collected && liveOf(c) && !liveOf(c).reversed; });
+    checks.push({ label: 'مفيش شيك غير محصل عليه مستند مالي قائم', ok: openWithDoc.length === 0,
+      detail: openWithDoc.length ? openWithDoc.map(function (c) { return c.no; }).join('، ') : 'مفيش' });
+
+    var orphanDocs = docs.filter(function (d) { return d.chequeId && !findCheque(book, d.chequeId); });
+    checks.push({ label: 'مفيش مستند شيك بلا شيك', ok: orphanDocs.length === 0,
+      detail: orphanDocs.length ? orphanDocs.map(function (d) { return d.no; }).join('، ') : 'مفيش' });
+
+    var amountBad = all.filter(function (c) {
+      if (c.status !== STATUS.collected) return false;
+      var doc = liveOf(c);
+      if (!doc || doc.reversed) return false;
+      return Math.abs(GMlib.docTotal(doc) - r2(c.postedAmount)) > 0.005;
+    });
+    checks.push({ label: 'مبلغ كل شيك محصل مطابق لمستنده', ok: amountBad.length === 0,
+      detail: amountBad.length ? amountBad.map(function (c) { return c.no; }).join('، ') : 'كله مطابق' });
+
+    return { checks: checks, ok: checks.every(function (c) { return c.ok; }) };
+  }
+
+  return {
+    STATUS: STATUS, STATUS_AR: STATUS_AR, DIR_AR: DIR_AR, BUCKETS: BUCKETS,
+    emptyBook: emptyBook, bookWithCheques: bookWithCheques,
+    addCheque: addCheque, depositCheque: depositCheque, collectCheque: collectCheque,
+    returnCheque: returnCheque, cancelCheque: cancelCheque,
+    chequeById: chequeById, listCheques: listCheques, isOpen: isOpen,
+    chequeAging: chequeAging, partnerCheques: partnerCheques,
+    chequeEffect: chequeEffect, accountChequeImpact: accountChequeImpact,
+    chequesSummary: chequesSummary, reconcileCheques: reconcileCheques,
+    toAgingCheques: toAgingCheques,
+    addDays: addDays, daysBetween: daysBetween, isDate: isDate, r2: r2
+  };
+})();
+if (typeof module !== 'undefined') module.exports = CHEQUE;
+/* GHONEIM METAL — وحدة الصلاحيات (ملف مستقل)
+   الأدوار، والقدرات، وحقول الشاشة، وجدول سياسات قاعدة البيانات.
+
+   القواعد اللي الملف ده ماشي عليها:
+   - دوال نقية (pure) بالكامل: مفيش اتصال بقاعدة بيانات، مفيش localStorage، مفيش قراءة من db،
+     ومفيش حالة داخلية بتتغير. نفس المدخلات بتدي نفس النتيجة دايمًا.
+   - الملف مستقل: مابيستوردش logic.js ولا app.js ولا أي حاجة تانية.
+   - مفيش أي تعديل على index.html ولا app.js ولا logic.js.
+   - كل حاجة مش معروفة بتترفض (fail closed): دور مش معروف، أو مستند مش معروف، أو حركة مش معروفة،
+     النتيجة false. مفيش «مسموح افتراضي» ولا استنتاج من اسم الدور.
+   - المصفوفة نفسها هي المصدر الوحيد: جدول الـRLS بيتولّد منها، فمستحيل يختلفوا.
+
+   الاستخدام:
+     ROLES.can('accountant', 'add', 'invoice')          true
+     ROLES.can('employee', 'view', 'invoice')           false
+     ROLES.assertCan('employee', 'delete', 'invoice')   بيرمي خطأ بالعربي
+     ROLES.visibleFields('accountant', 'invoice')       كل الحقول ما عدا cost و profit و margin
+     ROLES.RLS_POLICIES                                 [{table, action, roles}, ...]
+
+   ملاحظة مهمة للفريق اللي هينفذ الـRLS:
+   - الشكل الحالي لقاعدة البيانات في setup/supabase.sql هو جدول واحد gm_state فيه كل الحالة في عمود
+     JSONB. يعني مفيش جدول لكل مستند، والـRLS على مستوى الصف مش هيقدر يخفي حقول (cost / profit)
+     جوه نفس الصف. الجدول تحت هو العقد المطلوب: يا إما الشغل يتقسم لجدول لكل مستند، يا إما
+     الحقول المخفية تتشال من الـAPI قبل ما تنزل للعميل. الاتنين ينفعوا، بس لازم واحد منهم يحصل،
+     لأن منع الحقول في الشاشة لوحده مش أمان.
+   - أسامي الحركات هنا هي نفس أسامي الصلاحيات في المصفوفة، ومقابلها في SQL:
+     view = SELECT، add = INSERT، edit = UPDATE، delete = DELETE، approve = عملية اعتماد في الـAPI.
+*/
+var ROLES = (function () {
+  'use strict';
+
+  /* ---------- الأدوار ---------- */
+  var ROLE = { ADMIN: 'admin', ACCOUNTANT: 'accountant', EMPLOYEE: 'employee' };
+  var ROLE_NAMES = { admin: 'مدير', accountant: 'محاسب', employee: 'موظف' };
+
+  /* ---------- الحركات ---------- */
+  var ACTIONS = ['view', 'add', 'edit', 'delete', 'approve'];
+  var ACTION_AR = { view: 'يشوف', add: 'يضيف', edit: 'يعدّل', delete: 'يمسح', approve: 'يعتمد' };
+  var ACTION_SQL = { view: 'SELECT', add: 'INSERT', edit: 'UPDATE', delete: 'DELETE', approve: 'APPROVE' };
+
+  /* ---------- المستندات ----------
+     key    = الاسم اللي الكود بينادي بيه
+     ar     = الاسم اللي المستخدم بيشوفه
+     table  = الجدول في قاعدة البيانات (أو المجموعة المنطقية لو الحالة كلها في gm_state)
+     kind   = قيمة d.kind في المستند جوه db.docs (زي logic.js)
+     group  = مالية / تشغيلية / بيانات أساسية / نظام
+     fields = كل الحقول اللي الشاشة بتعرضها للمستند ده، قبل أي إخفاء
+     extra  = مستند زيادة على القائمة اللي اتطلبت (تحصيل ودفعة مورد)، موجود عشان
+              المحاسب مايتقفلش عليه الشغل اليومي. لو مش عايزه، امسح السطرين دول بس.
+  */
+  var ENTITIES = [
+    { key: 'invoice', ar: 'فاتورة بيع', table: 'docs_invoice', kind: 'invoice', group: 'financial',
+      fields: ['no', 'date', 'partnerId', 'partnerName', 'ref', 'status', 'itemId', 'itemName', 'qty',
+        'unit', 'price', 'discount', 'extra', 'tax', 'total', 'cost', 'profit', 'margin', 'note'] },
+
+    { key: 'salesOrder', ar: 'أمر بيع', table: 'docs_sale', kind: 'sale', group: 'operational',
+      fields: ['no', 'date', 'partnerId', 'partnerName', 'status', 'itemId', 'itemName', 'qty', 'unit',
+        'price', 'total', 'cost', 'profit', 'note'] },
+
+    { key: 'purchaseOrder', ar: 'أمر شراء', table: 'docs_purchase', kind: 'purchase', group: 'operational',
+      fields: ['no', 'date', 'partnerId', 'partnerName', 'status', 'itemId', 'itemName', 'qty', 'unit',
+        'price', 'total', 'cost', 'note'] },
+
+    { key: 'grn', ar: 'استلام بضاعة', table: 'docs_grn', kind: 'grn', group: 'operational',
+      fields: ['no', 'date', 'partnerId', 'partnerName', 'ref', 'status', 'itemId', 'itemName', 'qty',
+        'unit', 'price', 'total', 'cost', 'note'] },
+
+    { key: 'delivery', ar: 'تسليم', table: 'docs_delivery', kind: 'delivery', group: 'operational',
+      fields: ['no', 'date', 'partnerId', 'partnerName', 'ref', 'status', 'itemId', 'itemName', 'qty',
+        'unit', 'price', 'total', 'cost', 'profit', 'note'] },
+
+    { key: 'return', ar: 'مرتجع', table: 'docs_ret', kind: 'ret', group: 'financial',
+      fields: ['no', 'date', 'partnerId', 'partnerName', 'dir', 'ref', 'status', 'itemId', 'itemName',
+        'qty', 'unit', 'price', 'total', 'cost', 'note'] },
+
+    { key: 'expense', ar: 'مصروف', table: 'docs_expense', kind: 'expense', group: 'financial',
+      fields: ['no', 'date', 'category', 'accountId', 'amount', 'method', 'note'] },
+
+    { key: 'cheque', ar: 'شيك', table: 'cheques', kind: null, group: 'financial',
+      fields: ['no', 'date', 'dueDate', 'direction', 'amount', 'bank', 'status', 'note'] },
+
+    { key: 'partnerShare', ar: 'حصة شريك', table: 'partner_deals', kind: null, group: 'financial',
+      fields: ['capital', 'buyPer', 'allInPer', 'sellPer', 'sharePct', 'lossPct', 'units', 'purchase',
+        'revenue', 'gross', 'partnerTotal', 'returnPct'] },
+
+    { key: 'collection', ar: 'تحصيل', table: 'docs_receipt', kind: 'receipt', group: 'financial', extra: true,
+      fields: ['no', 'date', 'partnerId', 'partnerName', 'accountId', 'amount', 'method', 'ref', 'note'] },
+
+    { key: 'supplierPayment', ar: 'دفعة لمورد', table: 'docs_payment', kind: 'payment', group: 'financial', extra: true,
+      fields: ['no', 'date', 'partnerId', 'partnerName', 'accountId', 'amount', 'method', 'ref', 'note'] },
+
+    { key: 'item', ar: 'صنف', table: 'items', kind: null, group: 'master',
+      fields: ['code', 'name', 'unit', 'units', 'price', 'cost', 'min', 'category', 'note'] },
+
+    { key: 'partner', ar: 'عميل أو مورد', table: 'partners', kind: null, group: 'master',
+      fields: ['name', 'kind', 'phone', 'address', 'termsDays', 'creditLimit', 'balance', 'note'] },
+
+    /* كلمة السر (pin) مش ضمن الحقول لأي دور، حتى المدير: بتتغير ومابتتعرضش. */
+    { key: 'user', ar: 'مستخدم', table: 'users', kind: null, group: 'system',
+      fields: ['name', 'phone', 'role', 'owner', 'createdAt'] }
+  ];
+
+  /* ---------- قواعد الصلاحيات (المصدر) ----------
+     لكل دور: المستند ← الحركات المسموحة. اللي مش مكتوب = ممنوع.
+     '*' يعني كل المستندات. */
+  var RULES = {
+    /* المدير (الكابتن): كل حاجة، وكل المستندات. */
+    admin: { '*': ['view', 'add', 'edit', 'delete', 'approve'] },
+
+    /* المحاسب: يشوف ويضيف ويعدّل المستندات المالية.
+       ممنوع عليه: المسح، الاعتماد، المستخدمين، حصة الشريك، وتكاليف وأرباح أي مستند
+       (الإخفاء ده في HIDDEN_FIELDS تحت). المستندات التشغيلية والبيانات الأساسية يشوفها بس. */
+    accountant: {
+      invoice: ['view', 'add', 'edit'],
+      collection: ['view', 'add', 'edit'],
+      supplierPayment: ['view', 'add', 'edit'],
+      expense: ['view', 'add', 'edit'],
+      cheque: ['view', 'add', 'edit'],
+      return: ['view', 'add', 'edit'],
+      salesOrder: ['view'],
+      purchaseOrder: ['view'],
+      grn: ['view'],
+      delivery: ['view'],
+      item: ['view'],
+      partner: ['view', 'add', 'edit']
+    },
+
+    /* الموظف: يشوف ويضيف المستندات اليومية بس (بيع، استلام، تسليم). مفيش تعديل ولا مسح
+       ولا اعتماد، ومفيش أي مستند مالي. */
+    employee: {
+      salesOrder: ['view', 'add'],
+      grn: ['view', 'add'],
+      delivery: ['view', 'add']
+    }
+  };
+
+  /* ---------- الحقول المخفية لكل دور ----------
+     الحقول دي بتتشال من الشاشة ومن الطباعة ومن أي تصدير قبل ما تظهر.
+     المحاسب: تكلفة الشراء والربح والهامش (أي رقم مبني عليهم).
+     الموظف: نفس الحاجة، وزود الخزنة والبنك والأرصدة الافتتاحية. */
+  var HIDDEN_FIELDS = {
+    admin: [],
+    accountant: ['cost', 'profit', 'margin'],
+    employee: ['cost', 'profit', 'margin', 'cash', 'bank', 'cashbox', 'accountBalance', 'opening']
+  };
+
+  /* ---------- أدوات داخلية ---------- */
+  function deepFreeze(o) {
+    if (o && typeof o === 'object' && !Object.isFrozen(o)) {
+      Object.freeze(o);
+      Object.keys(o).forEach(function (k) { deepFreeze(o[k]); });
+    }
+    return o;
+  }
+  function entityOf(key) {
+    for (var i = 0; i < ENTITIES.length; i++) { if (ENTITIES[i].key === key) return ENTITIES[i]; }
+    return null;
+  }
+  function roleName(role) { return ROLE_NAMES[role] || String(role); }
+  function entityName(entity) { var e = entityOf(entity); return e ? e.ar : String(entity); }
+
+  /* ---------- توسيع القواعد لمصفوفة كاملة ---------- */
+  function expand() {
+    var m = {};
+    Object.keys(ROLE_NAMES).forEach(function (r) {
+      m[r] = {};
+      ENTITIES.forEach(function (e) {
+        m[r][e.key] = {};
+        ACTIONS.forEach(function (a) { m[r][e.key][a] = false; });
+      });
+    });
+    Object.keys(RULES).forEach(function (r) {
+      var spec = RULES[r] || {};
+      Object.keys(spec).forEach(function (ek) {
+        var keys = (ek === '*') ? ENTITIES.map(function (e) { return e.key; }) : [ek];
+        keys.forEach(function (key) {
+          if (!m[r][key]) return;              /* مستند مش في القائمة، بيتجاهل */
+          var allowed = spec[ek] || [];
+          ACTIONS.forEach(function (a) { m[r][key][a] = allowed.indexOf(a) >= 0; });
+        });
+      });
+    });
+    return deepFreeze(m);
+  }
+
+  var MATRIX = expand();
+
+  /* ---------- can ----------
+     true لو الدور مسموح له يعمل الحركة على المستند. أي مدخل مش معروف = false. */
+  function can(role, action, entity) {
+    var r = MATRIX[role];
+    if (!r) return false;
+    var e = r[entity];
+    if (!e) return false;
+    if (ACTIONS.indexOf(action) < 0) return false;
+    return e[action] === true;
+  }
+
+  /* ---------- سبب الرفض بالعربي ---------- */
+  function refusal(role, action, entity) {
+    if (!ROLE_NAMES[role]) {
+      return 'الدور «' + String(role) + '» مش معروف. الأدوار الموجودة: مدير (admin)، محاسب (accountant)، موظف (employee).';
+    }
+    if (ACTIONS.indexOf(action) < 0) {
+      return 'الحركة «' + String(action) + '» مش معروفة. الحركات: view (يشوف)، add (يضيف)، edit (يعدّل)، delete (يمسح)، approve (يعتمد).';
+    }
+    if (!entityOf(entity)) {
+      return 'نوع المستند «' + String(entity) + '» مش معروف للصلاحيات.';
+    }
+    return 'ممنوع: ' + ROLE_NAMES[role] + ' مش مسموح له ' + ACTION_AR[action] + ' ' + entityName(entity) + ' (' + entity + ').';
+  }
+
+  /* ---------- assertCan ----------
+     بيرجع true لو مسموح، وبيرمي Error برسالة عربية مفهومة لو ممنوع. */
+  function assertCan(role, action, entity) {
+    if (can(role, action, entity)) return true;
+    throw new Error(refusal(role, action, entity));
+  }
+
+  /* ---------- visibleFields ----------
+     الحقول اللي تظهر للدور في المستند ده. المستند الممنوع أو المجهول بيرجع []. */
+  function visibleFields(role, entity) {
+    var e = entityOf(entity);
+    if (!e || !MATRIX[role]) return [];
+    if (!can(role, 'view', entity)) return [];
+    var hidden = HIDDEN_FIELDS[role] || [];
+    return e.fields.filter(function (f) { return hidden.indexOf(f) < 0; });
+  }
+  function hiddenFields(role, entity) {
+    var all = (entityOf(entity) || { fields: [] }).fields;
+    var vis = visibleFields(role, entity);
+    return all.filter(function (f) { return vis.indexOf(f) < 0; });
+  }
+  function isFieldVisible(role, entity, field) {
+    return visibleFields(role, entity).indexOf(field) >= 0;
+  }
+
+  /* ---------- استعلامات مساعدة للشاشات ---------- */
+  function actionsFor(role, entity) {
+    return ACTIONS.filter(function (a) { return can(role, a, entity); });
+  }
+  function entitiesFor(role, action) {
+    return ENTITIES.filter(function (e) { return can(role, action, e.key); })
+      .map(function (e) { return e.key; });
+  }
+  function entities() { return JSON.parse(JSON.stringify(ENTITIES)); }
+
+  /* ---------- جدول سياسات قاعدة البيانات ----------
+     {table, action, roles} لكل جدول وحركة. بيتولّد من MATRIX، فمستحيل يختلف معاها. */
+  function buildPolicies() {
+    var out = [];
+    ENTITIES.forEach(function (e) {
+      ACTIONS.forEach(function (a) {
+        var roles = Object.keys(ROLE_NAMES).filter(function (r) { return MATRIX[r][e.key][a] === true; });
+        if (roles.length) out.push({ table: e.table, action: a, roles: roles });
+      });
+    });
+    return deepFreeze(out);
+  }
+  var RLS_POLICIES = buildPolicies();
+
+  function policyFor(table, action) {
+    for (var i = 0; i < RLS_POLICIES.length; i++) {
+      if (RLS_POLICIES[i].table === table && RLS_POLICIES[i].action === action) {
+        return RLS_POLICIES[i].roles.slice();
+      }
+    }
+    return [];
+  }
+  function tableOf(entity) { var e = entityOf(entity); return e ? e.table : null; }
+
+  return {
+    ROLE: ROLE,
+    roleNames: ROLE_NAMES,
+    actions: ACTIONS,
+    actionsAr: ACTION_AR,
+    actionsSql: ACTION_SQL,
+    entities: entities,
+    entityKeys: ENTITIES.map(function (e) { return e.key; }),
+    entityOf: function (key) { var e = entityOf(key); return e ? JSON.parse(JSON.stringify(e)) : null; },
+    tableOf: tableOf,
+    matrix: MATRIX,
+    hiddenFields: hiddenFields,
+    can: can,
+    assertCan: assertCan,
+    refusal: refusal,
+    visibleFields: visibleFields,
+    isFieldVisible: isFieldVisible,
+    actionsFor: actionsFor,
+    entitiesFor: entitiesFor,
+    RLS_POLICIES: RLS_POLICIES,
+    policyFor: policyFor
+  };
+})();
+if (typeof module !== 'undefined') module.exports = ROLES;
+/* GHONEIM METAL — التقارير التحليلية (ملف مستقل)
+   أعمار الديون • حد الائتمان • الكاش المتاح فعليًا • الهامش المتوقع قبل البيع.
+
+   القواعد اللي الملف ده ماشي عليها:
+   - كل الدوال نقية (pure): بتاخد db وبترجّع نتيجة، ومابتلمسش db ولا أي مستند ولا بتحفظ حاجة.
+   - مفيش حالة داخلية: مفيش عدّاد ولا كاش ولا تاريخ بيتسجل لوحده — التاريخ بييجي من opts.asOf
+     وإلا بياخد تاريخ النهاردة (زي GM.today).
+   - الأرقام كلها من مستندات db.docs بنفس معادلة logic.js (GM.docTotal) عشان التقارير
+     ماتختلفش مع الشاشات: مجموع أعمار ديون أي طرف لازم يساوي GM.partnerBalance بتاعه.
+   - مفيش تعديل على index.html ولا app.js ولا logic.js.
+
+   التوقيعات:
+     ANALYTICS.agingReport(db, {asOf, termsDays})                  تقرير العملاء والموردين
+     ANALYTICS.agingFor(db, partnerId, {asOf, termsDays})           طرف واحد
+     ANALYTICS.creditCheck(db, partnerId, amount, limit, opts)      هل البيع مسموح
+     ANALYTICS.availableCash(db, {asOf, horizonDays, cheques})      الكاش المتاح بعد الالتزامات
+     ANALYTICS.marginPreview(db, itemId, qty, price, {whId, unitName})  الهامش قبل البيع
+*/
+var ANALYTICS = (function () {
+  var GM = (typeof require === 'function' && typeof module !== 'undefined') ? require('./logic.js')
+    : (typeof window !== 'undefined' ? window.GM : null);
+
+  function num(v) { var n = Number(v); return isFinite(n) ? n : 0; }
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+  /* ---------- تواريخ: الحساب كله بالأيام بس (YYYY-MM-DD) من غير توقيت ولا ساعة ---------- */
+  function dayOf(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ''));
+    if (!m) return null;
+    return Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000);
+  }
+  /* الفرق بين تاريخين بالأيام: موجب = a بعد b */
+  function dayDiff(a, b) {
+    var x = dayOf(a), y = dayOf(b);
+    if (x == null || y == null) return null;
+    return x - y;
+  }
+  function addDays(s, n) {
+    var d = dayOf(s);
+    if (d == null) return s;
+    return new Date((d + Math.round(num(n))) * 86400000).toISOString().slice(0, 10);
+  }
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+
+  /* ---------- أعمار الديون ----------
+     الأقسام بتتحسب على «كام يوم فات من تاريخ الاستحقاق»:
+       current  = لسه مااستحقش (الاستحقاق بعد asOf)
+       b0_30    = مستحق من 0 لـ 30 يوم
+       b31_60 / b61_90 / b90plus = اللي بعدهم
+     تاريخ الاستحقاق = d.dueDate لو المستند فيه تاريخ استحقاق، وإلا تاريخ المستند + مدة السداد
+     (termsDays: من الطرف نفسه partner.termsDays / partner.creditDays، وإلا من opts.termsDays، وإلا صفر). */
+  var BUCKETS = ['current', 'b0_30', 'b31_60', 'b61_90', 'b90plus'];
+  function bucketOf(daysLate) {
+    var d = num(daysLate);
+    if (d < 0) return 'current';
+    if (d <= 30) return 'b0_30';
+    if (d <= 60) return 'b31_60';
+    if (d <= 90) return 'b61_90';
+    return 'b90plus';
+  }
+
+  /* المستند المعكوس بس هو اللي بيتشال — نفس قاعدة logic.js (partnerBalance).
+     البرنامج مابيستخدمش حالة «ملغي»؛ أي حالة تانية مالهاش تأثير على الرصيد فمالهاش تأثير هنا. */
+  function isDead(d) { return !d || !!d.reversed; }
+  function docAmount(d) { return r2(GM.docTotal(d)); }
+
+  /* مساهمة المستند في رصيد الطرف — نفس معادلة partnerBalance في logic.js حرفيًا.
+     موجب = بيزوّد اللي على الطرف (فلوسه في ذمته)، سالب = بينقصه. */
+  function contribution(d) {
+    var t = docAmount(d);
+    if (d.kind === 'grn') return -t;                                  /* استلام من مورد = علينا */
+    if (d.kind === 'invoice') return t;                               /* فاتورة بيع = على العميل */
+    if (d.kind === 'receipt') return -t;                              /* تحصيل من عميل */
+    if (d.kind === 'payment') return t;                               /* دفعة لمورد */
+    if (d.kind === 'ret') return d.dir === 'out' ? t : -t;            /* مرتجع لمورد / مرتجع عميل */
+    return 0;
+  }
+  /* اتجاه الحساب: العميل إحنا بنطالبه، المورد إحنا اللي بنطالبه بالعكس */
+  function orientationOf(p) { return (p && p.kind === 'supplier') ? 'supplier' : 'customer'; }
+
+  /* بنفصل مستندات الطرف لمستحقات (charges) وتسديدات (credits) بالاتجاه الصح */
+  function openItemsFor(db, partner) {
+    var side = orientationOf(partner), charges = [], credits = [];
+    (db.docs || []).forEach(function (d) {
+      if (isDead(d)) return;
+      if (d.partnerId !== partner.id) return;
+      var c = contribution(d);
+      if (!c) return;
+      var owed = side === 'supplier' ? -c : c;   /* موجب = مستحق على الطرف */
+      if (owed > 0) {
+        charges.push({ docId: d.id, no: d.no || '', kind: d.kind, date: d.date || '',
+          dueDate: d.dueDate || '', amount: r2(owed), paid: 0, remaining: 0, daysLate: 0, bucket: 'current' });
+      } else if (owed < 0) {
+        credits.push({ docId: d.id, no: d.no || '', date: d.date || '', ref: d.ref || '', amount: r2(-owed) });
+      }
+    });
+    return { charges: charges, credits: credits };
+  }
+
+  function byDate(a, b) {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    if (a.no !== b.no) return a.no < b.no ? -1 : 1;
+    return 0;
+  }
+
+  /* السداد FIFO: الأقدم بيتسدد الأول.
+     لو التحصيل/الدفعة مكتوب عليها رقم مستند (ref = رقم الفاتورة أو الاستلام) بتتحسب على
+     المستند ده الأول، والباقي بيكمّل على الأقدم. أي زيادة بتفضل دفعة مقدمة (advance). */
+  function allocate(charges, credits) {
+    charges.sort(byDate);
+    charges.forEach(function (c) { c.remaining = c.amount; c.paid = 0; });
+    credits.sort(byDate);
+    var advance = 0;
+    credits.forEach(function (cr) {
+      var left = cr.amount, i, j;
+      if (cr.ref) {
+        for (i = 0; i < charges.length; i++) {
+          if (charges[i].no !== cr.ref || charges[i].remaining <= 1e-9) continue;
+          var t1 = Math.min(charges[i].remaining, left);
+          charges[i].remaining = r2(charges[i].remaining - t1);
+          charges[i].paid = r2(charges[i].paid + t1);
+          left = r2(left - t1);
+          break;
+        }
+      }
+      for (j = 0; j < charges.length && left > 1e-9; j++) {
+        if (charges[j].remaining <= 1e-9) continue;
+        var t2 = Math.min(charges[j].remaining, left);
+        charges[j].remaining = r2(charges[j].remaining - t2);
+        charges[j].paid = r2(charges[j].paid + t2);
+        left = r2(left - t2);
+      }
+      if (left > 1e-9) advance = r2(advance + left);
+    });
+    return advance;
+  }
+
+  function termsFor(partner, opts) {
+    var v = null;
+    if (partner) {
+      if (partner.termsDays != null && partner.termsDays !== '') v = partner.termsDays;
+      else if (partner.creditDays != null && partner.creditDays !== '') v = partner.creditDays;
+    }
+    if (v == null) v = (opts && opts.termsDays != null) ? opts.termsDays : 0;
+    v = num(v);
+    return v > 0 ? Math.round(v) : 0;
+  }
+
+  function emptyRow(p, asOf, terms) {
+    return {
+      id: p.id, name: p.name || '', kind: p.kind || '', side: orientationOf(p),
+      asOf: asOf, termsDays: terms,
+      total: 0, current: 0, b0_30: 0, b31_60: 0, b61_90: 0, b90plus: 0, overdue: 0,
+      advance: 0, oldestDueDate: '', maxDaysLate: 0, items: []
+    };
+  }
+
+  /* أعمار ديون طرف واحد */
+  function agingFor(db, partnerId, opts) {
+    var o = opts || {};
+    var asOf = o.asOf || todayStr();
+    var p = (db.partners || []).filter(function (x) { return x.id === partnerId; })[0];
+    if (!p) return { error: 'الطرف مش موجود', partnerId: partnerId, asOf: asOf };
+    var terms = termsFor(p, o);
+    var got = openItemsFor(db, p);
+    var row = emptyRow(p, asOf, terms);
+    row.advance = allocate(got.charges, got.credits);
+    got.charges.forEach(function (c) {
+      if (c.remaining <= 0.004) return;                  /* اتسدد بالكامل — مش مديونية */
+      if (!c.dueDate) c.dueDate = c.date ? addDays(c.date, terms) : asOf;
+      c.daysLate = num(dayDiff(asOf, c.dueDate));
+      c.bucket = bucketOf(c.daysLate);
+      row[c.bucket] = r2(row[c.bucket] + c.remaining);
+      row.total = r2(row.total + c.remaining);
+      if (c.daysLate > row.maxDaysLate) { row.maxDaysLate = c.daysLate; row.oldestDueDate = c.dueDate; }
+      row.items.push({ no: c.no, kind: c.kind, docId: c.docId, date: c.date, dueDate: c.dueDate,
+        amount: c.amount, paid: c.paid, remaining: c.remaining, daysLate: c.daysLate, bucket: c.bucket });
+    });
+    row.overdue = r2(row.total - row.current);
+    row.items.sort(byDate);
+    return row;
+  }
+
+  function emptyTotals() {
+    return { count: 0, total: 0, current: 0, b0_30: 0, b31_60: 0, b61_90: 0, b90plus: 0, overdue: 0, advance: 0 };
+  }
+  function addToTotals(t, row) {
+    t.count += 1;
+    t.total = r2(t.total + row.total);
+    t.current = r2(t.current + row.current);
+    t.b0_30 = r2(t.b0_30 + row.b0_30);
+    t.b31_60 = r2(t.b31_60 + row.b31_60);
+    t.b61_90 = r2(t.b61_90 + row.b61_90);
+    t.b90plus = r2(t.b90plus + row.b90plus);
+    t.overdue = r2(t.overdue + row.overdue);
+    t.advance = r2(t.advance + row.advance);
+  }
+
+  /* التقرير الكامل: العملاء والموردين منفصلين، والطرف اللي مالهوش أي حركة مابيظهرش */
+  function agingReport(db, opts) {
+    var o = opts || {};
+    var asOf = o.asOf || todayStr();
+    var customers = [], suppliers = [], tc = emptyTotals(), ts = emptyTotals();
+    (db.partners || []).forEach(function (p) {
+      var row = agingFor(db, p.id, { asOf: asOf, termsDays: o.termsDays });
+      if (row.error) return;
+      if (!row.items.length && !(row.advance > 0)) return;
+      if (row.side === 'supplier') { suppliers.push(row); addToTotals(ts, row); }
+      else { customers.push(row); addToTotals(tc, row); }
+    });
+    customers.sort(function (a, b) { return b.total - a.total || b.overdue - a.overdue; });
+    suppliers.sort(function (a, b) { return b.total - a.total || b.overdue - a.overdue; });
+    return { asOf: asOf, customers: customers, suppliers: suppliers, totals: { customers: tc, suppliers: ts } };
+  }
+
+  /* ---------- حد الائتمان ----------
+     المستخدم من الحد = اللي على العميل فعلاً (المستحق المفتوح). لو عنده دفعة مقدمة بيقل،
+     ومابيبقاش سالب. البيع مسموح لو الطلب في حدود المتبقي، و(اختياري) لو ماعليهوش متأخرات
+     أقدم من overdueBlockDays. */
+  function creditCheck(db, partnerId, amount, limit, opts) {
+    var o = opts || {};
+    var asOf = o.asOf || todayStr();
+    var row = agingFor(db, partnerId, { asOf: asOf, termsDays: o.termsDays });
+    if (row.error) return { allowed: false, error: row.error, partnerId: partnerId, asOf: asOf };
+    var lim = num((limit && typeof limit === 'object') ? limit.limit : limit);
+    var amt = r2(num(amount));
+    var used = r2(Math.max(0, row.total - row.advance));
+    var available = r2(lim - used);
+    var exceeded = amt > available + 1e-9;
+    var blockDays = (o.overdueBlockDays != null) ? num(o.overdueBlockDays) : null;
+    var blockedByOverdue = blockDays != null && row.overdue > 0 && row.maxDaysLate > blockDays;
+    var allowed = !exceeded && !blockedByOverdue;
+    var reason = '';
+    if (blockedByOverdue) {
+      reason = 'عليه متأخرات ' + r2(row.overdue) + ' ج.م، أقدمها ' + row.maxDaysLate + ' يوم — البيع موقوف لحد ما يسدد';
+    } else if (exceeded) {
+      reason = 'الطلب ' + amt + ' ج.م والمتبقي من الحد ' + Math.max(0, available) + ' ج.م — زيادة ' + r2(amt - available) + ' ج.م';
+    }
+    return {
+      allowed: allowed, partnerId: partnerId, partnerName: row.name,
+      limit: lim, used: used, available: available, amount: amt, after: r2(used + amt),
+      exceeded: exceeded, overBy: exceeded ? r2(amt - available) : 0,
+      overdue: row.overdue, maxDaysLate: row.maxDaysLate,
+      blockedByOverdue: !!blockedByOverdue, advance: row.advance, reason: reason
+    };
+  }
+
+  /* ---------- الكاش المتاح فعليًا ----------
+     أرصدة الخزن والبنوك، ناقص الالتزامات القريبة: الشيكات الصادرة المستحقة خلال المدة
+     (شيك مدفوع أو ملغي مابيتحسبش)، ومستحقات الموردين اللي استحقت أو هتستحق خلال المدة.
+
+     شكل الشيك اللي الدالة بتستناه (نفس الشكل اللي وحدة الشيكات بتطلّعه):
+       {
+         dueDate: 'YYYY-MM-DD',        تاريخ استحقاق الشيك (لو مفيش، بياخد date)
+         direction: 'out' | 'in',      out = شيك صادر مننا (التزام علينا) | in = شيك مستلم من عميل
+         amount: 12000,                قيمة الشيك
+         status: 'open' | 'paid' | 'cancelled'
+       }
+     الشيك الصادر بحالة open هو اللي بيتحسب التزام. الشيك المستلم (direction 'in') مش التزام،
+     فمابيتخصمش من الكاش (بيترجع في cheques.received كعدد وقيمة لو حبيت تعرضه).
+     الشيك اللي مكتوب عليه status مختلف عن open (paid / cancelled) مابيتحسبش.
+     لو direction مش مكتوب، بيتعامل على إنه صادر ('out') — الشيكات اللي في opts.cheques المفروض كلها صادرة.
+     لو الشيكات مش متسجلة في db.cheques، بتمررها في opts.cheques بنفس الشكل. */
+  function chequeList(db, opts) {
+    var src = (opts && opts.cheques) ? opts.cheques : (db.cheques || []);
+    return (src || []).filter(function (c) {
+      if (!c) return false;
+      var st = String(c.status || 'open').toLowerCase();
+      return !(st === 'paid' || st === 'cancelled' || st === 'void' || st === 'reversed');
+    }).map(function (c) {
+      return {
+        no: c.no || '', date: c.dueDate || c.date || '', amount: r2(num(c.amount)),
+        status: String(c.status || 'open').toLowerCase(),
+        direction: (String(c.direction || 'out').toLowerCase() === 'in') ? 'in' : 'out'
+      };
+    });
+  }
+
+  function availableCash(db, opts) {
+    var o = opts || {};
+    var asOf = o.asOf || todayStr();
+    var horizon = (o.horizonDays != null) ? num(o.horizonDays) : 30;
+    var accounts = [], cash = 0, bank = 0;
+    (db.accounts || []).forEach(function (a) {
+      var b = r2(GM.accountBalance(db, a.id));
+      var kind = a.kind === 'bank' ? 'bank' : 'cash';
+      if (kind === 'cash') cash = r2(cash + b); else bank = r2(bank + b);
+      accounts.push({ id: a.id, name: a.name || '', kind: kind, balance: b });
+    });
+    var total = r2(cash + bank);
+
+    var all = chequeList(db, o);
+    var cheques = all.filter(function (c) {
+      if (c.direction !== 'out') return false;          /* المستلم مش التزام علينا */
+      if (!c.date) return false;
+      return dayDiff(c.date, asOf) <= horizon;          /* مستحقة خلال المدة أو فاتت ولسه ماتدفعتش */
+    });
+    var received = all.filter(function (c) { return c.direction === 'in' && c.date && dayDiff(c.date, asOf) <= horizon; });
+    var chequeTotal = 0, receivedTotal = 0;
+    cheques.forEach(function (c) { chequeTotal = r2(chequeTotal + c.amount); });
+    received.forEach(function (c) { receivedTotal = r2(receivedTotal + c.amount); });
+
+    var rep = agingReport(db, { asOf: asOf, termsDays: o.termsDays });
+    var supplierDue = 0, supplierAll = 0, items = [];
+    rep.suppliers.forEach(function (row) {
+      row.items.forEach(function (it) {
+        supplierAll = r2(supplierAll + it.remaining);
+        if (dayDiff(it.dueDate, asOf) <= horizon) {
+          supplierDue = r2(supplierDue + it.remaining);
+          items.push({ partnerId: row.id, partnerName: row.name, no: it.no, dueDate: it.dueDate, amount: it.remaining });
+        }
+      });
+    });
+
+    var commitments = r2(chequeTotal + supplierDue);
+    return {
+      asOf: asOf, horizonDays: horizon,
+      cash: cash, bank: bank, total: total, accounts: accounts,
+      cheques: { count: cheques.length, total: chequeTotal, items: cheques,
+        received: { count: received.length, total: receivedTotal, items: received } },
+      suppliers: { due: supplierDue, all: supplierAll, items: items },
+      commitments: commitments,
+      available: r2(total - commitments)
+    };
+  }
+
+  /* ---------- الهامش المتوقع قبل البيع ----------
+     التكلفة FIFO من لوطات المخزن نفسه (زي whLots في logic.js): الكمية بتتاكل من أقدم لوط.
+     لو الرصيد مكفّيش، الباقي بيتكلف بآخر تكلفة معروفة وبيتعلّم (insufficient + shortQty). */
+  function marginPreview(db, itemId, qty, price, opts) {
+    var o = opts || {};
+    var it = (db.items || []).filter(function (x) { return x.id === itemId; })[0] || null;
+    if (!it) return { error: 'الصنف مش موجود', itemId: itemId };
+    var whId = o.whId;
+    if (whId == null) whId = ((db.whs || [])[0] || {}).id || 'w1';
+    var factor = o.unitName ? (num(GM.factorFor(it, o.unitName)) || 1) : 1;
+    var q = num(qty), baseQty = r2(q * factor), p = num(price);
+    var L = (GM.whLots(db, itemId, whId) || []).map(function (l) { return { qty: num(l.qty), cost: num(l.cost) }; });
+    var need = baseQty, cost = 0, covered = 0, shortQty = 0, i;
+    for (i = 0; i < L.length && need > 1e-9; i++) {
+      if (L[i].qty <= 1e-9) continue;
+      var take = Math.min(L[i].qty, need);
+      cost += take * L[i].cost;
+      covered += take;
+      need -= take;
+    }
+    if (need > 1e-9) {
+      var lastCost = L.length ? L[L.length - 1].cost : num(it.cost);
+      cost += need * lastCost;
+      shortQty = need;
+    }
+    cost = r2(cost);
+    /* السعر بالوحدة اللي بتتباع (قطعة أو طقم)، فالإيراد = الكمية × السعر مش الكمية الأساسية × السعر */
+    var revenue = r2(q * p);
+    var margin = r2(revenue - cost);
+    var unitCost = baseQty > 1e-9 ? r2(cost / baseQty) : 0;      /* تكلفة الوحدة الأساسية */
+    var costPerSaleUnit = q > 1e-9 ? r2(cost / q) : 0;            /* تكلفة الوحدة المسعّرة */
+    var stock = 0;
+    L.forEach(function (l) { stock = r2(stock + l.qty); });
+    return {
+      itemId: itemId, itemName: it.name || '', whId: whId,
+      unitName: o.unitName || '', qty: q, factor: factor, baseQty: baseQty,
+      price: p, revenue: revenue, cost: cost, unitCost: unitCost, costPerSaleUnit: costPerSaleUnit,
+      margin: margin, marginPct: revenue > 1e-9 ? r2(margin / revenue * 100) : 0,
+      breakEvenPrice: costPerSaleUnit,
+      stockQty: stock, covered: r2(covered), shortQty: r2(shortQty),
+      insufficient: shortQty > 1e-9
+    };
+  }
+
+  return {
+    agingReport: agingReport, agingFor: agingFor, creditCheck: creditCheck,
+    availableCash: availableCash, marginPreview: marginPreview,
+    bucketOf: bucketOf, dayDiff: dayDiff, addDays: addDays, termsFor: termsFor,
+    contribution: contribution, BUCKETS: BUCKETS
+  };
+})();
+if (typeof module !== 'undefined') module.exports = ANALYTICS;
+/* المدقق الداخلي: بيفحص ثوابت الدفتر ويطلع أي فرق بالرقم والمسؤول عنه.
+   مفيش أي تعديل على البيانات — فحص للقراءة بس. */
+(function (root, factory) {
+  if (typeof module !== 'undefined' && module.exports) module.exports = factory(require('./logic.js'));
+  else root.GM_AUDIT = factory(root.GM);
+})(typeof window !== 'undefined' ? window : globalThis, function (GM) {
+  var EPS = 1e-6;
+
+  function near(a, b, eps) { return Math.abs((Number(a) || 0) - (Number(b) || 0)) <= (eps || 0.005); }
+
+  function docSign(d) {
+    /* إشارة تأثير المستند على رصيد الطرف: موجب = الطرف مدين لنا */
+    if (d.reversed) return 0;
+    switch (d.kind) {
+      case 'invoice': return 1;
+      case 'receipt': return -1;
+      case 'grn': return -1;
+      case 'payment': return 1;
+      case 'opening': return d.partnerKind === 'supplier' ? -1 : 1;
+      default: return 0;
+    }
+  }
+
+  function run(db) {
+    var checks = [];
+    function add(id, title, ok, detail, bad) {
+      checks.push({ id: id, title: title, ok: !!ok, detail: detail || '', bad: bad || [] });
+    }
+
+    /* 1) حركات المخزون = سطور المستند (لكل مستند) */
+    (function () {
+      var bad = [];
+      (db.docs || []).forEach(function (d) {
+        var mv = (db.moves || []).filter(function (m) { return m.docId === d.id; });
+        var STOCKY = { grn: 1, delivery: 1, damage: 1, opening: 1, production: 1, return: 1, stocktake: 1 };
+        /* أمر التشغيل مالوش سطور — كميته على المستند نفسه (itemId + qty) */
+        var hasStock = (d.lines || []).some(function (l) { return l.itemId; }) || (d.kind === 'production' && d.itemId && Number(d.qty) > 0);
+        if (!mv.length) {
+          if (!d.reversed && STOCKY[d.kind] && hasStock)
+            bad.push({ doc: d.no, item: '—', moves: 0, lines: 'مفروض يتحرك', note: 'مستند مفيهوش أي حركة مخزون' });
+          return;
+        }
+        /* التحويل بين المخازن حركتين متعاكستين في نفس المستند — مش داخل الفحص ده */
+        if (d.kind === 'transfer' || d.kind === 'cxout' || d.kind === 'cxin') return;
+        var OUT = { delivery: 1, damage: 1, return: -1 };   /* مستندات بتخرج بضاعة */
+        var sign = OUT[d.kind] ? -1 : 1;
+        var per = {};
+        mv.forEach(function (m) { per[m.itemId] = (per[m.itemId] || 0) + (Number(m.qty) || 0); });
+        var exp = {};
+        (d.lines || []).forEach(function (l) {
+          if (!l.itemId) return;
+          var f = GM.lineFactor ? GM.lineFactor(db, l) : 1;
+          var q = (Number(l.qty) || 0) * (Number(f) || 1);
+          exp[l.itemId] = (exp[l.itemId] || 0) + q;
+        });
+        if (!(d.lines || []).length && d.kind === 'production' && d.itemId) exp[d.itemId] = Number(d.qty) || 0;
+        Object.keys(per).forEach(function (itemId) {
+          var want = (exp[itemId] || 0) * sign;
+          if (d.reversed) want = 0;
+          if (!near(per[itemId], want, 1e-4)) {
+            var it = (db.items || []).filter(function (x) { return x.id === itemId; })[0] || {};
+            bad.push({ doc: d.no, item: it.name || itemId, moves: per[itemId], lines: want });
+          }
+        });
+      });
+      add('moves', 'حركات المخزون = سطور المستند', bad.length === 0,
+        bad.length ? (bad.length + ' مستند فيهم فرق') : 'كل المستندات متطابقة', bad);
+    })();
+
+    /* 2) قيمة المخزون = مجموع اللوطات، ومفيش لوط سالب ولا لوط بكمية صفر */
+    (function () {
+      var bad = [], total = 0;
+      (db.items || []).forEach(function (it) {
+        var lots = GM.lots(db, it.id);
+        var lq = 0, lv = 0;
+        lots.forEach(function (l) {
+          lq += l.qty; lv += l.qty * l.cost;
+          if (l.qty < -EPS) bad.push({ item: it.name, lot: l.qty + '@' + l.cost, note: 'لوط سالب' });
+        });
+        var phys = GM.physical(db, it.id);
+        if (!near(lq, phys, 1e-4)) bad.push({ item: it.name, lots: lq, physical: phys, note: 'كمية اللوطات مختلفة عن الرصيد' });
+        total += lv;
+      });
+      var sv = GM.stockValue(db);
+      if (!near(total, sv, 0.02)) bad.push({ note: 'قيمة المخزون مش مطابقة لمجموع اللوطات', lotsValue: total, screen: sv });
+      add('stock', 'قيمة المخزون = مجموع اللوطات', bad.length === 0,
+        bad.length ? (bad.length + ' ملاحظة') : ('القيمة ' + GM.fmt(sv) + ' ومجموع اللوطات ' + GM.fmt(total)), bad);
+    })();
+
+    /* 3) رصيد كل طرف = مجموع مستنداته */
+    (function () {
+      var bad = [];
+      (db.partners || []).forEach(function (p) {
+        var calc = 0;
+        (db.docs || []).forEach(function (d) {
+          if (d.partnerId !== p.id) return;
+          var s = docSign(d);
+          if (!s) return;
+          calc += s * GM.docTotal(d);
+        });
+        var shown = GM.partnerBalance(db, p.id);
+        if (!near(calc, shown, 0.02)) bad.push({ partner: p.name, docs: calc, screen: shown });
+      });
+      add('partners', 'رصيد كل طرف = مجموع مستنداته', bad.length === 0,
+        bad.length ? (bad.length + ' طرف فيهم فرق') : 'كل الأطراف متطابقة', bad);
+    })();
+
+    /* 4) رصيد كل خزنة = افتتاحي + كل الدفعات عليها */
+    (function () {
+      var bad = [];
+      (db.accounts || []).forEach(function (a) {
+        var calc = Number(a.opening) || 0;
+        (db.docs || []).forEach(function (d) {
+          if (d.reversed) return;
+          (d.pay || []).forEach(function (p) { if (p.accountId === a.id) calc += Number(p.amount) || 0; });
+        });
+        var shown = GM.accountBalance(db, a.id);
+        if (!near(calc, shown, 0.02)) bad.push({ account: a.name, docs: calc, screen: shown });
+      });
+      add('accounts', 'رصيد الخزائن = مجموع الدفعات', bad.length === 0,
+        bad.length ? (bad.length + ' حساب فيهم فرق') : 'كل الحسابات متطابقة', bad);
+    })();
+
+    /* 5) الربح = الإيراد − تكلفة البيع − المصاريف (من المستندات مباشرة) */
+    (function () {
+      var rev = 0, cogs = 0, exp = 0;
+      (db.docs || []).forEach(function (d) {
+        if (d.reversed) return;
+        if (d.kind === 'invoice' || d.kind === 'income') rev += GM.docTotal(d);
+        else if (d.kind === 'return') rev -= GM.docTotal(d);
+        else if (d.kind === 'expense') exp += GM.docTotal(d);
+      });
+      (db.docs || []).forEach(function (d) {
+        if (d.reversed) return;
+        if (d.kind === 'invoice') (d.lines || []).forEach(function (l) { cogs += (Number(l.cost) || 0) * (Number(l.qty) || 0); });
+        if (d.kind === 'return') (d.lines || []).forEach(function (l) { cogs -= (Number(l.retCost != null ? l.retCost : l.cost) || 0) * (Number(l.qty) || 0); });
+      });
+      var net = rev - cogs - exp;
+      var bad = [];
+      var pf = GM.profitFor ? GM.profitFor(db) : { profit: net, revenue: rev, cogs: cogs, expenses: exp };
+      if (!near(rev, pf.revenue, 0.05)) bad.push({ field: 'الإيراد', docs: rev, screen: pf.revenue });
+      if (!near(cogs, pf.cogs, 0.05)) bad.push({ field: 'التكلفة', docs: cogs, screen: pf.cogs });
+      if (!near(exp, pf.expenses || 0, 0.05)) bad.push({ field: 'المصاريف', docs: exp, screen: pf.expenses || 0 });
+      if (!near(net, pf.profit, 0.05)) bad.push({ field: 'الربح', docs: net, screen: pf.profit });
+      add('profit', 'الربح = الإيراد − التكلفة − المصاريف', bad.length === 0,
+        'إيراد ' + GM.fmt(rev) + ' − تكلفة ' + GM.fmt(cogs) + ' − مصاريف ' + GM.fmt(exp) + ' = ' + GM.fmt(net), bad);
+    })();
+
+    /* 6) سلامة الروابط: أرقام مكررة، سطور/حركات معلّقة، مستندات معكوسة لسه مؤثرة */
+    (function () {
+      var bad = [], seen = {};
+      (db.docs || []).forEach(function (d) {
+        if (seen[d.no]) bad.push({ doc: d.no, note: 'رقم مستند مكرر' });
+        seen[d.no] = 1;
+        (d.lines || []).forEach(function (l) {
+          if (l.itemId && !(db.items || []).some(function (i) { return i.id === l.itemId; })) bad.push({ doc: d.no, note: 'سطر على صنف مش موجود', itemId: l.itemId });
+        });
+        if (d.partnerId && !(db.partners || []).some(function (p) { return p.id === d.partnerId; })) bad.push({ doc: d.no, note: 'طرف مش موجود', partnerId: d.partnerId });
+      });
+      (db.moves || []).forEach(function (m) {
+        if (!(db.items || []).some(function (i) { return i.id === m.itemId; })) bad.push({ move: m.id, note: 'حركة على صنف مش موجود', itemId: m.itemId });
+        if (m.docId && !(db.docs || []).some(function (d) { return d.id === m.docId; })) bad.push({ move: m.id, note: 'حركة على مستند مش موجود', docId: m.docId });
+      });
+      add('links', 'سلامة الروابط والأرقام', bad.length === 0,
+        bad.length ? (bad.length + ' ملاحظة') : 'مفيش تكرار ولا روابط مقطوعة', bad);
+    })();
+
+    var failed = checks.filter(function (c) { return !c.ok; }).length;
+    return { ranAt: new Date().toISOString(), checks: checks, failed: failed, total: checks.length };
+  }
+
+  return { run: run };
 });
 /* GHONEIM METAL — UI layer */
 var GM_XLSX = (function () {
@@ -2573,7 +3920,86 @@ var GM_XLSX = (function () {
       syncPushSoon();
     } catch (e) { }
   }
-  function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); syncCapture(); }
+  function save() { saveLocal(); if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.markDirty(); syncCapture(); auditSchedule('save'); }
+
+  /* ---------- المدقق التلقائي ----------
+     بيفحص ثوابت الدفتر لوحده: بعد كل حفظ، وكل دقيقة طول ما البرنامج مفتوح.
+     مابيعدّلش أي حاجة في الدفتر، ومابيكتبش فيه (التاريخ في localStorage عشان ميبقاش
+     كل فحص بيعمل تعديل يرفع للسحابة). أول ما يلاقي فرق: شريط أحمر فيه الرقم والفرق
+     ورقم المستند، ودوسة عليه تفتح المستند. والنتيجة الفاشلة بتتسجل في audit_log. */
+  var AUDIT_T = null, AUDIT_LAST = null, AUDIT_KEY = 'gm_audit_runs';
+  function auditRuns() { try { var l = JSON.parse(localStorage.getItem(AUDIT_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+  function auditKeep(r) {
+    var list = auditRuns(); list.unshift(r);
+    try { localStorage.setItem(AUDIT_KEY, JSON.stringify(list.slice(0, 50))); } catch (e) { }
+  }
+  function auditSchedule(why) {
+    if (typeof GM_AUDIT === 'undefined') return;
+    clearTimeout(AUDIT_T);
+    AUDIT_T = setTimeout(function () { auditRunNow(why || 'auto'); }, why === 'save' ? 900 : 0);
+  }
+  function auditRunNow(why) {
+    if (typeof GM_AUDIT === 'undefined') return null;
+    var r;
+    try { r = GM_AUDIT.run(db); } catch (e) { return null; }
+    r.why = why || 'auto';
+    r.at = new Date().toISOString();
+    r.who = (SESSION && (SESSION.name || SESSION.user)) || '';
+    r.failedList = r.checks.filter(function (c) { return !c.ok; }).map(function (c) { return c.id; });
+    AUDIT_LAST = r;
+    auditKeep(r);
+    auditBar(r);
+    if (r.failed > 0) auditSend(r);
+    if (location.hash === '#/auditcheck') render();
+    return r;
+  }
+  function auditBadLine(c, b) {
+    if (!b) return c.detail || '';
+    if (b.note === 'مستند مفيهوش أي حركة مخزون') return 'المستند ' + (b.doc || '') + ': مفيهوش أي حركة مخزون';
+    if (b.doc) return 'المستند ' + b.doc + (b.item ? ' · ' + b.item : '') + ' · الحركة ' + GM.fmt(b.moves) + ' والسطور ' + (typeof b.lines === 'number' ? GM.fmt(b.lines) : b.lines);
+    if (b.partner) return b.partner + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
+    if (b.account) return b.account + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
+    if (b.field) return b.field + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
+    if (b.note) return b.note + (b.item ? ' · ' + b.item : '');
+    return c.detail || '';
+  }
+  function auditBar(r) {
+    var bar = document.getElementById('auditBar');
+    if (!r || !r.failed || hidePrices()) { if (bar) bar.parentNode.removeChild(bar); return; }
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'auditBar';
+      bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#b3261e;color:#fff;' +
+        'padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;direction:rtl;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+      document.body.appendChild(bar);
+    }
+    var c = r.checks.filter(function (x) { return !x.ok; })[0] || {};
+    var b = (c.bad && c.bad[0]) || null;
+    bar.innerHTML = '<b>⚠ فحص الحسابات: ' + esc(c.title || 'فيه فرق') + '</b>' +
+      '<span style="flex:1;min-width:160px">' + esc(auditBadLine(c, b)) + '</span>' +
+      (b && b.doc ? '<button class="btn sm" id="auditBarGo" style="background:#fff;color:#b3261e">افتح ' + esc(b.doc) + '</button>' : '') +
+      '<button class="btn sm" id="auditBarAll" style="background:#fff;color:#b3261e">كل الفحص</button>' +
+      '<button class="btn sm" id="auditBarX" style="background:transparent;color:#fff;border:1px solid #fff">×</button>';
+    var goBtn = document.getElementById('auditBarGo');
+    if (goBtn) goBtn.onclick = function () {
+      var d = (db.docs || []).filter(function (x) { return String(x.no) === String(b.doc); })[0];
+      if (d) viewDoc(d.id); else go('#/auditcheck');
+    };
+    document.getElementById('auditBarAll').onclick = function () { go('#/auditcheck'); };
+    document.getElementById('auditBarX').onclick = function () { bar.style.display = 'none'; };
+  }
+  function auditSend(r) {
+    if (!syncOn() || typeof GM_SYNC === 'undefined' || hidePrices()) return;
+    var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
+    var cid = SYNC_STATE.companyId || mappedCoId(coActive());
+    if (!au || !au.token || !cid) return;
+    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+    var detail = r.checks.filter(function (c) { return !c.ok; })
+      .map(function (c) { return c.title + ': ' + (c.detail || ''); }).join(' | ').slice(0, 600);
+    try { tr.post('audit_log', [{ company_id: cid, user_id: au.userId || null, action: 'فحص الحسابات: فيه فرق', detail: detail }]).then(function () { }, function () { }); } catch (e) { }
+  }
+  setInterval(function () { if (!document.hidden) auditSchedule('minute'); }, 60000);
+  setTimeout(function () { auditSchedule('boot'); }, 2500);   /* فحص أول ما البرنامج يفتح */
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) auditSchedule('focus'); });
 
   /* فتح شركة تانية: بنحفظ اللي مفتوح، وبعدين بنقرا دفتر الشركة التانية بالكامل.
      مفيش أي حاجة بتتنقل بين الشركتين. */
@@ -3745,6 +5171,29 @@ var GM_XLSX = (function () {
         : '<p class="empty">مفيش عمليات مسجلة.</p>') + '</div>';
   };
 
+  /* ---------- شاشة فحص الحسابات ---------- */
+  R.auditCheck = function () {
+    var r = AUDIT_LAST;
+    if (!r) { try { var l = auditRuns(); r = l[0] || null; } catch (e) { r = null; } }
+    var head = '<div class="page-head"><div><h1>فحص الحسابات</h1><p class="muted">البرنامج بيفحص الأرقام لوحده بعد كل حفظ وكل دقيقة. لو فيه أي فرق بيظهر شريط أحمر فوق، والنتيجة بتتسجل هنا وفي سجل النشاط.</p></div>' +
+      '<div class="qa"><button class="btn primary" data-act="auditnow">افحص دلوقتي</button></div></div>';
+    if (!r) return head + '<div class="card"><p class="empty">لسه مفيش فحص. دوس «افحص دلوقتي».</p></div>';
+    var okAll = !r.failed;
+    var state = '<div class="card" style="border-right:6px solid ' + (okAll ? '#1a7f37' : '#b3261e') + '"><div class="card-h"><h3>' +
+      (okAll ? '✓ كل الأرقام متطابقة' : '⚠ فيه ' + r.failed + ' فرق من ' + r.total) + '</h3>' +
+      '<span class="muted">آخر فحص: ' + esc(String(r.at || '').replace('T', ' ').slice(0, 16)) + ' · ' + esc(r.why || '') + '</span></div></div>';
+    var rows = (r.checks || []).map(function (c) {
+      var bad = (c.bad && c.bad.length) ? '<div class="muted" style="padding:2px 0 8px;font-size:12px">' + c.bad.slice(0, 4).map(function (b) { return esc(auditBadLine(c, b)); }).join('<br>') + (c.bad.length > 4 ? '<br>… و' + (c.bad.length - 4) + ' كمان' : '') + '</div>' : '';
+      return '<div style="padding:8px 16px;border-top:1px solid #eee"><div><b style="color:' + (c.ok ? '#1a7f37' : '#b3261e') + '">' + (c.ok ? '✓' : '✗') + '</b> ' + esc(c.title) + '</div>' +
+        '<div class="muted" style="font-size:12px">' + esc(c.detail || '') + '</div>' + bad + '</div>';
+    }).join('');
+    var hist = auditRuns().slice(1, 11).map(function (h) {
+      return '<tr><td class="mono">' + esc(String(h.at || '').replace('T', ' ').slice(0, 16)) + '</td><td>' + (h.failed ? '<span class="pill rev">' + h.failed + ' فرق</span>' : '<span class="pill ok">سليم</span>') + '</td><td class="muted">' + esc(h.why || '') + '</td></tr>';
+    }).join('');
+    return head + state + '<div class="card"><div class="card-h"><h3>الثوابت الستة</h3></div>' + rows + '</div>' +
+      (hist ? '<div class="card"><div class="card-h"><h3>آخر الفحوصات</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>النتيجة</th><th>السبب</th></tr></thead><tbody>' + hist + '</tbody></table></div></div>' : '');
+  };
+
   /* ---------- doc detail ---------- */
   function viewDoc(id) {
     var d = db.docs.find(function (x) { return x.id === id; });
@@ -4073,6 +5522,7 @@ var GM_XLSX = (function () {
   var SESSION = null;
   var ROUTE_ROLES = {
     '#/': ['admin', 'accountant', 'store', 'sales', 'viewer', 'dataentry'],
+    '#/auditcheck': ['admin'],
     '#/companies': ['admin'],
     '#/group': ['admin'],
     '#/otherstock': ['admin', 'store', 'accountant'],
@@ -4912,7 +6362,7 @@ var GM_XLSX = (function () {
       '#/prodorders': R.prodorders, '#/stages': R.stages, '#/labor': R.labor, '#/prodreports': R.prodreports,
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
-      '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/users': R.users, '#/whatsapp': R.whatsapp,
+      '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/auditcheck': R.auditCheck, '#/users': R.users, '#/whatsapp': R.whatsapp,
       '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
     return map[h] || R.dashboard;
   }
@@ -4926,7 +6376,7 @@ var GM_XLSX = (function () {
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
     { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
-    { g: 'النظام', items: [{ h: '#/inbox', t: 'حركات جاية من واتساب' }, { h: '#/group', t: 'المجموعة' }, { h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }] }
+    { g: 'النظام', items: [{ h: '#/inbox', t: 'حركات جاية من واتساب' }, { h: '#/group', t: 'المجموعة' }, { h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }, { h: '#/auditcheck', t: 'فحص الحسابات' }] }
   ];
   function drawNav() {
     var cur = location.hash || '#/';
@@ -4972,7 +6422,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات' };
+      '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات' };
     $('#topTitle').textContent = titles[h] || 'لوحة التحكم';
     var chipEl = $('#coChip');
     if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
@@ -4987,6 +6437,7 @@ var GM_XLSX = (function () {
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.view) { viewDoc(t.dataset.view); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
+    if (t.dataset.act === 'auditnow') { auditRunNow('يدوي'); toast('الفحص خلص'); render(); return; }
     if (t.dataset.prmat) {
       var prm = db.docs.find(function (x) { return x.id === t.dataset.prmat; });
       if (!prm) return;
