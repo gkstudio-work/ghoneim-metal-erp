@@ -168,7 +168,8 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
 /* بين 768 و1024: نفس تخطيط المكتب بس أضيق — عمودين كروت وسايدبار أنحف */
 @media(min-width:768px) and (max-width:1023px){
   :root{--side:220px}
-  .kpis,.kpis.small{grid-template-columns:repeat(2,1fr);gap:12px}
+  .kpis,.kpis.small{display:flex;flex-wrap:wrap;gap:12px}
+  .kpis .kpi{flex:1 1 calc(50% - 6px);min-width:150px}
   .sheet.wide{max-width:92vw}
   .lines .line{grid-template-columns:1fr 70px 70px 82px 92px 104px 28px;gap:6px}
   .lines .cell{min-width:0}
@@ -177,7 +178,10 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
 @media(min-width:1024px){
   :root{--side:240px}
   main{padding:26px 32px 36px;max-width:1400px}
-  .kpis,.kpis.small{grid-template-columns:repeat(4,1fr);gap:16px}
+  /* الكروت بتلف على سطر جديد، وآخر سطر بيكمّل العرض بدل ما يسيب خانة فاضية في النص:
+     عشر كروت على أربعة أعمدة كانت بتسيب خانتين فاضيين. */
+  .kpis,.kpis.small{display:flex;flex-wrap:wrap;gap:16px}
+  .kpis .kpi{flex:1 1 calc(25% - 12px);min-width:160px}
   .kpi{padding:18px 18px 16px;gap:6px}
   .kpi span{font-size:13px}
   .kpi b{font-size:26px}
@@ -203,6 +207,10 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
   .sheet-body>p,.sheet-body>table,.sheet-body>.tblwrap,.sheet-body>.lines,.sheet-body>.kv,.sheet-body>div:not(.fld){grid-column:1/-1}
   .sheet-head{padding:16px 22px}
   .sheet-foot{padding:14px 22px}
+}
+/* فوق 1200: خمس كروت في السطر — عشر كروت بتطلع سطرين كاملين من غير أي خانة فاضية */
+@media(min-width:1200px){
+  .kpis .kpi{flex:1 1 calc(20% - 13px)}
 }
 @media(max-width:767px){
   .kpis,.kpis.small{grid-template-columns:repeat(2,1fr)}
