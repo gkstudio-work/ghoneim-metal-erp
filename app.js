@@ -7740,7 +7740,10 @@ var GM_XLSX = (function () {
         ['[data-act="newQuote"]', 'salesOrder'], ['[data-act="newReturn"]', 'return'], ['[data-act="newTransfer"]', 'item'],
         ['[data-act="newStocktake"]', 'item'], ['[data-act="newDamage"]', 'damage'], ['[data-collect]', 'collection'],
         ['[data-act="newAcc"]', 'collection'], ['[data-act="newWh"]', 'item'], ['[data-act="newAsset"]', 'expense'],
-        ['[data-edit-item]', 'item'], ['[data-edit-partner]', 'partner']];
+        ['[data-edit-item]', 'item'], ['[data-edit-partner]', 'partner'],
+        /* كل زرار إنشاء بيتبع المصفوفة صراحةً — مكانش فيه ولا واحد منهم هنا */
+        ['[data-act="bulkAdd"]', 'item'], ['[data-act="newSet"]', 'item'], ['[data-act="stNew"]', 'stocktake'],
+        ['[data-act="newStage"]', 'production'], ['[data-act="newPR"]', 'production'], ['[data-act="newProdOrder"]', 'production']];
       addBtns.forEach(function (pr) {
         if (permCan('add', pr[1])) return;
         v.querySelectorAll(pr[0]).forEach(function (b) {
