@@ -2922,8 +2922,10 @@ var GM_XLSX = (function () {
   /* ---------- حاسبة ربح الشريك ---------- */
   var PC = null;
   function pcDefaults() {
-    return { capital: 0, itemId: '', buyPer: 0, allInPer: 0, sellPer: 0, capitalCoversLabour: false,
-      sharePct: 50, lossPct: 0, captainPct: 25, companyPct: 25 };
+    /* افتراضي الكابتن في حاسبة الشريك السريع: الشريك ٥٠٪، وأنا ٥٠٪، والشركة ٠٪.
+       الثلاثة قابلين للتعديل من نفس الشاشة. */
+    return { capital: 0, itemId: '', buyPer: 0, profitPer: 0, allInPer: 0, sellPer: 0, capitalCoversLabour: false,
+      sharePct: 50, lossPct: 0, captainPct: 50, companyPct: 0, splitVer: 2 };
   }
   function pcState() {
     if (!PC) {
@@ -2934,6 +2936,11 @@ var GM_XLSX = (function () {
         if (st.pc.labourPer != null && st.pc.allInPer == null) PC.allInPer = st.pc.labourPer;
       }
       if (!(PC.extras instanceof Array)) PC.extras = [];
+      /* مرة واحدة بس: الدفاتر القديمة كانت محفوظة بنسب ٢٥/٢٥/٢٥ — بنوّديهم لافتراضي الكابتن
+         (٥٠ ليه و٥٠ ليّ و٠ للشركة). العلامة بتتقرا من المحفوظ، مش من الافتراضي،
+         عشان الترقية تحصل مرة واحدة وبعدها أي تعديل بإيده بيثبت. */
+      var stPc = (st.pc && typeof st.pc === 'object') ? st.pc : null;
+      if (!stPc || stPc.splitVer !== 2) { PC.sharePct = 50; PC.captainPct = 50; PC.companyPct = 0; PC.splitVer = 2; }
     }
     return PC;
   }
@@ -2947,7 +2954,24 @@ var GM_XLSX = (function () {
     var it = db.items.find(function (x) { return x.id === itemId; });
     if (!it) return;
     PC.buyPer = GM.isSet(it) ? GM.setRecipeBuy(db, it.id) : (Number(it.buy) || GM.avgCost(db, it.id) || 0);
-    PC.sellPer = GM.priceFor(db, it.id, '', 'sale') || Number(it.price) || 0;
+    var sp = GM.priceFor(db, it.id, '', 'sale') || Number(it.price) || 0;
+    /* سعر البيع بييجي من الصنف لو موجود؛ والمكسب بالجنيه بيتظبط عليه عشان الخانات تفضل متسقة */
+    if (sp > 0) {
+      PC.sellPer = sp;
+      PC.profitPer = Math.round((sp - (Number(PC.buyPer) || 0) - (Number(PC.allInPer) || 0)) * 100) / 100;
+    }
+  }
+  /* سعر البيع = الشراء + التكليف + المكسب بالجنيه. اللي بيتكتب بإيده هو اللي بيمشي، والتاني بيتحسب. */
+  function pcSyncPer() {
+    var pc = pcState();
+    var buy = Number(pc.buyPer) || 0, allIn = Number(pc.allInPer) || 0, per = Number(pc.profitPer) || 0;
+    pc.sellPer = Math.round((buy + allIn + per) * 100) / 100;
+    var eS = document.querySelector('[data-pc="sellPer"]');
+    if (eS && document.activeElement !== eS) eS.value = pc.sellPer === 0 ? '' : pc.sellPer;
+    var eP = document.querySelector('[data-pc="profitPer"]');
+    if (eP && document.activeElement !== eP) eP.value = per === 0 ? '' : per;
+    /* نصيب الشركة = الباقي بعد الشريك ونصيبي — بيتحفظ كده عشان أي شاشة تقرا الحالة تلاقيه مظبوط */
+    pc.companyPct = Math.max(0, Math.round((100 - (Number(pc.sharePct) || 0) - (Number(pc.captainPct) || 0)) * 100) / 100);
   }
   function pcBasisLine(r) {
     return 'الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها';
@@ -2962,27 +2986,35 @@ var GM_XLSX = (function () {
   }
   function pcReport() {
     var r = GM.partnerSplit(db, pcState());
-    var lossLine = r.profit < 0
-      ? '<div class="kpi"><span>نصيب الشريك من الخسارة</span><b>' + GM.fmt(r.partnerLoss) + '</b></div>'
-      : '<div class="kpi"><span>لو خسرت الصفقة</span><b>' + GM.fmt(r.lossPct) + '% على الشريك</b></div>';
+    var d = r.deal;
+    var warn = '';
+    if (!(d.gross > 0)) {
+      warn = '<div style="margin:10px 16px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
+        (d.gross < 0
+          ? 'المكسب بالسالب: سعر البيع أقل من الشراء والتكليف — الصفقة خسرانة <b>' + GM.fmt(Math.abs(d.gross)) + ' ج.م</b>. الشريك مابيتحمّلش خسارة، والخسارة كلها عليك.'
+          : 'المكسب صفر: سعر البيع = الشراء + التكليف، يعني مفيش ربح يتوزع. زوّد «المكسب بالجنيه».') +
+        '</div>';
+    }
     var overWarn = (Number(r.sharePct) + Number(r.captainPct) > 100)
-      ? '<div style="margin:8px 16px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
-        'النسب بتعدّي 100%: شريك ' + GM.fmt(r.sharePct) + '% + غنيم ' + GM.fmt(r.captainPct) + '% = ' + GM.fmt(Number(r.sharePct) + Number(r.captainPct)) + '%. ' +
-        'يعني نصيب غنيم اتقصّ لـ' + GM.fmt(r.profit ? Math.round(r.captainShare / r.profit * 1000) / 10 : 0) + '% عشان مايتعداش الربح. النسب محفوظة زي ما كتبتها.</div>' : '';
-    return overWarn + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px">' +
-        '<div class="kpi"><span>' + (r.profit < 0 ? 'نصيب الشريك من الخسارة' : 'نصيب الشريك من الربح') + '</span><b>' + GM.fmt(r.profit < 0 ? r.partnerLoss : r.partnerShare) + '</b></div>' +
-        '<div class="kpi"><span>اللي يرجعله</span><b>' + GM.fmt(r.partnerTake) + '</b></div>' +
-        '<div class="kpi"><span>' + (r.profit < 0 ? 'الخسارة على غنيم' : 'نصيب غنيم الشخصي (' + GM.fmt(r.profit ? Math.round(r.captainShare / r.profit * 1000) / 10 : 0) + '%)') + '</span><b>' + GM.fmt(r.captainShare) + '</b></div>' +
-        '<div class="kpi"><span>نصيب شركة غنيم ميتال (' + GM.fmt(r.profit ? Math.round(r.companyAmt / r.profit * 1000) / 10 : 0) + '%)</span><b>' + GM.fmt(r.companyAmt) + '</b></div>' +
-      '</div>' +
-      '<p class="muted" style="font-size:11px;line-height:1.7;margin:0;padding:8px 16px 0">' + (r.profit < 0
-        ? 'الصفقة خسرانة: الشريك مابيتحمّلش خسارة، والخسارة كلها على غنيم.'
-        : 'الربح ' + GM.fmt(r.profit) + ' = شريك ' + GM.fmt(r.partnerShare) + ' + غنيم ' + GM.fmt(r.captainShare) + ' + الشركة ' + GM.fmt(r.companyAmt) + '.') + '</p>' +
-      pcStepsTable(r.steps) +
-      '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:8px 16px 0">' + esc(pcBasisLine(r.deal)) + '</p>' +
-      '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="pcPrint">طباعة تقرير الشريك</button>' +
-      '<button class="btn" data-go="#/ghoneimShare">حصة غنيم ميتل من الشريك ›</button>' +
-      '<button class="btn ghost" data-act="pcReset">تصفير</button></div>';
+      ? '<div style="margin:10px 16px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
+        'النسب بتعدّي ١٠٠٪: شريك ' + GM.fmt(r.sharePct) + '% + أنا ' + GM.fmt(r.captainPct) + '% = ' + GM.fmt(Number(r.sharePct) + Number(r.captainPct)) + '%. ' +
+        'نصيبي اتقصّ عند الحساب عشان مايتعداش الربح — راجع النسب لو ده مش قصدك.</div>' : '';
+    var kpi = function (label, val, big) {
+      return '<div class="kpi"><span>' + label + '</span><b' + (big ? ' style="font-size:19px"' : '') + '>' + val + '</b></div>';
+    };
+    var companyPct = d.gross > 0 ? Math.round(r.companyAmt / d.gross * 1000) / 10 : 0;
+    var box = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px">' +
+      kpi('عدد الوحدات', GM.fmt(d.units)) +
+      kpi('إجمالي البيع', GM.fmt(d.revenue) + ' ج.م') +
+      kpi('المكسب', GM.fmt(d.gross) + ' ج.م', true) +
+      kpi('اللي يرجع للشريك (رأس ماله + نصيبه)', GM.fmt(r.partnerTake) + ' ج.م') +
+      kpi('نصيب الشريك (' + GM.fmt(r.sharePct) + '%)', GM.fmt(r.partnerShare) + ' ج.م', true) +
+      kpi('نصيبي أنا (' + GM.fmt(r.captainPct) + '%)', GM.fmt(r.captainShare) + ' ج.م', true) +
+      (r.companyAmt > 0 ? kpi('نصيب الشركة (' + GM.fmt(companyPct) + '%)', GM.fmt(r.companyAmt) + ' ج.م') : '') +
+      '</div>';
+    return warn + overWarn + box + pcStepsTable(r.steps) +
+      '<p class="muted" style="font-size:11px;line-height:1.7;margin:0;padding:8px 16px 0">' + esc(pcBasisLine(d)) +
+      ' — والحاسبة دي حاسبة بس: مابتعملش مستند ولا حركة خزنة ولا مخزون.</p>';
   }
   R.partnerCalc = function () {
     if (hidePrices()) return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1></div></div><div class="card"><p class="empty">الشاشة دي فيها أسعار وتكاليف — للمالك أو المحاسب بس.</p></div>';
@@ -2991,30 +3023,40 @@ var GM_XLSX = (function () {
     var opt = function (i) { return '<option value="' + i.id + '"' + (pc.itemId === i.id ? ' selected' : '') + '>' + esc(i.name) + (GM.isSet(i) ? ' (طقم)' : '') + '</option>'; };
     var sets = items.filter(function (i) { return GM.isSet(i); });
     var prods = items.filter(function (i) { return !GM.isSet(i); });
-    var num = function (k, label, hint) {
-      return '<label class="fld"><span>' + label + '</span><input data-pc="' + k + '" type="number" inputmode="decimal" value="' + (pc[k] == null ? '' : pc[k]) + '" placeholder="' + (hint || '0') + '"></label>';
+    var fld = function (k, label, hint, step) {
+      var v = pc[k];
+      return '<label class="fld"><span>' + label + '</span><input data-pc="' + k + '" type="number" inputmode="decimal"' +
+        (step ? ' step="' + step + '"' : '') + ' value="' + (v === 0 || v == null ? '' : v) + '" placeholder="' + (hint || '0') + '"></label>';
     };
-    return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1><p class="muted">فلوس حد بيشتغل معاك: بتشتري كام، تتباع بكام، وهو ياخد كام. أرقامه لوحدها.</p></div></div>' +
-      '<div class="card"><div class="card-h"><h3>رأس المال والعمل</h3></div><div style="padding:0 16px 14px">' +
-        '<label class="fld"><span>المبلغ اللي داخل معاك</span><input data-pc="capital" type="number" inputmode="decimal" value="' + (pc.capital || '') + '" placeholder="100000"></label>' +
-        '<label class="fld"><span>نوع الشغل</span><select data-pc="itemId"><option value="">— أدخلها بإيدي —</option>' +
+    return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1><p class="muted">أربع خانات: الصنف، الشراء، المكسب بالجنيه، رأس ماله — والباقي بيتطلع لوحده.</p></div></div>' +
+      '<div class="card"><div class="card-h"><h3>الحسبة</h3></div><div style="padding:0 16px 14px">' +
+        '<label class="fld"><span>١) الصنف</span><select data-pc="itemId"><option value="">— أدخلها بإيدي —</option>' +
           (sets.length ? '<optgroup label="أطقم">' + sets.map(opt).join('') + '</optgroup>' : '') +
           (prods.length ? '<optgroup label="منتجات">' + prods.map(opt).join('') + '</optgroup>' : '') +
         '</select></label>' +
-        '<p class="muted" style="font-size:11.5px;margin:-2px 0 8px">لو اخترت صنف أو طقم، سعره بييجي لوحده وتقدر تغيره.</p>' +
-        num('buyPer', 'سعر شراء الوحدة', '480') +
-        num('allInPer', 'التكليف الكلي للوحدة (كل حاجة غير الشراء)', '100') +
-        num('sellPer', 'سعر البيع للوحدة', '750') +
-        '<label class="chk"><input type="checkbox" data-pc="capitalCoversLabour"' + (pc.capitalCoversLabour === true ? ' checked' : '') + '><span>المبلغ بيغطي التكليف الكلي كمان (لو مش متعلم، التكليف بيتحسب بره المبلغ)</span></label>' +
+        fld('buyPer', '٢) سعر الشراء / التكليف (ج.م)', '8', '0.01') +
+        fld('profitPer', '٣) المكسب بالجنيه (ج.م)', '2', '0.01') +
+        '<label class="fld"><span>سعر البيع (ج.م) — بيتطلع لوحده = شراء + مكسب</span><input data-pc="sellPer" type="number" inputmode="decimal" step="0.01" value="' + (pc.sellPer === 0 || pc.sellPer == null ? '' : pc.sellPer) + '" placeholder="10"></label>' +
+        fld('capital', '٤) رأس مال الشريك (ج.م)', '100000', '0.01') +
+        '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:-2px 0 0">لو اخترت صنف، سعر شرائه بييجي لوحده وتقدر تعدله. ولو عدّلت سعر البيع بنفسك، المكسب بالجنيه بيتظبط عليه.</p>' +
       '</div></div>' +
-      '<div class="card"><div class="card-h"><h3>تقسيم الربح مع الشريك</h3></div><div style="padding:0 16px 14px">' +
-        num('sharePct', 'نصيب الشريك من الربح %', '50') +
-        num('captainPct', 'نصيب غنيم الشخصي %', '25') +
-        num('companyPct', 'نصيب شركة غنيم ميتال %', '25') +
-        num('lossPct', 'نصيب الشريك من الخسارة % (الافتراضي صفر)', '0') +
-        '<p class="muted" style="font-size:11.5px;margin:-2px 0 0">قاعدة الكابتن: الشريك 50% + رأس ماله، غنيم الشخصي 25%، الشركة 25%. والخسارة كلها على غنيم — الشريك مابيتحمّلش خسارة إلا لو غيّرت النسبة بنفسك.</p>' +
+      '<div class="card"><div class="card-h"><h3>النتيجة</h3></div><div id="pcOut">' + pcReport() + '</div></div>' +
+      '<div class="card"><div class="card-h"><h3>التوزيع بيني وبينه</h3></div><div style="padding:0 16px 14px">' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+          fld('sharePct', 'نصيب الشريك %', '50', '0.1') +
+          fld('captainPct', 'نصيبي أنا %', '50', '0.1') +
+        '</div>' +
+        '<p class="muted" style="font-size:12px;margin:2px 0 0">نصيب الشركة: <b>' + GM.fmt(Math.max(0, Math.round((100 - (Number(pc.sharePct) || 0) - (Number(pc.captainPct) || 0)) * 100) / 100)) + '%</b> (الباقي بعد الشريك ونصيبي)</p>' +
+        '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:6px 0 0">الافتراضي ٥٠ ليه و٥٠ ليّ و٠ للشركة — وكلهم بتعدّلهم. نفس النسب دي بتستخدمها شاشة «حصة غنيم ميتل من الشريك» و«حسابي الشخصي».</p>' +
       '</div></div>' +
-      '<div class="card"><div class="card-h"><h3>تقرير الشريك خطوة بخطوة</h3></div><div id="pcOut">' + pcReport() + '</div></div>';
+      '<div class="card"><div class="card-h"><h3>تفاصيل إضافية (اختياري)</h3></div><div style="padding:0 16px 14px">' +
+        fld('allInPer', 'تكليف كلي إضافي للوحدة (غير الشراء)', '0', '0.01') +
+        fld('lossPct', 'نصيب الشريك من الخسارة %', '0', '0.1') +
+        '<label class="chk"><input type="checkbox" data-pc="capitalCoversLabour"' + (pc.capitalCoversLabour === true ? ' checked' : '') + '><span>المبلغ بيغطي التكليف الكلي كمان</span></label>' +
+      '</div></div>' +
+      '<div class="card"><div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="pcPrint">طباعة تقرير الشريك</button>' +
+      '<button class="btn" data-go="#/ghoneimShare">حصة غنيم ميتل من الشريك ›</button>' +
+      '<button class="btn ghost" data-act="pcReset">تصفير</button></div></div>';
   };
 
   /* ---------- حصة غنيم ميتل من الشريك (شاشة لوحدها) ---------- */
@@ -6422,6 +6464,9 @@ var GM_XLSX = (function () {
     else if (k === 'capitalCoversLabour') pc.capitalCoversLabour = !!v;
     else if (k === 'managerBasis') pc.managerBasis = v || '';
     else pc[k] = (v === '' || v == null) ? 0 : (isNaN(Number(v)) ? v : Number(v));
+    /* عدّل سعر البيع بنفسه؟ يبقى المكسب بالجنيه هو اللي بيتحسب، مش العكس */
+    if (k === 'sellPer') pc.profitPer = Math.round(((Number(pc.sellPer) || 0) - (Number(pc.buyPer) || 0) - (Number(pc.allInPer) || 0)) * 100) / 100;
+    pcSyncPer();
     if (persist) pcSave();
     var out = $('#pcOut');
     if (out) out.innerHTML = pcReport();
