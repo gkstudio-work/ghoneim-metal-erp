@@ -1857,13 +1857,45 @@ var GM_XLSX = (function () {
     save();
     return { ok: it2 };
   }
+  /* ---------- الكتابة اليدوية في خانات الاختيار ----------
+     تطبيع الاسم العربي عشان «مورد تجربة» و«مورد تجربـة» يتحسبوا واحد */
+  function normAr(x) {
+    return String(x || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647')
+      .replace(/[\u0624\u0626]/g, '\u0621').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function lev(a, b) {
+    a = String(a); b = String(b);
+    if (a === b) return 0;
+    var m = a.length, n = b.length, i, j, prev = [], cur = [];
+    if (!m) return n; if (!n) return m;
+    for (j = 0; j <= n; j++) prev[j] = j;
+    for (i = 1; i <= m; i++) {
+      cur[0] = i;
+      for (j = 1; j <= n; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1));
+      }
+      prev = cur.slice();
+    }
+    return prev[n];
+  }
+  function nearName(names, nm) {
+    var t = normAr(nm), best = null;
+    if (!t) return null;
+    names.forEach(function (x) {
+      var c = normAr(x); if (!c || c === t) return;
+      var sc = 1 - lev(c, t) / Math.max(c.length, t.length);
+      if (!best || sc > best.score) best = { name: x, score: sc };
+    });
+    return (best && best.score >= 0.8) ? best : null;
+  }
   function docBuilder(kind, partnerKind, dir, existing) {
     if (!existing) {
       var hh0 = kind === 'sale' ? '#/sales' : (kind === 'purchase' ? '#/purchases' : '#/quotations');
       if (!canEdit(hh0)) return toast('دورك مابيسمحش بالتسجيل في الشاشة دي', true);
     }
     var opts = partnerKind === 'supplier' ? suppOptions() : custOptions();
-    if (!opts.length) { toast('أضف ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' أول', true); return; }
+    if (!opts.length && !isOwner()) { toast('أضف ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' أول', true); return; }
     if (!db.items.length) { toast('أضف صنف أول', true); return; }
     function blank(i) {
       var du = GM.defaultUnit(db, i.id, kind);
@@ -1872,12 +1904,18 @@ var GM_XLSX = (function () {
     /* فورم «صنف جديد» جوه السطر نفسه: {idx, name, unit, buy, price} — القيم محفوظة هنا
        عشان لو الصفحة اتعادت رسمها ماتضيعش اللي اتكتب */
     var niDraft = null;
+    var unDraft = null;   /* وحدة جديدة للصنف: {idx, name} */
     var focusIdx = 0;          /* آخر سطر اتلمس — أزرار «آخر الأصناف» بتشتغل عليه */
     var lines = existing
       ? existing.lines.map(function (l) { return { id: l.id, itemId: l.itemId, qty: l.qty, pieces: l.pieces || 0, type: l.type || '', unitName: l.unitName || '', factor: GM.lineFactor(db, l), price: l.price, manual: true }; })
       : [blank(db.items[0])];
-    var html = '<label class="fld"><span>' + (partnerKind === 'supplier' ? 'المورد' : 'العميل') + '</span><select id="dPartner">' +
-      opts.map(function (o) { return '<option value="' + o.value + '"' + (existing && existing.partnerId === o.value ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select></label>' +
+    var html = '<label class="fld"><span>' + (partnerKind === 'supplier' ? 'المورد' : 'العميل') + '</span>' +
+      '<input id="dPartnerT" list="dPartnerL" autocomplete="off" placeholder="اكتب الاسم — لو جديد اكتبه وهيتعمل لوحده"' +
+      ' value="' + esc(((opts.filter(function (o) { return existing && existing.partnerId === o.value; })[0] || opts[0] || {}).label) || '') + '">' +
+      '<datalist id="dPartnerL">' + opts.map(function (o) { return '<option value="' + esc(o.label) + '"></option>'; }).join('') + '</datalist>' +
+      '<select id="dPartner" style="display:none">' +
+      opts.map(function (o) { return '<option value="' + o.value + '"' + (existing && existing.partnerId === o.value ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select>' +
+      '<div id="dPSug" style="margin-top:6px"></div></label>' +
       '<label class="fld"><span>التاريخ</span><input id="dDate" type="date" value="' + (existing ? existing.date : GM.today()) + '"></label>' +
       ((kind === 'purchase' || kind === 'sale')
         ? '<label class="fld"><span>الدفع</span><select id="dPay">' +
@@ -1926,6 +1964,35 @@ var GM_XLSX = (function () {
       l.manual = true;
       niDraft = null;
       draw(); total();
+    }
+    function unPanel() {
+      var p = el('div', 'ni-box');
+      p.style.cssText = 'grid-column:1/-1;margin:2px 0 10px;padding:10px 12px;border:1px dashed var(--border);border-radius:10px;background:#f6fbff';
+      p.innerHTML = '<div style="font-size:12px;font-weight:700;margin-bottom:8px">وحدة جديدة للصنف — بتتسجل بمعامل ١، وتقدر تعدّل المعامل بعدين من شاشة الوحدات</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">' +
+        '<label class="fld" style="flex:2;min-width:150px;margin:0"><span>اسم الوحدة</span><input id="unName" value="' + esc(unDraft.name) + '" placeholder="مثال: كرتونة"></label>' +
+        '<button type="button" class="btn primary sm" id="unSave">حفظ الوحدة</button>' +
+        '<button type="button" class="btn ghost sm" id="unCancel">إلغاء</button></div>';
+      return p;
+    }
+    function saveNewUnit() {
+      var nm = String((($('#unName') || {}).value) || unDraft.name || '').trim();
+      if (!nm) return toast('اكتب اسم الوحدة', true);
+      var l = lines[unDraft.idx]; if (!l) { unDraft = null; draw(); return; }
+      var it = db.items.filter(function (x) { return x.id === l.itemId; })[0];
+      if (!it) return toast('اختار الصنف الأول', true);
+      var ex = GM.unitsOf(it).filter(function (u) { return normAr(u.name) === normAr(nm); })[0];
+      if (ex) { l.unitName = ex.name; l.factor = ex.per; unDraft = null; draw(); return toast('الوحدة «' + ex.name + '» موجودة بالفعل — اتختارت'); }
+      if (!isOwner()) return toast('إضافة وحدة جديدة للمالك بس', true);
+      it.units = it.units || [];
+      it.units.push({ name: nm, per: 1, use: 'both' });
+      listOf('units', [nm]);
+      GM.log(db, 'إضافة وحدة من المستند', nm + ' — ' + it.name);
+      save();
+      l.unitName = nm; l.factor = 1;
+      if (!l.manual && !hidePrices()) l.price = GM.priceFor(db, l.itemId, l.type, kind, $('#dPartner') ? $('#dPartner').value : '') * 1;
+      unDraft = null; draw();
+      toast('اتضافت الوحدة «' + nm + '» بمعامل ١ واتختارت');
     }
     function saveNewItem() {
       var elName = $('#niName'), elUnit = $('#niUnit'), elBuy = $('#niBuy'), elPrice = $('#niPrice');
@@ -1988,6 +2055,7 @@ var GM_XLSX = (function () {
                 '</select>'
               : '<div class="muted" style="font-size:11px;margin-top:3px">' + esc((db.items.find(function (x) { return x.id === l.itemId; }) || {}).unit || '') + '</div>') +
             '</div>' +
+          (isOwner() ? '<button type="button" class="btn sm ghost" data-newunit="' + idx + '" style="grid-column:1/-1;font-size:11px;padding:3px 6px;margin:0 0 4px">+ وحدة جديدة للصنف</button>' : '') +
           '<div class="cell"><span class="lb">عدد القطع</span><input data-i="' + idx + '" class="lpc" type="number" min="0" step="1" value="' + (l.pieces || 0) + '"></div>' +
           '<div class="cell"><span class="lb">النوع</span><select data-i="' + idx + '" class="lt"><option value="">—</option>' +
             GM.typesOf(db.items.find(function (x) { return x.id === l.itemId; })).map(function (t) { return '<option value="' + esc(t.name) + '"' + (l.type === t.name ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select></div>' +
@@ -1996,6 +2064,7 @@ var GM_XLSX = (function () {
           '<button class="icon-btn" data-del="' + idx + '">&#10005;</button>';
         box.appendChild(row);
         if (niDraft && niDraft.idx === idx) box.appendChild(niPanel());
+        if (unDraft && unDraft.idx === idx) box.appendChild(unPanel());
       });
       /* اختيار الصنف بالكتابة: بنطابق الاسم بالظبط، ولو مش موجود بنرجّع الاسم القديم ونقولله */
       box.querySelectorAll('.liq').forEach(function (inp) {
@@ -2005,9 +2074,18 @@ var GM_XLSX = (function () {
           var nmIn = String(inp.value || '').trim();
           var hit = db.items.filter(function (x) { return String(x.name || '').trim() === nmIn; })[0];
           if (!hit) {
+            var near = nearName(db.items.map(function (x) { return x.name; }), nmIn);
+            if (nmIn && isOwner() && !near) {
+              niDraft = { idx: i3, name: nmIn, unit: '', buy: '', price: '' };
+              draw();
+              var nf = $('#niName'); if (nf) { nf.focus(); nf.select(); }
+              toast('الصنف «' + nmIn + '» مش موجود — كمّل بياناته هنا وهيتحفظ ويتختار على طول');
+              return;
+            }
             var cur = db.items.filter(function (x) { return x.id === l.itemId; })[0];
             inp.value = cur ? cur.name : '';
-            if (nmIn) toast('الصنف «' + nmIn + '» مش موجود — اختار من اللي بيظهر، أو ضيفه بـ«صنف جديد +»', true);
+            if (nmIn && near) toast('فيه صنف قريب من «' + nmIn + '»: «' + near.name + '» — اختاره من القايمة', true);
+            else if (nmIn) toast('الصنف «' + nmIn + '» مش موجود — الإضافة للمالك بس', true);
             return;
           }
           l.itemId = hit.id; l.manual = false;
@@ -2040,12 +2118,81 @@ var GM_XLSX = (function () {
           var f = $('#niName'); if (f) f.focus();
         };
       });
+      box.querySelectorAll('[data-newunit]').forEach(function (b) {
+        b.onclick = function () {
+          if (!isOwner()) return toast('إضافة وحدة جديدة للمالك بس', true);
+          unDraft = { idx: +b.dataset.newunit, name: '' };
+          draw();
+          var f = $('#unName'); if (f) f.focus();
+        };
+      });
+      if (unDraft) {
+        var unI = $('#unName'); if (unI) unI.oninput = function () { unDraft.name = unI.value; };
+        var unC = $('#unCancel'); if (unC) unC.onclick = function () { unDraft = null; draw(); };
+        var unS = $('#unSave'); if (unS) unS.onclick = function () { saveNewUnit(); };
+      }
       drawRecent();
       if (niDraft) {
         var keepVal = function (sel, key) { var x = $(sel); if (x) x.oninput = function () { niDraft[key] = x.value; }; };
         keepVal('#niName', 'name'); keepVal('#niUnit', 'unit'); keepVal('#niBuy', 'buy'); keepVal('#niPrice', 'price');
         var cbtn = $('#niCancel'); if (cbtn) cbtn.onclick = function () { niDraft = null; draw(); };
         var sbtn = $('#niSave'); if (sbtn) sbtn.onclick = function () { saveNewItem(); };
+      }
+      /* الكتابة في خانة المورد/العميل: موجود = يتختار، جديد = يتعمل ويتسجل ويتختار على طول */
+      var pT = $('#dPartnerT');
+      if (pT && !pT.dataset.bound) {
+        pT.dataset.bound = '1';
+        var pSug = $('#dPSug');
+        var curName = function () { var s = $('#dPartner'); var p = db.partners.filter(function (x) { return x.id === (s ? s.value : ''); })[0]; return p ? p.name : ''; };
+        var applyPrice = function () {
+          var s = $('#dPartner'); if (!s || hidePrices()) return;
+          lines.forEach(function (l) { if (!l.manual) l.price = GM.priceFor(db, l.itemId, l.type, kind, s.value) * (Number(l.factor) || 1); });
+          draw();
+        };
+        var choosePartner = function (id) {
+          var s = $('#dPartner'); if (!s) return;
+          var o = s.querySelector('option[value="' + id + '"]');
+          if (!o) { o = document.createElement('option'); o.value = id; s.appendChild(o); }
+          var p = db.partners.filter(function (x) { return x.id === id; })[0];
+          o.textContent = p ? p.name : '';
+          s.value = id; pT.value = p ? p.name : '';
+          if (pSug) pSug.innerHTML = '';
+          var dl = $('#dPartnerL');
+          if (dl && p && !Array.prototype.some.call(dl.options, function (z) { return z.value === p.name; })) {
+            var z2 = document.createElement('option'); z2.value = p.name; dl.appendChild(z2);
+          }
+          applyPrice();
+        };
+        var makePartner = function (nm) {
+          var p = { id: GM.uid('p'), kind: partnerKind, name: nm, phone: '' };
+          db.partners.push(p);
+          GM.log(db, 'إضافة ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' من المستند', nm);
+          save();
+          choosePartner(p.id);
+          toast('اتضاف ' + (partnerKind === 'supplier' ? 'المورد' : 'العميل') + ' «' + nm + '» واتختار');
+        };
+        pT.onchange = function () {
+          var nm = String(pT.value || '').trim();
+          if (!nm) { pT.value = curName(); if (pSug) pSug.innerHTML = ''; return; }
+          var list = db.partners.filter(function (x) { return x.kind === partnerKind; });
+          var hit = list.filter(function (x) { return normAr(x.name) === normAr(nm); })[0];
+          if (hit) { choosePartner(hit.id); return; }
+          if (!isOwner()) { pT.value = curName(); if (pSug) pSug.innerHTML = ''; return toast('«' + nm + '» مش موجود — الإضافة للمالك بس', true); }
+          var near = nearName(list.map(function (x) { return x.name; }), nm);
+          if (near) {
+            var nearP = list.filter(function (x) { return x.name === near.name; })[0];
+            if (pSug) pSug.innerHTML = '<div style="border:1px solid #f0c36d;background:#fffaf0;border-radius:9px;padding:8px 10px;font-size:12px">' +
+              'فيه بالفعل «' + esc(near.name) + '» — تقصده؟' +
+              '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
+              '<button type="button" class="btn sm primary" id="pUseNear">أيوه، اختار «' + esc(near.name) + '»</button>' +
+              '<button type="button" class="btn sm ghost" id="pMakeNew">لأ، اعمل جديد «' + esc(nm) + '»</button></div></div>';
+            var b1 = $('#pUseNear'); if (b1) b1.onclick = function () { choosePartner(nearP.id); };
+            var b2 = $('#pMakeNew'); if (b2) b2.onclick = function () { makePartner(nm); };
+            pT.value = curName();
+            return;
+          }
+          makePartner(nm);
+        };
       }
       var ps = $('#dPartner');
       if (ps && !ps.dataset.bound) {
@@ -3921,15 +4068,70 @@ var GM_XLSX = (function () {
         dms.map(function (d) { return row(d, '<td>' + esc(whName(d.whId)) + '</td><td>' + esc(d.reason || '—') + '</td>'); }).join('') + '</tbody></table>' : '<p class="empty">مفيش تالف.</p>') + '</div>';
   };
   function whName(id) { var w = db.whs.find(function (x) { return x.id === id; }); return w ? w.name : '—'; }
+  /* خانة المخزن بالكتابة: موجود = يتختار، جديد = يتعمل ويتسجل ويتختار على طول */
+  function whFieldHtml(label, selId, sugId, selected) {
+    return '<label class="fld"><span>' + label + '</span>' +
+      '<input id="' + selId + 'T" list="' + selId + 'L" autocomplete="off" placeholder="اكتب اسم المخزن" value="' + esc(whName(selected)) + '">' +
+      '<datalist id="' + selId + 'L">' + db.whs.map(function (w) { return '<option value="' + esc(w.name) + '"></option>'; }).join('') + '</datalist>' +
+      '<select id="' + selId + '" style="display:none">' + db.whs.map(function (w) { return '<option value="' + w.id + '"' + (w.id === selected ? ' selected' : '') + '>' + esc(w.name) + '</option>'; }).join('') + '</select>' +
+      '<div id="' + sugId + '" style="margin-top:6px"></div></label>';
+  }
+  function bindWhField(selId, sugId) {
+    var inp = $('#' + selId + 'T'), sel = $('#' + selId), sug = $('#' + sugId);
+    if (!inp || !sel || inp.dataset.bound) return;
+    inp.dataset.bound = '1';
+    var curName = function () { return whName(sel.value); };
+    var choose = function (id) {
+      var o = sel.querySelector('option[value="' + id + '"]');
+      if (!o) { o = document.createElement('option'); o.value = id; sel.appendChild(o); }
+      var w = db.whs.filter(function (x) { return x.id === id; })[0];
+      o.textContent = w ? w.name : '';
+      sel.value = id; inp.value = w ? w.name : '';
+      if (sug) sug.innerHTML = '';
+      var dl = $('#' + selId + 'L');
+      if (dl && w && !Array.prototype.some.call(dl.options, function (z) { return z.value === w.name; })) {
+        var z2 = document.createElement('option'); z2.value = w.name; dl.appendChild(z2);
+      }
+    };
+    var make = function (nm) {
+      var w = { id: GM.uid('w'), name: nm, kind: 'mine', party: '' };
+      db.whs.push(w);
+      GM.log(db, 'إضافة مخزن من المستند', nm);
+      save();
+      choose(w.id);
+      toast('اتضاف المخزن «' + nm + '» واتختار');
+    };
+    inp.onchange = function () {
+      var nm = String(inp.value || '').trim();
+      if (!nm) { inp.value = curName(); if (sug) sug.innerHTML = ''; return; }
+      var hit = db.whs.filter(function (x) { return normAr(x.name) === normAr(nm); })[0];
+      if (hit) { choose(hit.id); return; }
+      if (!isOwner()) { inp.value = curName(); if (sug) sug.innerHTML = ''; return toast('«' + nm + '» مش موجود — إضافة المخازن للمالك بس', true); }
+      var near = nearName(db.whs.map(function (x) { return x.name; }), nm);
+      if (near) {
+        var np = db.whs.filter(function (x) { return x.name === near.name; })[0];
+        if (sug) sug.innerHTML = '<div style="border:1px solid #f0c36d;background:#fffaf0;border-radius:9px;padding:8px 10px;font-size:12px">' +
+          'فيه بالفعل «' + esc(near.name) + '» — تقصده؟<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button type="button" class="btn sm primary" data-whuse="' + np.id + '">أيوه، اختار «' + esc(near.name) + '»</button>' +
+          '<button type="button" class="btn sm ghost" data-whnew="1">لأ، اعمل جديد «' + esc(nm) + '»</button></div></div>';
+        var u = sug.querySelector('[data-whuse]'); if (u) u.onclick = function () { choose(u.getAttribute('data-whuse')); };
+        var k = sug.querySelector('[data-whnew]'); if (k) k.onclick = function () { make(nm); };
+        inp.value = curName();
+        return;
+      }
+      make(nm);
+    };
+  }
   function transferForm() {
     if (!permCan('add', 'transfer')) return toast(permWhy('add', 'transfer'), true);
-    if (db.whs.length < 2) return toast('لازم مخزنين على الأقل', true);
+    if (db.whs.length < 2 && !isOwner()) return toast('لازم مخزنين على الأقل', true);
     if (!db.items.length) return toast('أضف صنف أول', true);
-    var html = '<label class="fld"><span>من مخزن</span><select id="tfFrom">' + db.whs.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="fld"><span>إلى مخزن</span><select id="tfTo">' + db.whs.map(function (w, i) { return '<option value="' + w.id + '"' + (i === 1 ? ' selected' : '') + '>' + esc(w.name) + '</option>'; }).join('') + '</select></label>' +
+    var html = whFieldHtml('من مخزن', 'tfFrom', 'tfFromSug', (db.whs[0] || {}).id) +
+      whFieldHtml('إلى مخزن', 'tfTo', 'tfToSug', (db.whs[1] || db.whs[0] || {}).id) +
       '<label class="fld"><span>الصنف</span><select id="tfItem">' + db.items.map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + ' — متاح ' + GM.fmt(GM.physical(db, i.id)) + '</option>'; }).join('') + '</select></label>' +
       '<label class="fld"><span>الكمية</span><input id="tfQty" type="number" min="0" step="0.01" value="1"></label>';
     openModal('تحويل مخزون', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="tfOk">تحويل</button>');
+    bindWhField('tfFrom', 'tfFromSug'); bindWhField('tfTo', 'tfToSug');
     $('#tfOk').onclick = function () {
       var r = act(function () { return GM.createTransfer(db, { fromWh: $('#tfFrom').value, toWh: $('#tfTo').value, lines: [{ itemId: $('#tfItem').value, qty: Number($('#tfQty').value) || 0 }] }); });
       if (r) { closeModal(); toast('تم التحويل'); }
@@ -3942,9 +4144,10 @@ var GM_XLSX = (function () {
     }).join('');
     var whOpts = db.whs.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('');
     openModal('جرد', '<p class="muted" style="margin:0 0 8px">اكتب العد الفعلي للأصناف اللي عدّيتها بس. أي خانة تسيبها فاضية يبقى الصنف مش متعدّ ومش هيتغير.</p>' +
-      '<label class="fld"><span>المخزن</span><select id="stWh">' + whOpts + '</select></label>' +
+      whFieldHtml('المخزن', 'stWh', 'stWhSug', (db.whs[0] || {}).id) +
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>الصنف</th><th>الرصيد الحالي</th><th>العد الفعلي</th></tr></thead><tbody>' + rows + '</tbody></table></div>',
       '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="stOk">ترحيل الفروق</button>', true);
+    bindWhField('stWh', 'stWhSug');
     $('#stOk').onclick = function () {
       var lines = [];
       var negBad = false;
@@ -3962,12 +4165,14 @@ var GM_XLSX = (function () {
   function damageForm() {
     if (!permCan('add', 'damage')) return toast(permWhy('add', 'damage'), true);
     if (!db.items.length) return toast('أضف صنف أول', true);
-    var html = '<label class="fld"><span>الصنف</span><select id="dmItem">' + db.items.map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + '</option>'; }).join('') + '</select></label>' +
+    var html = whFieldHtml('المخزن', 'dmWh', 'dmWhSug', (db.whs[0] || {}).id) +
+      '<label class="fld"><span>الصنف</span><select id="dmItem">' + db.items.map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + '</option>'; }).join('') + '</select></label>' +
       '<label class="fld"><span>الكمية التالفة</span><input id="dmQty" type="number" min="0" step="0.01" value="1"></label>' +
       '<label class="fld"><span>السبب</span><input id="dmReason" type="text"></label>';
     openModal('تالف / مرفوض', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="dmOk">تسجيل</button>');
+    bindWhField('dmWh', 'dmWhSug');
     $('#dmOk').onclick = function () {
-      var r = act(function () { return GM.createDamage(db, { whId: 'w1', reason: $('#dmReason').value, lines: [{ itemId: $('#dmItem').value, qty: Number($('#dmQty').value) || 0 }] }); });
+      var r = act(function () { return GM.createDamage(db, { whId: ($('#dmWh') || {}).value || 'w1', reason: $('#dmReason').value, lines: [{ itemId: $('#dmItem').value, qty: Number($('#dmQty').value) || 0 }] }); });
       if (r) { closeModal(); toast('اتسجل التالف'); }
     };
   }
@@ -6685,18 +6890,37 @@ var GM_XLSX = (function () {
     if ($('#lgOpen')) $('#lgOpen').onclick = function () { closeModal(); openingForm(accId); };
     if ($('#lgRev')) $('#lgRev').onclick = function () { closeModal(); reverseAsk(ob.id); };
   }
+  /* طرف مكتوب بالإيد في شاشة تحصيل/دفع: موجود = يتختار، جديد = يتعمل ويتسجل (مالك بس) */
+  function partnerFromTyped(nm0, kind, where) {
+    var nm = String(nm0 || '').trim();
+    if (!nm) return null;
+    var list = db.partners.filter(function (x) { return x.kind === kind; });
+    var hit = list.filter(function (x) { return normAr(x.name) === normAr(nm); })[0];
+    if (hit) return { id: hit.id };
+    if (!isOwner()) return { error: '«' + nm + '» مش موجود — الإضافة للمالك بس' };
+    var near = nearName(list.map(function (x) { return x.name; }), nm);
+    if (near) return { error: 'فيه بالفعل «' + near.name + '» قريب من «' + nm + '» — اختاره من القايمة' };
+    var p = { id: GM.uid('p'), kind: kind, name: nm, phone: '' };
+    db.partners.push(p);
+    GM.log(db, 'إضافة ' + (kind === 'supplier' ? 'مورد' : 'عميل') + ' من ' + where, nm);
+    save();
+    return { id: p.id };
+  }
   function collectForm(partnerId, suggested, ref) {
     if (!permCan('add', 'collection')) return toast(permWhy('add', 'collection'), true);
-    if (!db.partners.some(function (p) { return p.kind === 'customer'; })) return toast('مفيش عميل مسجّل — أضف عميل من شاشة العملاء الأول، وبعدين اعمل العرض');
+    if (!db.partners.some(function (p) { return p.kind === 'customer'; }) && !isOwner()) return toast('مفيش عميل مسجّل — أضف عميل من شاشة العملاء الأول، وبعدين اعمل العرض');
     formModal('تحصيل من عميل', [
-      { name: 'partnerId', label: 'العميل', type: 'select', options: custOptions(), value: partnerId || custOptions()[0].value },
+      { name: 'partnerId', label: 'العميل', type: 'select', options: custOptions(), value: partnerId || (custOptions()[0] || {}).value },
       { name: 'amount', label: 'المبلغ', type: 'number', step: '0.01', value: suggested || '' },
       { name: 'accountId', label: 'يُودع في', type: 'select', options: accOptions() },
       { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() },
       { name: 'ref', label: 'مرجع / ملاحظة', value: ref || '' },
       { name: 'advance', label: 'نوع الحركة', type: 'select', options: [{ value: '', label: 'تحصيل على المديونية' }, { value: '1', label: 'دفعة مقدمة (أكبر من المديونية)' }] }
-    ], 'تسجيل', function (d) {
+    ].concat(isOwner() ? [{ name: 'partnerNew', label: 'أو عميل جديد (اكتب اسمه هنا)' }] : []), 'تسجيل', function (d) {
       if (!permCan('add', 'collection')) return toast(permWhy('add', 'collection'), true);
+      var pidN = partnerFromTyped(d.partnerNew, 'customer', 'التحصيل');
+      if (pidN && pidN.error) return toast(pidN.error, true);
+      if (pidN && pidN.id) d.partnerId = pidN.id;
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var r = act(function () { return GM.addReceipt(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
       if (r) toast('تم تسجيل التحصيل');
@@ -6721,7 +6945,7 @@ var GM_XLSX = (function () {
   }
   function payForm() {
     if (!permCan('add', 'supplierPayment')) return toast(permWhy('add', 'supplierPayment'), true);
-    if (!db.partners.some(function (p) { return p.kind === 'supplier'; })) return toast('أضف مورد أول', true);
+    if (!db.partners.some(function (p) { return p.kind === 'supplier'; }) && !isOwner()) return toast('أضف مورد أول', true);
     formModal('دفعة لمورد', [
       { name: 'partnerId', label: 'المورد', type: 'select', options: suppOptions() },
       { name: 'amount', label: 'المبلغ', type: 'number', step: '0.01' },
@@ -6729,8 +6953,11 @@ var GM_XLSX = (function () {
       { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() },
       { name: 'ref', label: 'مرجع / ملاحظة' },
       { name: 'advance', label: 'نوع الحركة', type: 'select', options: [{ value: '', label: 'دفعة على المستحق' }, { value: '1', label: 'دفعة مقدمة (أكبر من المستحق)' }] }
-    ], 'تسجيل', function (d) {
+    ].concat(isOwner() ? [{ name: 'partnerNew', label: 'أو مورد جديد (اكتب اسمه هنا)' }] : []), 'تسجيل', function (d) {
       if (!permCan('add', 'supplierPayment')) { toast(permWhy('add', 'supplierPayment'), true); return false; }
+      var pidP = partnerFromTyped(d.partnerNew, 'supplier', 'الدفع');
+      if (pidP && pidP.error) return toast(pidP.error, true);
+      if (pidP && pidP.id) d.partnerId = pidP.id;
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var r = act(function () { return GM.addPayment(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
       if (r) toast('تم تسجيل الدفعة');
