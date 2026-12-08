@@ -465,6 +465,8 @@ var GM_XLSX = (function () {
       return SYNCX.pull(db, { onConflict: onSyncConflict }).then(function (r0) {
         var pulled = (r0 && r0.ok === true) ? (r0.applied || 0) : -1;
         SYNC_STATE.pulled = pulled;
+        /* جدول وقع في السحب مايوقفش السحب — بس لازم يتقال */
+        if (r0 && r0.failed && Object.keys(r0.failed).length) SYNC_STATE.last = syncFailText(r0.failed);
         if (pulled < 0) {
           SYNC_STATE.blocked = 'pull';
           SYNC_STATE.last = 'مش قادر أسحب من السحابة — مفيش أي رفع';
@@ -497,7 +499,7 @@ var GM_XLSX = (function () {
           return SYNCX.pull(db).then(function (r2) {
             SYNC_STATE.applied = r2.applied || 0;
             SYNC_STATE.blocked = '';
-            SYNC_STATE.last = syncFailText(r1 && r1.failed);
+            SYNC_STATE.last = syncFailText(Object.assign({}, (r1 && r1.failed) || {}, (r2 && r2.failed) || {}));
             if (location.hash === '#/settings') render();
             if (r2.applied) render();
             try { flushSyncConflicts(); } catch (eC2) { }
@@ -553,10 +555,8 @@ var GM_XLSX = (function () {
     expense_categories: 'تصنيفات المصاريف', partner_accounts: 'حسابات الشركاء', documents: 'المستندات',
     document_lines: 'سطور المستندات', doc_payments: 'المدفوعات', stock_moves: 'حركات المخزون',
     /* الشرائح بتترفع على جدول gm_slices — ولو شريحة وقعت لوحدها اسمها بيوصل هنا */
-    gm_slices: 'الجرد والشيكات والأصول والمراحل',
-    'gm_slices:stocktakes': 'الجرد', 'gm_slices:cheques': 'الشيكات', 'gm_slices:assets': 'الأصول',
-    'gm_slices:stages': 'مراحل الإنتاج', 'gm_slices:fastPartners': 'حسابات الشركاء',
-    'gm_slices:fastDeals': 'اتفاقات الشركاء', 'gm_slices:fastMoves': 'حركات الشركاء' };
+    gm_slices: 'الجرد والأصول والمراحل',
+    'gm_slices:stocktakes': 'الجرد', 'gm_slices:assets': 'الأصول', 'gm_slices:stages': 'مراحل الإنتاج' };
   function syncFailText(failed) {
     var ks = Object.keys(failed || {});
     if (!ks.length) { try { localStorage.removeItem('gm_sync_fail'); } catch (e0) { } return ''; }
@@ -597,6 +597,8 @@ var GM_XLSX = (function () {
     /* المزامنة مقفولة = مفيش markDirty ومفيش رفع تلقائي. الرفع اليدوي بس، وبتحذير. */
     if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices() && syncOn()) CLOUD.markDirty();
     syncCapture(); auditSchedule('save');
+    /* نسخة احتياطية تلقائية على الجهاز — مش على السيرفر، ومابتأثرش على الدفتر */
+    try { if (typeof AUTO_BK !== 'undefined' && AUTO_BK) AUTO_BK.soon(); } catch (eBK) { }
   }
 
   /* ---------- المدقق التلقائي ----------
@@ -1796,6 +1798,18 @@ var GM_XLSX = (function () {
     if (t === 'doc' || t === 'document') return { view: id };
     return { go: '#/reports' };
   }
+  /* فشل المزامنة بيظهر هنا كمان، مش في الإعدادات بس — اللي مابيفتحش الإعدادات لازم يعرف */
+  function syncFailBanner() {
+    var f = null;
+    try { f = JSON.parse(localStorage.getItem('gm_sync_fail') || 'null'); } catch (e) { return ''; }
+    if (!f || !f.table) return '';
+    var tbl = SYNC_TABLE_AR[f.table] || f.table;
+    return '<div class="card" style="border-right:6px solid #b3261e;padding:12px 16px">' +
+      '<div><span class="pill rev">مزامنة</span> <b>حاجة مش بتترفع للسحابة: ' + esc(tbl) + '</b></div>' +
+      '<div class="muted" style="font-size:12.5px;line-height:1.7;margin-top:4px">' + esc(syncErrAr(f.error || '')) +
+      ' — التعديلات محفوظة على الجهاز وهتترفع لوحدها أول ما المشكلة تتصلح.</div>' +
+      '<div class="qa" style="margin-top:8px"><button class="btn sm ghost" data-go="#/settings">افتح الإعدادات</button></div></div>';
+  }
   R.alerts = function () {
     var all = alertsList();
     var shown = all.slice(0, ALERT_CAP);
@@ -1803,6 +1817,7 @@ var GM_XLSX = (function () {
     return '<div class="page-head"><div><h1>التنبيهات</h1><p class="muted">' + GM.fmt(all.length) + ' تنبيه — ' +
       GM.fmt(n('danger')) + ' خطر، ' + GM.fmt(n('warn')) + ' تحذير، ' + GM.fmt(n('info')) + ' معلومة</p></div>' +
       '<div class="qa"><button class="btn" data-act="alertsRefresh">حدّث</button></div></div>' +
+      syncFailBanner() +
       (all.length ? '<div class="card" style="padding:6px 0">' + shown.map(function (a) {
         var tg = alertTarget(a);
         return '<div style="display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding:10px 14px;border-bottom:1px solid hsl(214 18% 95%)">' +
@@ -2471,6 +2486,125 @@ var GM_XLSX = (function () {
   var BACKUP_LAST_KEY = 'gm_backup_last';
   function backupLast() { try { return JSON.parse(localStorage.getItem(BACKUP_LAST_KEY) || 'null'); } catch (e) { return null; } }
   function backupSetLast(v) { try { localStorage.setItem(BACKUP_LAST_KEY, JSON.stringify(v)); } catch (e) { } }
+
+  /* ---------- نسخة احتياطية تلقائية على الجهاز ----------
+     كل ساعة من آخر حفظ، وآخر 5 نسخ بالتناوب، ونسخة عند قفل الصفحة لو الأخيرة بقالها أكتر من ساعة.
+     النسخة ملف كامل بنفس صيغة backup.js (بصمة + تحقق)، ومابتترفعش للسيرفر خالص. */
+  var AUTO_BK = (function () {
+    var K = 'gm_autobk_meta:', L = 'gm_autobk_list:', S = 'gm_autobk_snap:';
+    var EVERY = 60 * 60 * 1000, KEEP = 5, T = null, BUSY = false;
+    function co() { return coActive() || 'co1'; }
+    function meta() { try { return JSON.parse(localStorage.getItem(K + co()) || '{}') || {}; } catch (e) { return {}; } }
+    function setMeta(m) { try { localStorage.setItem(K + co(), JSON.stringify(m)); } catch (e) { } }
+    function list() { try { var a = JSON.parse(localStorage.getItem(L + co()) || '[]'); return a instanceof Array ? a : []; } catch (e) { return []; } }
+    function setList(a) { try { localStorage.setItem(L + co(), JSON.stringify(a)); } catch (e) { } }
+    function snapKey(at) { return S + co() + ':' + at; }
+    function due() { var m = meta(); return !m.lastAt || (Date.now() - Date.parse(m.lastAt)) >= EVERY; }
+    function lastLine() {
+      var m = meta();
+      if (!m.lastAt) return 'لسه مفيش نسخة تلقائية. البرنامج بيعمل نسخة لوحده كل ساعة من آخر حفظ.';
+      var mins = Math.max(0, Math.round((Date.now() - Date.parse(m.lastAt)) / 60000));
+      return 'آخر نسخة تلقائية: <b>' + esc(String(m.lastAt).slice(0, 16).replace('T', ' ')) + '</b> — ' +
+        GM.fmt(m.docs || 0) + ' مستند، ' + kbAr(m.bytes || 0) + ' — بقالها ' + (mins < 60 ? mins + ' دقيقة' : Math.round(mins / 60) + ' ساعة');
+    }
+    function kbAr(n) { return (Math.round((Number(n) || 0) / 102.4) / 10) + ' كيلوبايت'; }
+    /* لقطة واحدة. force = عند قفل الصفحة. */
+    function take(force) {
+      if (BUSY) return { skip: 'busy' };
+      if (typeof BACKUP === 'undefined') return { error: 'موديول النسخ الاحتياطي مش محمّل' };
+      if (hidePrices()) return { skip: 'noprices' };          /* حساب من غير أسعار: دفتره مش دفتر الشركة */
+      if (typeof bookHasData === 'function' && !bookHasData(db)) return { skip: 'empty' };
+      if (!force && !due()) return { skip: 'fresh' };
+      BUSY = true;
+      try {
+        var ex = BACKUP.exportBook(db, { label: 'نسخة تلقائية', by: (SESSION && (SESSION.name || SESSION.user)) || '' });
+        if (ex.error) return { error: ex.error };
+        var m = meta();
+        var at = new Date().toISOString();
+        /* نفس البصمة = الدفتر ماتغيرش من آخر نسخة: بنحدّث الوقت بس ومنكررش الملف */
+        if (m.lastHash && m.lastHash === ex.hashShort) { m.lastAt = at; setMeta(m); return { skip: 'same' }; }
+        var key = snapKey(at), ls = list();
+        try { localStorage.setItem(key, ex.json); }
+        catch (eFull) {
+          /* المساحة ضاقت: بنمسح أقدم نسخة ونحاول تاني — النسخة الجديدة أهم من القديمة */
+          if (!ls.length) return { error: 'مساحة الجهاز مش كفاية للنسخة التلقائية — نزّل نسخة يدوية وامسح القديمة' };
+          var old = ls.pop();
+          try { localStorage.removeItem(snapKey(old.at)); } catch (e2) { }
+          setList(ls);
+          try { localStorage.setItem(key, ex.json); }
+          catch (e3) { return { error: 'مساحة الجهاز مش كفاية للنسخة التلقائية — نزّل نسخة يدوية وامسح القديمة' }; }
+        }
+        ls.unshift({ at: at, hash: ex.hashShort, docs: (ex.ok.counts || {}).docs || 0, bytes: ex.json.length });
+        while (ls.length > KEEP) { var gone = ls.pop(); try { localStorage.removeItem(snapKey(gone.at)); } catch (e4) { } }
+        setList(ls);
+        setMeta({ lastAt: at, lastHash: ex.hashShort, docs: (ex.ok.counts || {}).docs || 0, bytes: ex.json.length });
+        return { ok: true, at: at, hash: ex.hashShort, docs: (ex.ok.counts || {}).docs || 0 };
+      } finally { BUSY = false; }
+    }
+    /* بعد الحفظ: بنستنى 5 ثواني عشان الحفظ المتتابع مايعملش نسخ كتير */
+    function soon() {
+      if (T) clearTimeout(T);
+      T = setTimeout(function () { T = null; try { take(false); } catch (e) { } }, 5000);
+    }
+    function get(at) { try { return localStorage.getItem(snapKey(at)); } catch (e) { return null; } }
+    function rowsHtml() {
+      var ls = list();
+      if (!ls.length) return '<p class="muted">مفيش نسخ تلقائية محفوظة على الجهاز ده لحد الآن.</p>';
+      return '<div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المستندات</th><th>الحجم</th><th>البصمة</th><th></th></tr></thead><tbody>' +
+        ls.map(function (x) {
+          return '<tr><td class="mono">' + esc(String(x.at || '').slice(0, 16).replace('T', ' ')) + '</td><td>' + GM.fmt(x.docs || 0) +
+            '</td><td>' + kbAr(x.bytes) + '</td><td class="mono">' + esc(x.hash || '') + '</td>' +
+            '<td><button class="btn sm ghost" data-autobk="' + esc(x.at) + '">استرجاع</button></td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    return { take: take, soon: soon, due: due, get: get, list: list, meta: meta, lastLine: lastLine, rowsHtml: rowsHtml };
+  })();
+  /* لو الجهاز/الصفحة بيتقفلوا والنسخة الأخيرة بقالها أكتر من ساعة: نسخة أخيرة */
+  document.addEventListener('visibilitychange', function () {
+    try { if (document.visibilityState === 'hidden' && AUTO_BK.due()) AUTO_BK.take(true); } catch (e) { }
+  });
+  window.addEventListener('pagehide', function () {
+    try { if (AUTO_BK.due()) AUTO_BK.take(true); } catch (e) { }
+  });
+  function autoBackupCard() {
+    return '<div class="card"><div class="card-h"><h3>النسخ التلقائي على الجهاز</h3><span class="muted">كل ساعة · آخر 5 نسخ</span></div>' +
+      '<p class="muted">' + AUTO_BK.lastLine() + '</p>' +
+      AUTO_BK.rowsHtml() +
+      '<div class="qa wrap"><button class="btn" data-act="autobkNow">اعمل نسخة دلوقتي</button></div>' +
+      '<p class="muted" style="font-size:12px">النسخ دي محفوظة على الجهاز ده بس، ومابتترفعش للسيرفر. لو الجهاز ضاع، النسخة اللي تنفع هي الملف اللي بتنزّله من فوق.</p></div>';
+  }
+  /* استرجاع نسخة تلقائية: تأكيد واحد، ونفس تحقق backup.js قبل أي استبدال */
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-autobk]') : null;
+    if (!b) return;
+    try {
+      if (!isOwner()) { toast('الاسترجاع من النسخ التلقائية للمالك بس', true); return; }
+      var at = b.getAttribute('data-autobk');
+      var json = AUTO_BK.get(at);
+      if (!json) { toast('النسخة دي مش موجودة على الجهاز', true); return; }
+      var ins = BACKUP.inspectBackup(json).ok;
+      if (!ins.isBackup) { toast('الملف مش نسخة من البرنامج — الدفتر مالمسش', true); return; }
+      if (ins.problems && ins.problems.length) { toast('النسخة مرفوضة: ' + ins.problems[0], true); return; }
+      var t = ins.totals || {};
+      confirmBox('استرجاع نسخة تلقائية', 'هيتم استبدال بيانات شركة «' + (coName(coActive()) || '') + '» بالنسخة اللي وقت ' +
+        String(ins.createdAt || at).slice(0, 16).replace('T', ' ') + ' — ' + GM.fmt(ins.docCount || 0) + ' مستند، مبيعات ' +
+        GM.fmt(t.sales || 0) + '، خزائن ' + GM.fmt(t.cash || 0) + '. بصمة ' + (ins.hashShort || '') +
+        '. الشركات التانية ماتتأثرش، وفي نسخة رجوع بتتحفظ قبل الاستبدال.', 'استرجاع', function () {
+        var res = BACKUP.restoreBook(db, json, { by: (SESSION && (SESSION.name || SESSION.user)) || '' });
+        if (res.error) { toast(res.error, true); return; }
+        db = res.book;
+        db.meta = db.meta || {};
+        db.meta.company = coName(coActive()) || db.meta.company;
+        if (res.rollback && res.rollback.json) {
+          try {
+            localStorage.setItem('gm_rollback', JSON.stringify({ at: new Date().toISOString(), json: res.rollback.json,
+              hashShort: res.rollback.hashShort || '', docs: (res.rollback.counts || {}).docs || 0, kind: 'restore', note: 'قبل استرجاع نسخة تلقائية' }));
+          } catch (eR) { }
+        }
+        save(); render(); toast('تم الاسترجاع من نسخة ' + String(at).slice(0, 16).replace('T', ' '));
+      });
+    } catch (eAB) { toast('الاسترجاع ماقدرش يكمل', true); }
+  });
   function backupLine() {
     var b = backupLast();
     if (!b) return '<p class="muted">لسه مفيش نسخة اتنزلت من الجهاز ده. النسخة ملف واحد تقدر تحفظه في أي مكان وترجع بيه.</p>';
@@ -2496,6 +2630,7 @@ var GM_XLSX = (function () {
       '<label class="fld"><span>تاريخ بداية النظام</span><input id="startDate" type="date" value="' + db.meta.startDate + '"><button class="btn sm" id="saveStart">حفظ</button></label>' +
       '<label class="chk"><input type="checkbox" id="decSets"' + (GM.settingsOf(db).decSets ? ' checked' : '') + '><span>أعرض أرصدة الأطقم بأرقام عشرية (زي ٩.٥ طقم) بدل الأطقم الكاملة</span></label>' +
       '</div>' +
+      autoBackupCard() +
       payCard() +
       taxCard() +
       syncCard() +
@@ -4853,6 +4988,14 @@ var GM_XLSX = (function () {
     if (a === 'cloudRestore') {
       if (!isOwner()) return toast('الاسترجاع من السحابة للمالك بس — ده بيستبدل بيانات الشركة كلها', true);
       cloudRestore(($('#rcInput') || {}).value || ''); return;
+    }
+    if (a === 'autobkNow') {
+      if (!isOwner()) return toast('النسخ الاحتياطي للمالك بس', true);
+      var abk = AUTO_BK.take(true);
+      if (abk.error) return toast(abk.error, true);
+      if (abk.skip) return toast(abk.skip === 'same' ? 'الدفتر ماتغيرش من آخر نسخة — مفيش نسخة جديدة' : 'مفيش بيانات كفاية للنسخة', true);
+      render();
+      return toast('اتعملت نسخة تلقائية — ' + GM.fmt(abk.docs || 0) + ' مستند، بصمة ' + abk.hash);
     }
     if (a === 'backup') {
       if (!isOwner()) return toast('النسخ الاحتياطي والاسترجاع للمالك بس', true);

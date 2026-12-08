@@ -21,7 +21,9 @@ function book() {
   var s = SYNC.create({ storage: store(), transport: null, companyId: 'co1' });
   var rows = s.rowsOf(book()).gm_slices || {};
   var keys = Object.keys(rows).map(function (k) { return rows[k].slice; });
-  ['stocktakes', 'cheques', 'assets', 'stages'].forEach(function (sl) { ok(keys.indexOf(sl) >= 0, 'الشريحة ' + sl + ' بتطلع صف gm_slices', keys); });
+  ['stocktakes', 'assets', 'stages'].forEach(function (sl) { ok(keys.indexOf(sl) >= 0, 'الشريحة ' + sl + ' بتطلع صف gm_slices', keys); });
+  ok(keys.indexOf('cheques') < 0 && keys.indexOf('fastPartners') < 0 && keys.indexOf('fastMoves') < 0,
+    'الشرائح الميتة (شيكات/شركاء سريع) مابتترفعش', keys);
   ok(rows['stocktakes|st1'] && rows['stocktakes|st1'].data.no === 'ST-00001', 'بيانات الجرد كاملة في الصف');
 })();
 
@@ -42,7 +44,7 @@ function book() {
     ok(r.ok === true, 'الدفع رجع ok رغم فشل شريحة', r);
     var q = s.queue();
     var ids = q.map(function (c) { return c.id; });
-    ok(ids.indexOf('cheques|ch1') >= 0, 'الشيك اللي فشل فضل في الطابور', ids);
+    ok(ids.indexOf('cheques|ch1') >= 0, 'الشريحة اللي فشلت فضلت في الطابور', ids);
     ok(ids.indexOf('stocktakes|st1') < 0, 'الجرد اللي نجح خرج من الطابور', ids);
     ok(ids.indexOf('assets|as1') < 0 && ids.indexOf('stages|sg1') < 0, 'الأصول والمراحل خرجوا من الطابور', ids);
   });
@@ -52,20 +54,39 @@ function book() {
 (function () {
   var s = SYNC.create({ storage: store(), transport: null, companyId: 'co1' });
   var db2 = { whs: [], accounts: [], items: [], partners: [], docs: [], moves: [], expCats: [], partnerAccs: [],
-    stocktakes: [], cheques: [], assets: [], stages: [] };
+    stocktakes: [], assets: [], stages: [] };
   var rows = [];
-  [['stocktakes', 'st1', book().stocktakes[0]], ['cheques', 'ch1', book().cheques[0]],
+  [['stocktakes', 'st1', book().stocktakes[0]],
     ['assets', 'as1', book().assets[0]], ['stages', 'sg1', book().stages[0]]].forEach(function (x) {
     rows.push({ table: 'gm_slices', row: { slice: x[0], id: x[1], data: x[2] } });
   });
   var n = s.applyRows(db2, rows, {});
-  ok(n === 4, 'أربع شرائح اتطبقت على الجهاز التاني', n);
+  ok(n === 3, 'تلات شرائح اتطبقت على الجهاز التاني', n);
   ok(db2.stocktakes[0] && db2.stocktakes[0].no === 'ST-00001', 'الجرد وصل', db2.stocktakes);
-  ok(db2.cheques[0] && db2.cheques[0].number === '123', 'الشيك وصل', db2.cheques);
   ok(db2.assets[0] && db2.stages[0], 'الأصول والمراحل وصلوا');
   /* شريحة مش في القايمة مابتتطبقش */
   var n2 = s.applyRows(db2, [{ table: 'gm_slices', row: { slice: 'settings', id: 'x', data: { id: 'x' } } }], {});
   ok(n2 === 0 && !db2.settings, 'شريحة غريبة مابتتطبقش');
+})();
+
+/* 4) السحب: جدول واقع مايوقفش الباقي */
+(function () {
+  var calls = 0;
+  var transport = {
+    push: function () { return Promise.resolve({ ok: true }); },
+    pull: function () {
+      calls++;
+      return Promise.resolve({ ok: true, rev: 2, failed: { gm_slices: 'supabase 404: table missing' },
+        rows: [{ table: 'items', row: { id: 'i1', name: 'لوح', unit: 'قطعة', price: 50 } }] });
+    }
+  };
+  var s = SYNC.create({ storage: store(), transport: transport, companyId: 'co1' });
+  var db2 = { whs: [], accounts: [], items: [], partners: [], docs: [], moves: [], expCats: [], partnerAccs: [], stocktakes: [], assets: [], stages: [] };
+  return s.pull(db2).then(function (r) {
+    ok(r.ok === true && calls === 1, 'السحب رجع ok رغم فشل جدول', r);
+    ok(r.applied === 1 && db2.items.length === 1, 'الصفوف اللي نزلت اتطبقت', db2.items.length);
+    ok(r.failed && r.failed.gm_slices, 'الجدول الفاشل متسجل باسمه', r.failed);
+  });
 })();
 
 console.log((fail ? '✗ ' : '✓ ') + pass + ' نجح، ' + fail + ' فشل');

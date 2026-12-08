@@ -20,7 +20,10 @@
     /* الشرائح اللي بتتزامن من خلال جدول واحد عام (gm_slices).
        القايمة صريحة بالقصد: أي شريحة مش مكتوبة هنا مابتترفعش ولا بتتنزل —
        عشان settings و users و roles و meta وسجل الفحص حاجات خاصة بالجهاز وماب تطلعش للسحابة. */
-    var SLICES = ['cheques', 'stocktakes', 'fastPartners', 'fastDeals', 'fastMoves', 'stages', 'assets'];
+    /* الجرد بيتخزن في db.stocktakes (app.js: adoptStockBook) — لازم يفضل هنا.
+       الشيكات وfastPartners/fastDeals/fastMoves موديولات محدش بينادي عليها من الواجهة،
+       فمفيش داعي نرفع شرائح فاضية باسمها. */
+    var SLICES = ['stocktakes', 'stages', 'assets'];
 
     function rowsOf(db) {
       var out = {};
@@ -156,7 +159,7 @@
         var applied = applyRows(db, res.rows || [], opts2);
         if (res.rev) setRev(Math.max(since, Number(res.rev) || 0));
         write(S, rowsOf(db));
-        return { ok: true, applied: applied, rev: lastRev() };
+        return { ok: true, applied: applied, rev: lastRev(), failed: res.failed || {} };
       }, function () { return { ok: false, offline: true, applied: 0 }; });
     }
 
@@ -489,6 +492,7 @@
       },
       pull: function (companyId, since) {
         var tables = ['warehouses','accounts','items','partners','expense_categories','partner_accounts','documents','document_lines','doc_payments','stock_moves','gm_slices'];
+        var failed = {};
         return tables.reduce(function (chain, table) {
           return chain.then(function (acc) {
             function read(withRev) {
@@ -504,13 +508,22 @@
                 return acc;
               });
             }
-            /* لو الجدول لسه من غير عمود rev (نسخة مخطط أقدم) بنقراه كله ونعتمد على الـid */
+            /* لو الجدول لسه من غير عمود rev (نسخة مخطط أقدم) بنقراه كله ونعتمد على الـid.
+               ولو القراءة التانية فشلت كمان (الجدول نفسه مش موجود): بنسجل الجدول ده كفاشل
+               وبنسيبه فاضي — باقي الجداول بتنزل عادي. عطل جدول واحد مايوقفش السحب كله. */
             return read(true).catch(function (e) {
-              if (/42703|does not exist/.test(String(e && e.message))) { noRev[table] = true; return read(false); }
-              return Promise.reject(e);
+              if (/42703|does not exist|PGRST205/i.test(String(e && e.message))) {
+                noRev[table] = true;
+                return read(false).catch(function (e2) {
+                  failed[table] = String((e2 && e2.message) || e2);
+                  return acc;
+                });
+              }
+              failed[table] = String((e && e.message) || e);
+              return acc;
             });
           });
-        }, Promise.resolve({ rows: [], rev: Number(since || 0) })).then(function (acc) { return { ok: true, rows: acc.rows, rev: acc.rev }; });
+        }, Promise.resolve({ rows: [], rev: Number(since || 0) })).then(function (acc) { return { ok: true, rows: acc.rows, rev: acc.rev, failed: failed }; });
       }
     };
   }
