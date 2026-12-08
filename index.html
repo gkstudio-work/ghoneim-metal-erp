@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='077da8f';</script>
+<script>window.GM_BUILD='4ad50bf';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -14954,6 +14954,8 @@ var GM_XLSX = (function () {
       '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
       '<button type="button" class="btn sm primary" id="frmNearUse">أيوه، اختار «' + esc(near.name) + '»</button>' +
       '<button type="button" class="btn sm ghost" id="frmNearNew">لأ، اعمل جديد «' + esc(nm) + '»</button></div></div>';
+    /* السؤال بيتحط آخر الفورم — لازم يتشال قدام عين اللي بيدوس «تسجيل» مش يفضل تحت */
+    try { box.scrollIntoView({ block: 'nearest' }); } catch (e) { }
     $('#frmNearUse').onclick = function () {
       var sel = $('#frm [name="partnerId"]'); if (sel) sel.value = near.id;
       var t = $('#frm [name="partnerNew"]'); if (t) t.value = '';
