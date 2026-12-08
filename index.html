@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script>window.GM_BUILD='681d79d';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -753,6 +754,48 @@ var GM = (function () {
       out.total = r2(pf.profit);
       out.screen = r2(coProfit(db).profit);
       out.note = 'الإيراد − التكلفة − المصروفات = الربح. الأرقام دي نفس اللي في شاشة الأرباح.';
+      return out;
+    }
+    if (what === 'avgcost') {
+      var ia = (db.items || []).filter(function (x) { return x.id === id; })[0];
+      if (!ia) return { error: 'الصنف مش موجود' };
+      out.title = 'متوسط تكلفة ' + ia.name;
+      out.kind = 'avg';
+      var L = lots(db, id);
+      var qSum = L.reduce(function (s, l) { return s + (Number(l.qty) || 0); }, 0);
+      var valSum = L.reduce(function (s, l) { return s + (Number(l.qty) || 0) * (Number(l.cost) || 0); }, 0);
+      var lr = L.map(function (l) {
+        return row('', '', 'لوط باقي ' + fmt(l.qty) + ' × ' + fmt(l.cost), (Number(l.qty) || 0) * (Number(l.cost) || 0), '');
+      });
+      out.groups.push({ label: 'اللوطات الباقية — الرصيد ' + fmt(qSum), subtotal: r2(valSum), rows: lr });
+      var zero = L.filter(function (l) { return !(Number(l.cost) > 0) && Math.abs(Number(l.qty) || 0) > 1e-9; });
+      if (zero.length) {
+        out.groups.push({ label: 'لوطات بتكلفة صفر — بتنزّل المتوسط، محتاجة تصحيح',
+          subtotal: 0,
+          rows: zero.map(function (l) { return row('', '', 'لوط ' + fmt(l.qty) + ' بتكلفة ' + fmt(l.cost), 0, ''); }) });
+      }
+      out.total = r2(avgCost(db, id));
+      out.screen = r2(avgCost(db, id));
+      out.note = 'المتوسط = قيمة اللوطات الباقية (' + fmt(valSum) + ') ÷ الكمية الباقية (' + fmt(qSum) + '). لو فيه لوط بتكلفة صفر، المتوسط بيطلع أقل من الحقيقة.';
+      return out;
+    }
+    if (what === 'whvalue') {
+      var w = (db.whs || []).filter(function (x) { return x.id === id; })[0];
+      if (!w) return { error: 'المخزن مش موجود' };
+      out.title = 'قيمة مخزون ' + w.name;
+      var wr = [];
+      (db.items || []).forEach(function (it2) {
+        var L2 = whLots(db, it2.id, id);
+        var q2 = L2.reduce(function (s, l) { return s + (Number(l.qty) || 0); }, 0);
+        var v2 = L2.reduce(function (s, l) { return s + (Number(l.qty) || 0) * (Number(l.cost) || 0); }, 0);
+        if (Math.abs(q2) < 1e-9 && Math.abs(v2) < 1e-9) return;
+        wr.push(row('', '', it2.name + ' — ' + fmt(q2) + ' × متوسط ' + fmt(q2 ? v2 / q2 : 0), v2, ''));
+      });
+      wr.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
+      out.groups.push({ label: 'أصناف المخزن — كل صنف بلوطاته في المخزن ده', subtotal: sum(wr), rows: wr });
+      out.total = r2(whValue(db, id));
+      out.screen = r2(whValue(db, id));
+      out.note = 'القيمة من لوطات المخزن ده بس، بتكلفتها — مفيش متوسط شركة داخل فيها.';
       return out;
     }
     return { error: 'نوع التتبع مش معروف' };
@@ -1885,7 +1928,41 @@ var GM = (function () {
     return amount == null ? true : docTotal(d) === r2(amount);
   }
 
-  return { setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, trace: trace, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
+  /* الأسعار اللي كتبها البرنامج تلقائيًا (مُقدّرة) — محتاجة تأكيد المالك.
+     البند في المدقق بيفضل أحمر لحد ما المالك يأكدها بنفسه. */
+  function estPrices(db) {
+    var out = [];
+    (db.docs || []).forEach(function (d) {
+      if (!d || d.reversed) return;
+      (d.lines || []).forEach(function (l) {
+        if (l && l.priceEst) out.push({ kind: 'سعر مُقدّر', docId: d.id, no: d.no, amt: Number(l.price) || 0, filled: l.priceFilled || '' });
+      });
+    });
+    (db.moves || []).forEach(function (m) {
+      if (m && m.costEst) out.push({ kind: 'تكلفة مُقدّرة', docId: m.docId || '', no: m.docNo || '', amt: Number(m.cost) || 0, filled: m.costFilled || '' });
+    });
+    return out;
+  }
+  /* سطور بسعر صفر في مستند بيع نهائي — بتتحصّل من العميل، فممنوع تتسعّر تلقائيًا.
+     دي «محتاج تصحيح»: المالك هو اللي يكتب السعر الحقيقي. */
+  var SALE_KINDS = { invoice: 1, sale: 1, ret: 1 };
+  function zeroSaleLines(db) {
+    var out = [];
+    (db.docs || []).forEach(function (d) {
+      if (!d || d.reversed || !SALE_KINDS[d.kind]) return;
+      (d.lines || []).forEach(function (l, i) {
+        if (!l || !l.itemId) return;
+        if (Number(l.price) > 0) return;
+        if (!(Number(l.qty) > 0 || Number(l.pieces) > 0)) return;
+        var it = (db.items || []).filter(function (x) { return x && x.id === l.itemId; })[0] || {};
+        out.push({ docId: d.id, no: d.no, kind: d.kind, line: i, item: it.name || l.itemId, qty: Number(l.qty) || 0 });
+      });
+    });
+    return out;
+  }
+  function needsCorrection(d) { return !!(d && !d.reversed && SALE_KINDS[d.kind] && (d.lines || []).some(function (l) { return l && l.itemId && !(Number(l.price) > 0) && (Number(l.qty) > 0 || Number(l.pieces) > 0); })); }
+
+  return { estPrices: estPrices, zeroSaleLines: zeroSaleLines, needsCorrection: needsCorrection, setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, trace: trace, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
@@ -3559,7 +3636,7 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
       if (!fp.partner) need('partner', fp.error + (fp.suggestions && fp.suggestions.length ? ' — الموجودين: ' + fp.suggestions.join(' / ') : ' — اسم الطرف إيه؟'), fp.suggestions);
       else out.partnerId = fp.partner.id;
       var fw = pickWh(db, p.wh);
-      if (!fw.wh) need('wh', fw.error + (fw.suggestions && fw.suggestions.length ? ': ' + fw.suggestions.join(' / ') : ''), fw.suggestions);
+      if (!fw.wh) need('wh', fw.error + (fw.suggestions && fw.suggestions.length ? ' — ' + fw.suggestions.join(' / ') : ''), fw.suggestions);
       else out.whId = fw.wh.id;
       /* مينفعش نفترض إنه دفع كاش: كلمة «اشتريت» مش معناها إن الفلوس خرجت من الخزنة.
          الافتراضي آجل، وكاش بس لو الرسالة قالت كده صريح. */
@@ -3575,7 +3652,7 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
       if (!(amt > 0)) need('amount', 'المبلغ كام؟');
       else out.amount = amt;
       var fa = pickAccount(db, p.account);
-      if (!fa.acc) need('account', fa.error + (fa.suggestions && fa.suggestions.length ? ': ' + fa.suggestions.join(' / ') : ''), fa.suggestions);
+      if (!fa.acc) need('account', fa.error + (fa.suggestions && fa.suggestions.length ? ' — ' + fa.suggestions.join(' / ') : ''), fa.suggestions);
       else out.accountId = fa.acc.id;
       if (kind === 'collect' || kind === 'pay') {
         var fp2 = findPartner(db, p.partner, kind === 'collect' ? 'customer' : 'supplier');
@@ -7051,6 +7128,29 @@ if (typeof module !== 'undefined') module.exports = CLOUDBK;
         bad.length ? (bad.length + ' سطر دخل الدفتر بسعر صفر — بيخلي قيمة المخزون والأرباح غلط') : 'كل السطور والحركات ليها سعر', bad.slice(0, 20));
     })();
 
+    /* 9) مستند بيع بسعر صفر: بيتحصّل من العميل، فممنوع يتسعّر تلقائيًا.
+       البند بيفضل أحمر لحد ما المالك يكتب السعر الحقيقي. */
+    (function () {
+      var zs = (GM.zeroSaleLines ? GM.zeroSaleLines(db) : []);
+      var bad = zs.map(function (x) {
+        return { doc: x.no || '', note: 'سطر «' + x.item + '» بكمية ' + GM.fmt(x.qty) + ' سعره صفر — محتاج تصحيح من المالك' };
+      });
+      add('saleprice', 'مفيش مستند بيع بسعر صفر', bad.length === 0,
+        bad.length ? (bad.length + ' سطر في مستندات بيع سعره صفر — الرقم ده بيتحصّل من العميل ومحدش يقدر يخترعه') : 'كل سطور البيع مسعّرة', bad.slice(0, 20));
+    })();
+
+    /* 10) أسعار كتبها البرنامج تلقائيًا: بند أحمر لحد ما المالك يأكدها بنفسه */
+    (function () {
+      var est = (GM.estPrices ? GM.estPrices(db) : []);
+      var ack = Number((db.meta || {}).priceAckCount) || 0;
+      var openN = Math.max(0, est.length - ack);
+      var bad = est.slice(ack).slice(0, 20).map(function (x) {
+        return { doc: x.no || '', note: x.kind + ' ' + GM.fmt(x.amt) + ' — كتبها البرنامج ومحتاجة تأكيدك' };
+      });
+      add('priceest', 'الأسعار المُقدّرة اتأكدت من المالك', openN === 0,
+        openN ? (openN + ' سعر/تكلفة كتبها البرنامج تلقائيًا ولحد دلوقتي المالك ماأكدهاش') : (est.length ? 'كل الأسعار المُقدّرة اتأكدت' : 'مفيش أسعار مُقدّرة'), bad);
+    })();
+
     var failed = checks.filter(function (c) { return !c.ok; }).length;
     return { ranAt: new Date().toISOString(), checks: checks, failed: failed, total: checks.length };
   }
@@ -7956,7 +8056,13 @@ var GM_XLSX = (function () {
     function label(at) { return 'قبل الترحيل — ' + String(at || '').slice(0, 16).replace('T', ' '); }
     function get() { try { return JSON.parse(localStorage.getItem(k()) || 'null'); } catch (e) { return null; } }
     function drop() { try { localStorage.removeItem(k()); } catch (e) { } }
-    function save(book, keys) {
+    /* **الاسم savePack مش save** — كان اسمه save، وده كان بيخلي النداء جوه restore
+       يروح للدالة دي (بتاعت الموديول) بدل دالة الحفظ بتاعة البرنامج، فالكتابة على
+       الجهاز مكانت بتحصل والتوست كان بيقول «رجعت» وهو مارجعش. */
+    function savePack(book, keys) {
+      /* النسخة الأصلية مقدسة: لو فيه نسخة قبل الترحيل موجودة، مبنستبدلهاش */
+      var had = get();
+      if (had && had.book) return { ok: true, kept: true, at: had.at, label: had.label, docs: had.docs, keys: had.keys, bytes: had.bytes };
       if (typeof BACKUP === 'undefined' || !BACKUP || !BACKUP.exportBook) return { error: 'موديول النسخ مش محمّل' };
       var ex = null;
       try { ex = BACKUP.exportBook(book, { label: 'قبل الترحيل', by: (SESSION && (SESSION.name || SESSION.user)) || '' }); } catch (e0) { return { error: 'التصدير ماقدرش يكمل' }; }
@@ -8006,8 +8112,21 @@ var GM_XLSX = (function () {
         }
         /* مفاتيح الموظف ترجع مكانها زي ما كانت — مفيش شغل بيضيع */
         Object.keys(p.np || {}).forEach(function (key) { try { localStorage.setItem(key, p.np[key]); } catch (e) { } });
-        save(); render();
-        toast('رجعت لحالة ما قبل الترحيل');
+        /* الحفظ: نتحقق إن الكتابة حصلت فعلًا قبل أي رسالة نجاح */
+        var restoredDocs = (db.docs || []).length;
+        var wrote = false;
+        try { wrote = !!writeBook(coActive(), db); } catch (eW) { wrote = false; }
+        if (!wrote) { toast('الرجوع ماحصلش — الدفتر ماتحفظش على الجهاز. ابعتلي صورة الرسالة دي وأنا أظبطها', true); return; }
+        /* الترحيل مايرجعش يشتغل لوحده بعد الرجوع — الرجوع لازم يفضل رجوع */
+        try { localStorage.setItem('gm_np_hold:' + coActive(), new Date().toISOString()); } catch (eH) { }
+        try { save(); } catch (eS) { }
+        /* تأكيد بالقراءة من التخزين نفسه: مفيش «تم» من غير دليل */
+        var back = null;
+        try { back = JSON.parse(localStorage.getItem(bookKey(coActive())) || 'null'); } catch (eB) { }
+        var backDocs = back ? (back.docs || []).length : -1;
+        render();
+        if (backDocs !== restoredDocs) { toast('الرجوع ماحصلش — الدفتر اللي على الجهاز مش نسخة الرجوع. ابعتلي صورة الرسالة دي وأنا أظبطها', true); return; }
+        toast('رجعت لحالة ما قبل الترحيل (' + GM.fmt(restoredDocs) + ' مستند) — وشغل الموظف القديم رجع مكانه');
       });
     }
     function card() {
@@ -8025,7 +8144,7 @@ var GM_XLSX = (function () {
         '<button class="btn" data-act="premigBack">رجوع لما قبل الترحيل</button>' +
         '<button class="btn ghost" data-act="premigDel">مسح النسخة</button></div></div></div>';
     }
-    return { save: save, get: get, drop: drop, download: download, restore: restore, card: card, label: label };
+    return { savePack: savePack, get: get, drop: drop, download: download, restore: restore, card: card, label: label };
   })();
   coEnsure();
   var db = load();
@@ -8033,8 +8152,9 @@ var GM_XLSX = (function () {
   var NP_MOVED = 0;
   try { NP_MOVED = npMigrate(db); } catch (eNP) { NP_MOVED = 0; try { localStorage.setItem('gm_np_err', String((eNP && eNP.message) || eNP)); } catch (eNPE) { } }
   /* بعد الترحيل: أي سطر/حركة دخلت بسعر صفر وصنفه له تكلفة معروفة بيتظبط على طول */
+  /* **مفيش أي تصحيح تلقائي عند فتح الصفحة.** البرنامج مابيغيّرش رقم في دفتر حد من
+     غير علمه. اللي محتاج تصحيح بيتعلّم عليه وبيظهر للمالك في «محتاج تصحيح» وفي المدقق. */
   var ZERO_FIXED = 0;
-  try { ZERO_FIXED = zeroFix(db); } catch (eZF) { ZERO_FIXED = 0; }
 
   function load() {
     try {
@@ -8097,7 +8217,8 @@ var GM_XLSX = (function () {
     if (!u) return false;
     var key = roleKeyOf(u);
     var cfg = (db && db.rolesCfg) ? db.rolesCfg[key] : null;
-    return cfg ? !!cfg.noPrices : (key === 'dataentry');
+    if (cfg && typeof cfg.noPrices === 'boolean') return cfg.noPrices;
+    return roleDefaultNoPrices(key);
   }
   /* ترحيل نسخ «من غير أسعار» القديمة (‎:np:‎) لدفتر الشركة الواحد.
      الدفتر بقى واحد لكل المستخدمين، والأسعار بتتخفي بالعرض بس. الدالة دي بتضم أي
@@ -8117,35 +8238,12 @@ var GM_XLSX = (function () {
     var it = (b.items || []).filter(function (x) { return x && x.id === itemId; })[0] || {};
     return Number(it.buy || it.cost || it.price) || 0;
   }
-  /* تصحيح أي حركة/سطر دخل الدفتر بسعر صفر وصنفه له تكلفة معروفة.
-     بيشتغل عند الفتح: الحركات اللي دخلت بصفر (من ترحيل قديم أو نسخة منزوعة) بتتظبط،
-     وأي حاجة مفيش لها تكلفة معروفة بتفضل ظاهرة في بند الفحص «مستند مرحّل بسعر صفر». */
-  function zeroFix(book) {
-    var b = book || db, n = 0;
+  /* عدّاد «محتاج تصحيح» — قراءة بس، مفيش أي كتابة ولا تعديل على الدفتر.
+     مستند بيع بسعر صفر بيتعلّم عليه، وسعره بيفضل صفر لحد ما المالك يكتبه. */
+  function markNeedsCorrection(book) {
+    var b = book || db;
     if (!b || !b.v) return 0;
-    (b.moves || []).forEach(function (m) {
-      if (!m || Number(m.cost) > 0) return;
-      var q = Number(m.qty) || 0;
-      if (!q) return;
-      var c = knownCost(b, m.itemId);
-      if (c > 0) { m.cost = c; m.costFilled = 'تصحيح تلقائي'; m.costEst = true; n++; }
-    });
-    var PRICED = { invoice: 1, purchase: 1, grn: 1, ret: 1 };
-    (b.docs || []).forEach(function (d) {
-      if (!d || d.reversed || !PRICED[d.kind]) return;
-      var pk = (d.kind === 'purchase' || d.kind === 'grn') ? 'purchase' : 'sale';
-      (d.lines || []).forEach(function (l) {
-        if (!l || Number(l.price) > 0 || !l.itemId) return;
-        var pr = 0;
-        try { pr = Number(GM.priceFor(b, l.itemId, '', pk)) || 0; } catch (eP) { pr = 0; }
-        if (pr > 0) { l.price = pr; l.priceFilled = 'تصحيح تلقائي'; l.priceEst = true; n++; }
-      });
-    });
-    if (n) {
-      try { GM.log(b, 'تصحيح أسعار صفر', n + ' سطر/حركة اتظبط سعرها من سعر الصنف'); } catch (eL) { }
-      try { writeBook(coActive(), b); } catch (eW) { }
-    }
-    return n;
+    try { return (GM.zeroSaleLines ? GM.zeroSaleLines(b) : []).length; } catch (e) { return 0; }
   }
   /* نسخ الموظفين اللي لسه بره دفتر الشركة — بيقراها الفحص كبند أحمر */
   function npLeftovers() {
@@ -8171,12 +8269,14 @@ var GM_XLSX = (function () {
   }
   function npMigrate(book) {
     if (!book || !book.v) return 0;
+    /* بعد «رجوع لما قبل الترحيل» الترحيل مايرجعش لوحده — المالك هو اللي يشغّله */
+    try { if (localStorage.getItem('gm_np_hold:' + coActive())) return 0; } catch (eHd) { }
     var pref = baseKey() + ':np:', keys = [];
     try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(pref) === 0) keys.push(k); } } catch (e) { return 0; }
     if (!keys.length) return 0;
     /* ** نسخة الأمان أولاً ** — قبل أي قراءة أو تعديل أو مسح.
        لو النسخة ماتحفظتش، الترحيل مايتنفذش ومفيش مفتاح بيتلمس. */
-    var safe = NPBK.save(book, keys);
+    var safe = NPBK.savePack(book, keys);
     if (!safe.ok) {
       try { GM.log(book, 'ترحيل اتوقف', 'مفيش نسخة أمان: ' + (safe.error || '')); } catch (eS) { }
       /* علامة ثابتة على الجهاز: التحذير مايفضلش معلّق على توست ممكن يعدّي */
@@ -8187,7 +8287,7 @@ var GM_XLSX = (function () {
     var LIST = ['items', 'partners', 'accounts', 'whs', 'expCats', 'consumables', 'cheques', 'stocktakes',
       'assets', 'stages', 'partnerAccs', 'fastPartners', 'fastDeals', 'fastMoves'];
     function has(arr, id) { return (arr || []).some(function (x) { return x && x.id === id; }); }
-    var movedDocs = 0, movedMoves = 0, movedRows = 0, whoAr = '', fixes = [], estList = [], costFilled = 0, priceFilled = 0;
+    var movedDocs = 0, movedMoves = 0, movedRows = 0, whoAr = '', fixes = [], estList = [], costFilled = 0, priceFilled = 0, autoLog = [];
     keys.forEach(function (k) {
       /* اسم الموظف من آخر المفتاح (معرّف المستخدم) */
       try {
@@ -8228,21 +8328,31 @@ var GM_XLSX = (function () {
         if (!d || !d.id || has(book.docs, d.id)) return;
         /* سطور المستند كانت بأسعار صفر: بناخد سعر الصنف الحالي (بيع/شراء)،
            وأي مبلغ دفع كان مصفّر بيتحول لبند محتاج تصحيح — ممنوع نخترع فلوس. */
-        var PRICED = { invoice: 1, purchase: 1, grn: 1, ret: 1 };
-        if (PRICED[d.kind]) {
-          (d.lines || []).forEach(function (l) {
+        /* **ممنوع تسعير مستند بيع.** الفاتورة وأمر البيع والمرتجع أرقامهم بتتحصّل من
+           العميل، وسعر القايمة مش سعر الصفقة. سطر سعره صفر بيفضل صفر وبيتحول
+           «محتاج تصحيح» — المالك هو اللي يكتب السعر الحقيقي.
+           التسعير التلقائي مسموح على جانب الشراء بس (تكلفة داخلة للمخزون). */
+        var COST_SIDE = { purchase: 1, grn: 1 };
+        if (COST_SIDE[d.kind]) {
+          (d.lines || []).forEach(function (l, li) {
             if (!l || Number(l.price) > 0 || !l.itemId) return;
-            var pk = (d.kind === 'purchase' || d.kind === 'grn') ? 'purchase' : 'sale';
             var pr = 0;
-            try { pr = Number(GM.priceFor(book, l.itemId, '', pk)) || 0; } catch (eP) { pr = 0; }
+            try { pr = Number(GM.priceFor(book, l.itemId, '', 'purchase')) || 0; } catch (eP) { pr = 0; }
+            var itName = ((book.items || []).filter(function (x) { return x.id === l.itemId; })[0] || {}).name || l.itemId;
             if (pr > 0) {
               l.price = pr; l.priceFilled = 'ترحيل'; l.priceEst = true; priceFilled++;
+              autoLog.push('مستند ' + (d.no || '') + ' — سطر «' + itName + '»: سعر الشراء من 0 لـ ' + GM.fmt(pr) + ' (مُقدّر من الصنف)');
               estList.push({ kind: 'سعر مُقدّر', id: d.id, no: d.no,
-                note: 'سطر «' + ((book.items || []).filter(function (x) { return x.id === l.itemId; })[0] || {}).name +
-                  '» اتسجل بسعر مُقدّر ' + GM.fmt(pr) + ' — راجع السعر الحقيقي' });
+                note: 'سطر «' + itName + '» اتسجل بسعر شراء مُقدّر ' + GM.fmt(pr) + ' — راجع سعر الشراء الحقيقي' });
             }
-            else fixes.push({ kind: 'سطر مستند', id: d.id, no: d.no, note: 'سعره صفر ومفيش سعر معروف للصنف' });
+            else fixes.push({ kind: 'سطر مستند', id: d.id, no: d.no, note: 'سعر الشراء صفر ومفيش سعر معروف للصنف — محتاج تصحيح' });
           });
+        }
+        if (GM.zeroSaleLines && GM.needsCorrection && GM.needsCorrection(d)) {
+          d.needsPrice = true;
+          var zs = GM.zeroSaleLines({ docs: [d], items: book.items || [] });
+          fixes.push({ kind: 'محتاج تصحيح', id: d.id, no: d.no,
+            note: 'مستند بيع فيه ' + zs.length + ' سطر بسعر صفر — السعر بيتحصّل من العميل فمحدش يكتبه غير المالك' });
         }
         (d.pay || []).forEach(function (py) {
           if (py && !(Number(py.amount) > 0) && !(Number(py.amount) < 0)) fixes.push({ kind: 'دفعة', id: d.id, no: d.no, note: 'مبلغها صفر في نسخة الموظف' });
@@ -8267,6 +8377,14 @@ var GM_XLSX = (function () {
     keys.forEach(function (k) { try { localStorage.removeItem(k); } catch (e) { } });
     try { localStorage.removeItem('gm_np_block:' + coActive()); } catch (eB2) { }
     try { GM.log(book, 'ترحيل نسخة المخزن', movedDocs + ' مستند و' + movedMoves + ' حركة اتضمّوا لدفتر الشركة'); } catch (e) { }
+    /* كل رقم كتبه البرنامج بيتسجل بالاسم والمستند والرقم القديم والجديد */
+    if (autoLog.length) {
+      try {
+        GM.log(book, 'تعديل تلقائي من البرنامج (ترحيل)',
+          'البرنامج (ترحيل تلقائي) عدّل ' + autoLog.length + ' سطر: ' + autoLog.slice(0, 15).join(' · ') +
+          (autoLog.length > 15 ? ' … و' + (autoLog.length - 15) + ' كمان' : ''));
+      } catch (eAL) { }
+    }
     setTimeout(function () {
       toast('اتنقل ' + movedDocs + ' مستند و' + movedMoves + ' حركة من شغل ' + (whoAr || 'الموظف') + ' لدفتر الشركة' +
         ((costFilled + priceFilled) ? ' — و' + (costFilled + priceFilled) + ' سعر مُقدّر راجعهم' : '') +
@@ -8578,6 +8696,7 @@ var GM_XLSX = (function () {
     if (b.note === 'مستند مفيهوش أي حركة مخزون') return 'المستند ' + (b.doc || '') + ': مفيهوش أي حركة مخزون';
     /* ملاحظة جاهزة على مستند (زي البند السادس): بتتعرض زي ما هي، مش «الحركة undefined» */
     if (b.doc && b.note) return 'المستند ' + b.doc + ' — ' + b.note;
+    if (b.note) return (b.doc ? 'المستند ' + b.doc + ' — ' : '') + b.note;
     if (b.doc) return 'المستند ' + b.doc + (b.item ? ' · ' + b.item : '') + ' · الحركة ' + GM.fmt(b.moves) + ' والسطور ' + (typeof b.lines === 'number' ? GM.fmt(b.lines) : b.lines);
     if (b.partner) return b.partner + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
     if (b.account) return b.account + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
@@ -9192,9 +9311,39 @@ var GM_XLSX = (function () {
     try { stuckN = (SYNCX && SYNCX.stuckList) ? SYNCX.stuckList().length : 0; } catch (eSt) { stuckN = 0; }
     var npBlock = null;
     try { npBlock = JSON.parse(localStorage.getItem('gm_np_block:' + coActive()) || 'null'); } catch (eNB) { npBlock = null; }
+    /* فصل النوعين: رقم اتظبط ومحتاج مراجعة، وغير اللي مفيش له رقم خالص ومحتاج تصحيح.
+       خلطهم في رقم واحد كان بيقول «محتاج تصحيح» على شغل اتظبط فعلاً. */
+    var npEst = npFix.filter(function (x) { return x.kind === 'سعر مُقدّر'; });
+    var npMiss = npFix.filter(function (x) { return x.kind !== 'سعر مُقدّر'; });
     return (npBlock ? '<div class="warnbar" style="margin:0 0 10px">الترحيل ماتنفذش لأن مفيش نسخة أمان اتحفظت على الجهاز. <b>شغل الموظف لسه مكانه ومفيش أي حاجة اتغيرت.</b> ابعتلي صورة الرسالة دي وأنا أظبطها.</div>' : '') +
-      (npFix.length ? '<div class="warnbar" style="margin:0 0 10px">' + GM.fmt(npFix.length) + ' سطر اتنقل من شغل موظف ومحتاج تصحيح: ' +
-        npFix.slice(0, 3).map(function (x) { return esc((x.no || x.kind || '') + ' — ' + (x.note || '')); }).join(' · ') +
+      (npEst.length ? '<div class="warnbar" style="margin:0 0 10px">' + GM.fmt(npEst.length) + ' سعر مُقدّر محتاج مراجعة — الرقم موجود والدفتر متماسك، بس راجع سعر الشراء الحقيقي: ' +
+        npEst.slice(0, 3).map(function (x) { return esc((x.no || x.kind || '') + ' — ' + (x.note || '')); }).join(' · ') +
+        ' — راجعهم من المستندات.</div>' : '') +
+      (function () {
+        var hold = null;
+        try { hold = localStorage.getItem('gm_np_hold:' + coActive()); } catch (eH2) { hold = null; }
+        if (!hold) return '';
+        return '<div class="warnbar" style="margin:0 0 10px">الترحيل متوقف بعد «الرجوع لما قبل الترحيل» (' + esc(String(hold).slice(0, 16).replace('T', ' ')) +
+          '). شغل الموظف القديم رجع مكانه ومش هيتنقل لوحده. لو عايز تنقله تاني اضغط الزر.</div>' +
+          '<div class="qa wrap" style="padding:0 0 10px"><button class="btn" data-act="npRunAgain">شغّل الترحيل تاني</button></div>';
+      })() +
+      (function () {
+        /* الأسعار اللي كتبها البرنامج: المالك هو اللي يأكدها، والبند يفضل أحمر لحد ما يأكد */
+        var est = (GM.estPrices ? GM.estPrices(db) : []);
+        var ack = Number((db.meta || {}).priceAckCount) || 0;
+        var openN = Math.max(0, est.length - ack);
+        if (!est.length) return '';
+        return '<div class="card"><div class="card-h"><h3>الأسعار المُقدّرة</h3>' +
+          (openN ? '<span class="pill rev">' + GM.fmt(openN) + ' محتاج تأكيد</span>' : '<span class="pill ok">كلها متأكدة</span>') + '</div>' +
+          '<div style="padding:0 16px 14px"><p class="muted" style="line-height:1.9">' +
+          'الأسعار دي كتبها البرنامج لوحده وقت الترحيل، عشان مايفضلش المخزون بتكلفة صفر. ' +
+          'الرقم مُقدّر — مش بالضرورة سعر الشراء الحقيقي. راجعها من المستندات، وبعد ما تتأكد اضغط «أكّدت».' +
+          '</p>' +
+          (openN ? '<div class="qa wrap"><button class="btn primary" data-act="ackPriceEst">أكّدت ' + GM.fmt(openN) + ' سعر مُقدّر</button></div>' : '') +
+          '</div></div>';
+      })() +
+      (npMiss.length ? '<div class="warnbar" style="margin:0 0 10px">' + GM.fmt(npMiss.length) + ' سطر اتنقل من شغل موظف ومفيش له تكلفة معروفة خالص — محتاج تصحيح: ' +
+        npMiss.slice(0, 3).map(function (x) { return esc((x.no || x.kind || '') + ' — ' + (x.note || '')); }).join(' · ') +
         ' — راجعهم من المستندات.</div>' : '') +
       (stuckN ? '<div class="warnbar" style="margin:0 0 10px">فيه ' + GM.fmt(stuckN) + ' تعديل مش قادر يطلع للسحابة ومحتاج تصحيح. التعديلات محفوظة على الجهاز ومش هتضيع — ابعتلي صورة الرسالة دي وأنا أظبطها.</div>' : '') +
       '<div class="card"><div class="card-h"><h3>النسخة اليومية والاسترجاع</h3>' +
@@ -9310,7 +9459,7 @@ var GM_XLSX = (function () {
     var t;
     try { t = GM.trace(db, what, id); } catch (e) { return toast('مش قادر أطلع مصدر الرقم ده', true); }
     if (!t || t.error) return toast((t && t.error) || 'مش قادر أطلع مصدر الرقم ده', true);
-    var body = '<div style="padding:4px 2px 10px"><div class="muted">المجموع من المستندات: <b>' + GM.fmt(t.total) + '</b>' +
+    var body = '<div style="padding:4px 2px 10px"><div class="muted">' + (t.kind === 'avg' ? 'المتوسط: ' : 'المجموع من المستندات: ') + '<b>' + GM.fmt(t.total) + '</b>' +
       (t.screen != null && Math.abs(Number(t.screen) - Number(t.total)) < 0.005 ? ' — مطابق للشاشة' : (t.screen != null ? ' — الشاشة بتقول ' + GM.fmt(t.screen) : '')) + '</div></div>' +
       (t.groups || []).map(function (g) {
         var rows = (g.rows || []);
@@ -10056,21 +10205,24 @@ var GM_XLSX = (function () {
   };
   function docList(kind, title, actionsFn, newLink) {
     var docs = db.docs.filter(function (d) { return d.kind === kind; }).slice().reverse();
+    /* عمود الفلوس بيتشال خالص لدور «من غير أسعار» — مش بيتطبع مخفي، مفيش عمود */
+    var hpL = hidePrices();
     return '<div class="page-head"><div><h1>' + title + '</h1><p class="muted">' + docs.length + ' مستند</p></div><div class="qa">' + (newLink && permCan('add', kind) ? '<button class="btn primary" data-go="' + newLink + '">+ جديد</button>' : '') + '</div></div>' +
-      '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>' + (kind === 'purchase' ? 'المورد' : 'العميل') + '</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+      '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>' + (kind === 'purchase' ? 'المورد' : 'العميل') + '</th>' + (hpL ? '' : '<th>الإجمالي</th>') + '<th>الحالة</th><th></th></tr></thead><tbody>' +
         docs.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td class="date">' + dmy(d.date) + '</td><td>' + esc(partner(d.partnerId).name) + '</td><td><b>' + money2(GM.docTotal(d)) + '</b></td><td>' + statusLabel(d) + '</td>' +
+          return '<tr><td class="mono">' + esc(d.no) + '</td><td class="date">' + dmy(d.date) + '</td><td>' + esc(partner(d.partnerId).name) + '</td>' + (hpL ? '' : '<td><b>' + money2(GM.docTotal(d)) + '</b></td>') + '<td>' + statusLabel(d) + '</td>' +
             '<td class="row-act"><button class="btn sm primary only-mobile" data-view="' + d.id + '">إجراءات</button><span class="desk-only">' +
               '<button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
               '<button class="btn sm ghost" data-print="' + d.id + '">طباعة</button>' +
-              (docEditable(d) ? '<button class="btn sm ghost" data-edit-doc="' + d.id + '">تعديل</button><button class="btn sm ghost" data-del-doc="' + d.id + '">حذف</button>' : '') +
+              (docEditable(d) && permCan('edit', kind) ? '<button class="btn sm ghost" data-edit-doc="' + d.id + '">تعديل</button>' : '') +
+              (docEditable(d) && permCan('delete', kind) ? '<button class="btn sm ghost" data-del-doc="' + d.id + '">حذف</button>' : '') +
               (d.reversed ? '' : actionsFn(d)) + '</span></td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش مستندات.</p>') + '</div>';
   }
   R.purchases = function () {
     return docList('purchase', 'أوامر الشراء', function (d) {
       if (d.status === 'open' || d.status === 'partial') return '<button class="btn sm" data-recv="' + d.id + '">' + (d.status === 'partial' ? 'استلام الباقي' : 'استلام') + '</button>';
-      return '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>';
+      return revBtn(d);
     }, '#/purchases/new');
   };
   R.sales = function () {
@@ -10078,7 +10230,7 @@ var GM_XLSX = (function () {
       var b = '';
       if (d.status !== 'invoiced') b += '<button class="btn sm" data-dlv="' + d.id + '">تسليم</button>';
       if (d.status !== 'invoiced') b += '<button class="btn sm ghost" data-inv="' + d.id + '">فاتورة</button>';
-      if (d.status === 'open') b += '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>';
+      if (d.status === 'open') b += revBtn(d);
       return b;
     }, '#/sales/new');
   };
@@ -10096,7 +10248,7 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>الحركات المالية</h3></div>' + (moves.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>النوع</th><th>التاريخ</th><th>الطرف</th><th>المبلغ</th><th></th></tr></thead><tbody>' +
         moves.map(function (d) {
           return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + KIND[d.kind].label + '</td><td>' + dmy(d.date) + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : (d.note || (d.kind === 'opening' ? 'رصيد افتتاحي' : '—'))) + '</td><td><b>' + GM.fmt(docAmount(d)) + '</b></td>' +
-            '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
+            '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : revBtn(d)) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش حركات.</p>') + '</div>';
   };
   R.docs = function () {
@@ -10104,10 +10256,10 @@ var GM_XLSX = (function () {
     return '<div class="page-head"><div><h1>كل المستندات</h1><p class="muted">' + docs.length + ' مستند</p></div></div>' +
       '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>النوع</th><th>التاريخ</th><th>الطرف</th><th>الإجمالي</th><th>الحالة</th><th></th></tr></thead><tbody>' +
         docs.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + dmy(d.date) + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</td><td>' + money2(docAmount(d)) + '</td><td>' + statusLabel(d) + (d.needsPrice ? ' <span class="pill rev">محتاج تسعير</span>' : '') + '</td><td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
+          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + dmy(d.date) + '</td><td>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</td><td>' + money2(docAmount(d)) + '</td><td>' + statusLabel(d) + ((d.needsPrice || (GM.needsCorrection && GM.needsCorrection(d))) ? ' <span class="pill rev">محتاج تصحيح</span>' : '') + '</td><td class="row-act"><button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
             '<button class="btn sm ghost" data-print="' + d.id + '">طباعة</button>' +
             (docEditable(d) ? '<button class="btn sm ghost" data-edit-doc="' + d.id + '">تعديل</button><button class="btn sm ghost" data-del-doc="' + d.id + '">حذف</button>' : '') +
-            (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
+            (d.reversed ? '<span class="pill rev">معكوس</span>' : revBtn(d)) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش مستندات.</p>') + '</div>';
   };
   /* ---------- حاسبة ربح الشريك ---------- */
@@ -10380,15 +10532,20 @@ var GM_XLSX = (function () {
       INBOX_ROWS = rows || [];
       if (!INBOX_ROWS.length) { box.innerHTML = '<p class="muted">مفيش حركات جديدة.</p>'; return; }
       box.innerHTML = INBOX_ROWS.map(function (r, i) {
+        /* الحالة بتتحسب من البيانات نفسها مش من عمود قديم على السيرفر:
+           لو البيانات كمّلت، الشارة تقول «جاهزة للتسجيل» مش «محتاج بيانات». */
         var d = GM_INBOX.describe(db, r.parsed || {});
-        var st = r.status === 'applied' ? 'ok' : (r.status === 'needs_info' ? 'warn' : '');
-        var label = r.status === 'applied' ? 'اتسجلت' : (r.status === 'needs_info' ? 'محتاج بيانات' : 'مستنية');
+        var st = r.status === 'applied' ? 'ok' : (d.ok ? 'ok' : 'warn');
+        var label = r.status === 'applied' ? 'اتسجلت' : (d.ok ? 'جاهزة للتسجيل' : 'محتاج بيانات');
         var line = r.status === 'applied'
           ? ('اتسجلت: ' + (r.document_no || ''))
-          : (d.ok ? d.text : ('محتاج بيانات — ' + (r.question || d.question || '')));
+          : (d.ok ? d.text : ('ناقص: ' + (d.question || r.question || '')));
+        var when = String(r.raw_at || r.created_at || '');
+        var whenAr = when ? (dmy(when.slice(0, 10)) + ' ' + when.slice(11, 16)) : '';
         return '<div class="card" style="margin:0 0 10px"><div style="padding:12px 16px">' +
           '<p><span class="pill ' + st + '">' + esc(label) + '</span> ' + esc(line) + '</p>' +
-          '<p class="muted" style="font-size:12px">الرسالة: ' + esc(String(r.raw_text || '').slice(0, 140)) + ' — من ' + esc(r.from_phone || '') + '</p>' +
+          '<p class="muted" style="font-size:12px">الرسالة: ' + esc(String(r.raw_text || '').slice(0, 140)) + ' — من <span dir="ltr">' + esc(r.from_phone || '') + '</span>' +
+          (whenAr ? ' — الساعة ' + esc(whenAr) : '') + '</p>' +
           '<div class="qa wrap">' +
           (r.status !== 'applied' ? '<button class="btn primary" data-inbox-go="' + i + '">سجّل</button>' : '') +
           (r.status === 'applied' && r.document_id ? '<button class="btn ghost" data-inbox-rev="' + i + '">رجّع</button>' : '') +
@@ -10653,6 +10810,9 @@ var GM_XLSX = (function () {
       /* الكارت القديم (قاعدة البيانات الأونلاين) مخفي: بقى ملخبط جنب الكارت الجديد، وطريقة قديمة اتستبدلت.
          بيتفتح بالكود gmcloud=1 لو احتجناه يوم من الأيام. */
       (location.search.indexOf('gmcloud=1') >= 0 ? cloudCard() : '') +
+      '<div class="card"><div class="card-h"><h3>إصدار البرنامج</h3></div><div style="padding:4px 16px 14px">' +
+        '<p class="muted" style="line-height:1.9">الإصدار اللي شغال عندك دلوقتي: <b dir="ltr" style="font-family:monospace">' + esc((typeof window !== 'undefined' && window.GM_BUILD) || 'غير معروف') + '</b>' +
+        '<br>لو حد قال إن حاجة مش شغالة، الرقم ده هو اللي بيقول إذا كان عنده آخر نسخة ولا نسخة قديمة محفوظة في المتصفح. لو مش آخر إصدار: افتح اللينك ومعاه <span dir="ltr" style="font-family:monospace">?gmclean=1</span> مرة واحدة.</p></div></div>' +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
       db.whs.map(function (w) {
         var v = GM.whValue(db, w.id);
@@ -10789,7 +10949,7 @@ var GM_XLSX = (function () {
         '<div class="tot">المبلغ: <b>' + money2(docAmount(d)) + '</b></div>' +
         (d.note ? '<p class="muted">' + esc(d.note) + '</p>' : '') +
         '<p class="muted">مستند افتتاحي — بيتعكس زي أي مستند، ومش بيتمسح.</p>';
-      openModal(d.no, obBody + srcP, '<button class="btn ghost" data-close>إغلاق</button>' + (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>'), true);
+      openModal(d.no, obBody + srcP, '<button class="btn ghost" data-close>إغلاق</button>' + revDocBtn(d), true);
       if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
       return;
     }
@@ -10808,7 +10968,7 @@ var GM_XLSX = (function () {
         '<table class="tbl"><thead><tr><th>الصنف</th><th>عدّ فعلي</th><th>رصيد قبل</th><th>الفرق</th><th>قيمة الفرق</th></tr></thead><tbody>' + stRows + '</tbody></table>' +
         '<div class="tot">قيمة الفروق: <b>' + (hpV ? '•••' : GM.money(Number(d.totalValue) || 0)) + '</b></div>' +
         '<p class="muted">الجرد بيتعكس زي أي مستند — مفيش مسح ومفيش تعديل على أرقام قديمة.</p>';
-      openModal(d.no, stBody + srcP, '<button class="btn ghost" data-close>إغلاق</button>' + (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>'), true);
+      openModal(d.no, stBody + srcP, '<button class="btn ghost" data-close>إغلاق</button>' + revDocBtn(d), true);
       if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
       return;
     }
@@ -10824,7 +10984,7 @@ var GM_XLSX = (function () {
         '<div class="tot">قيمة البضاعة المنقولة بتكلفتها: <b>' + (hpV ? '•••' : GM.money(tc)) + '</b></div>' +
         '<p class="muted">التحويل مابيغيّرش قيمة المخزون — البضاعة بتطلع بتكلفة لوطاتها وبتنزل بنفس التكلفة.</p>' +
         (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
-      openModal(d.no, tbody + srcP, '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' + (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>'), true);
+      openModal(d.no, tbody + srcP, '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' + revDocBtn(d), true);
       if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
       if ($('#dPrint')) $('#dPrint').onclick = function () { closeModal(); printDoc(d); };
       return;
@@ -10847,6 +11007,8 @@ var GM_XLSX = (function () {
         'الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
+    var corrP = (GM.needsCorrection && GM.needsCorrection(d))
+      ? '<div class="warnbar" style="margin:8px 0">المستند ده فيه سطر سعره صفر. سعره بيتحصّل من العميل، فالبرنامج مابيحسبهوش لوحده — اكتب السعر الحقيقي من «تعديل».</div>' : '';
     var ops = '';
     if (d.kind === 'quotation') {
       var qq = QUOTES.quoteById(db, d.id);
@@ -10872,14 +11034,17 @@ var GM_XLSX = (function () {
       bind('#qCanBtn', function () { qCancel(d.id); });
       return;
     }
-    if (d.kind === 'sale' && d.status !== 'invoiced' && !d.reversed) ops += '<button class="btn primary" id="dDlv">تسليم</button><button class="btn" id="dInv">فاتورة</button>';
-    if (d.kind === 'purchase' && d.status !== 'received' && !d.reversed) ops += '<button class="btn primary" id="dRcv">استلام البضاعة</button>';
-    if (d.kind === 'invoice' && !d.reversed) ops += '<button class="btn primary" id="dCol">تحصيل</button>';
+    if (d.kind === 'sale' && d.status !== 'invoiced' && !d.reversed) {
+      if (permCan('add', 'delivery')) ops += '<button class="btn primary" id="dDlv">تسليم</button>';
+      if (permCan('add', 'invoice')) ops += '<button class="btn" id="dInv">فاتورة</button>';
+    }
+    if (d.kind === 'purchase' && d.status !== 'received' && !d.reversed && permCan('add', 'grn')) ops += '<button class="btn primary" id="dRcv">استلام البضاعة</button>';
+    if (d.kind === 'invoice' && !d.reversed && permCan('add', 'receipt')) ops += '<button class="btn primary" id="dCol">تحصيل</button>';
     var foot = ops + '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="dPrint">طباعة</button>' +
       ((docEditable(d) && permCan('edit', d.kind)) ? '<button class="btn" id="dEdit">تعديل</button>' : '') +
       ((docEditable(d) && permCan('delete', d.kind)) ? '<button class="btn danger" id="dDel">حذف</button>' : '') +
-      (d.reversed ? '' : '<button class="btn danger" id="dRev">عكس المستند</button>');
-    openModal(d.no, body + srcP, foot, true);
+      revDocBtn(d);
+    openModal(d.no, corrP + body + srcP, foot, true);
     if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
     if ($('#dDlv')) $('#dDlv').onclick = function () { closeModal(); deliverDoc(id); };
     if ($('#dInv')) $('#dInv').onclick = function () { closeModal(); invoiceDoc(id); };
@@ -10902,8 +11067,8 @@ var GM_XLSX = (function () {
           return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + dmy(d.date) + '</td><td>' + esc(item(d.itemId).name) + '</td><td>' + GM.fmt(d.qty) + '</td>' +
             (hp ? '' : '<td>' + (Number(d.materials) ? GM.fmt(d.materials) : '—') + '</td>' +
             '<td><b>' + GM.fmt(GM.labourTotal(d)) + '</b></td><td>' + GM.fmt(GM.prTotal(d)) + '</td><td>' + (d.unitCost ? GM.fmt(d.unitCost) : '—') + '</td>') + '<td>' + statusLabel(d) + '</td>' +
-            '<td class="row-act"><span class="desk-only">' + (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm" data-prmat="' + d.id + '">مواد</button> <button class="btn sm" data-finish="' + d.id + '">إنهاء وإدخال للمخزن</button>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>')) + '</span>' +
-            (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm primary only-mobile" data-finish="' + d.id + '">إنهاء</button>' : '<button class="btn sm primary only-mobile" data-rev="' + d.id + '">عكس</button>')) + '</td></tr>';
+            '<td class="row-act"><span class="desk-only">' + (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm" data-prmat="' + d.id + '">مواد</button> <button class="btn sm" data-finish="' + d.id + '">إنهاء وإدخال للمخزن</button>' : revBtn(d))) + '</span>' +
+            (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm primary only-mobile" data-finish="' + d.id + '">إنهاء</button>' : revBtn(d, 'btn sm primary only-mobile'))) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش أوامر تشغيل.</p>') + '</div>';
   };
   function prForm() {
@@ -11199,7 +11364,7 @@ var GM_XLSX = (function () {
     var trs = db.docs.filter(function (d) { return d.kind === 'transfer'; }).slice().reverse();
     var sts = db.docs.filter(function (d) { return d.kind === 'stocktake'; }).slice().reverse();
     var dms = db.docs.filter(function (d) { return d.kind === 'damage'; }).slice().reverse();
-    function row(d, cols) { return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + dmy(d.date) + '</td>' + cols + '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost desk-only" data-rev="' + d.id + '">عكس</button><button class="btn sm primary only-mobile" data-rev="' + d.id + '">عكس</button>') + '</td></tr>'; }
+    function row(d, cols) { return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + dmy(d.date) + '</td>' + cols + '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : (revBtn(d, 'btn sm ghost desk-only') + revBtn(d, 'btn sm primary only-mobile'))) + '</td></tr>'; }
     return '<div class="page-head"><div><h1>عمليات المخزون</h1></div></div>' +
       '<div class="card"><div class="card-h"><h3>تحويل بين المخازن</h3></div><div class="qa" style="padding:12px 16px"><button class="btn primary sm" data-act="newTransfer">+ تحويل</button></div>' +
       (trs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>من</th><th>إلى</th><th></th></tr></thead><tbody>' +
@@ -11437,8 +11602,8 @@ var GM_XLSX = (function () {
     return '<div class="page-head"><div><h1>المرتجعات</h1></div><div class="qa"><button class="btn primary" data-act="newReturn">+ مرتجع</button></div></div>' +
       '<div class="card">' + (rs.length ? '<table class="tbl"><thead><tr><th>الرقم</th><th>التاريخ</th><th>النوع</th><th>الطرف</th><th>الإجمالي</th><th></th></tr></thead><tbody>' +
         rs.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + dmy(d.date) + '</td><td>' + (d.dir === 'in' ? 'مرتجع عميل' : 'مرتجع لمورد') + '</td><td>' + esc(partner(d.partnerId).name) + '</td><td>' + GM.fmt(GM.docTotal(d)) + '</td>' +
-            '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
+          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + dmy(d.date) + '</td><td>' + (d.dir === 'in' ? 'مرتجع عميل' : 'مرتجع لمورد') + '</td><td>' + esc(partner(d.partnerId).name) + '</td><td>' + money3(GM.docTotal(d)) + '</td>' +
+            '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : revBtn(d)) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش مرتجعات.</p>') + '</div>';
   };
 
@@ -11715,6 +11880,12 @@ var GM_XLSX = (function () {
     if (lvl(h) < (LVL_NEED[action] || 3)) return false;
     return !permOverDeny(action, kind);
   }
+  /* عكس المستند = صلاحية اعتماد على نوع المستند ده، مش على مستوى الشاشة */
+  function revBtn(d, cls) {
+    if (!permCan('approve', d.kind)) return '';
+    return '<button class="' + (cls || 'btn sm ghost') + '" data-rev="' + d.id + '" data-kind="' + d.kind + '">عكس</button>';
+  }
+  function revDocBtn(d) { return permCan('approve', d.kind) ? '<button class="btn danger" id="dRev">عكس المستند</button>' : ''; }
   /* الشاشة نفسها محكومة بالمستوى المحفوظ (lvl) — مفيش فلتر تاني فوقه */
   function permScreen() { return true; }
   function permDeadMsg() { return 'الصلاحيات مش محمّلة، أعد تحميل الصفحة'; }
@@ -11739,8 +11910,23 @@ var GM_XLSX = (function () {
   function canEdit(h) { return lvl(h || location.hash) >= 2; }
   function canFull(h) { return lvl(h || location.hash) >= 3; }
   function readOnly() { return !canEdit(); }
-  function hidePrices() { return !!roleCfg().noPrices; }
+  /* «من غير أسعار» بيتقرا من خريطة الدور المحفوظة. وخريطة قديمة مكتوب فيهاش العلم ده
+     أصلاً (اتعملت قبل ما الخيار يتولد) كانت بتتقري «مسموح بالأسعار» — يعني الصلاحية
+     بتتفتح لوحدها على شركة قديمة. الغياب بيرجع لافتراضي الدور، مش لفتح الأسعار. */
+  function roleDefaultNoPrices(key) {
+    var defs = makeDefaultRoles();
+    var c = defs[key] || (typeof PERM !== 'undefined' ? defs[PERM.canon(key)] : null);
+    return !!(c && c.noPrices);
+  }
+  function hidePrices() {
+    var c = roleCfg();
+    if (c && typeof c.noPrices === 'boolean') return c.noPrices;
+    return roleDefaultNoPrices(role());
+  }
+  /* مسار واحد للفلوس: أي رقم فلوس بيطلع من هنا. لو الدور من غير أسعار بترجّع ••• */
   function money2(n) { return hidePrices() ? '•••' : GM.money(n); }
+  /* نفس الحجب من غير «ج.م» — لخلايا الجداول اللي عمودها بيقول العملة */
+  function money3(n) { return hidePrices() ? '•••' : GM.fmt(n); }
   /* رصيد طرف لدور ممنوع من الأسعار: بيتخفي بالكامل. ممنوع يتحسب ويتطبع ٠ —
      لأن صفر معناها «الحساب مظبوط» وده رقم غلط بثقة. */
   /* التاريخ بيتخزن سنة-شهر-يوم (صح للترتيب والمقارنة) وبيتعرض يوم/شهر/سنة. */
@@ -12471,7 +12657,8 @@ var GM_XLSX = (function () {
         : (Math.abs(d) < 1e-9 ? '<span class="pill info">زي بعض</span>'
           : '<span class="pill ' + (d > 0 ? 'rev' : 'ok') + '">' + (d > 0 ? 'أعلى' : 'أقل') + ' ' + GM.fmt(Math.abs(d)) + '</span>');
       var mFifo = r.sell ? r.sell - r.fifo : 0, mMine = r.hasMine && r.sell ? r.sell - r.mine : 0;
-      return '<tr><td><b>' + esc(r.it.name) + '</b>' + (!r.isSet && r.it.unit ? ' <span class="muted">' + esc(r.it.unit) + '</span>' : '') + (r.isSet ? ' <span class="pill info">طقم</span>' : '') + '</td>' +
+      return '<tr><td><b>' + esc(r.it.name) + '</b>' + (!r.isSet && r.it.unit ? ' <span class="muted">' + esc(r.it.unit) + '</span>' : '') + (r.isSet ? ' <span class="pill info">طقم</span>' : '') +
+        '<div style="margin-top:5px"><button class="btn sm ghost" style="padding:2px 7px;font-size:10.5px" data-trace="avgcost" data-trace-id="' + r.it.id + '">منين؟</button></div></td>' +
         '<td class="m-hide">' + GM.fmt(r.q) + '</td>' +
         '<td>' + (r.q > 0 || r.fifo ? GM.fmt(r.fifo) : '—') + '</td>' +
         '<td>' + (r.hasMine ? GM.fmt(r.mine) : '<span class="muted">—</span>') + '</td>' +
@@ -12823,6 +13010,28 @@ var GM_XLSX = (function () {
       return;
     }
     var a = t.dataset.act;
+    if (a === 'npRunAgain') {
+      if (!isOwner()) { toast('الترحيل للمالك بس', true); return; }
+      confirmBox('تشغيل الترحيل تاني', 'هيتنقل شغل الموظف القديم لدفتر الشركة من جديد، وهتتعمل نسخة أمان قبلها لو مفيش نسخة موجودة.', 'شغّل', function () {
+        try { localStorage.removeItem('gm_np_hold:' + coActive()); } catch (eH3) { }
+        location.reload();
+      });
+      return;
+    }
+    if (a === 'ackPriceEst') {
+      var estN = (GM.estPrices ? GM.estPrices(db) : []).length;
+      if (!isOwner()) { toast('تأكيد الأسعار للمالك بس', true); return; }
+      confirmBox('تأكيد الأسعار المُقدّرة', 'هتتأكد إنك راجعت ' + GM.fmt(estN) + ' سعر/تكلفة كتبهم البرنامج. الأرقام نفسها مش هتتغير — البند الأحمر في الفحص هو اللي هيقفل.', 'أكّدت', function () {
+        db.meta = db.meta || {};
+        db.meta.priceAckCount = estN;
+        db.meta.priceAckAt = new Date().toISOString();
+        db.meta.priceAckBy = (SESSION && (SESSION.name || SESSION.user)) || '';
+        try { GM.log(db, 'تأكيد الأسعار المُقدّرة', 'المالك أكّد ' + estN + ' سعر/تكلفة كتبهم البرنامج تلقائيًا'); } catch (eA) { }
+        saveLocal(); render();
+        toast('اتأكد ' + GM.fmt(estN) + ' سعر مُقدّر');
+      });
+      return;
+    }
     if (a === 'newPR') prForm();
     if (a === 'newSet') { setForm(null); return; }
     if (a === 'newItem') { editItem(null, 'product'); return; }
@@ -13926,7 +14135,7 @@ var GM_XLSX = (function () {
         '<td class="row-act"><button class="btn sm primary only-mobile" data-view="' + d.id + '">إجراءات</button><span class="desk-only">' +
         '<button class="btn sm ghost" data-view="' + d.id + '">تفاصيل</button>' +
         '<button class="btn sm ghost" data-print="' + d.id + '">طباعة</button>' +
-        (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</span></td></tr>';
+        (d.reversed ? '<span class="pill rev">معكوس</span>' : revBtn(d)) + '</span></td></tr>';
     });
     return cardTable(H, rows, emptyMsg || 'مفيش مستندات.');
   }
@@ -14124,7 +14333,8 @@ var GM_XLSX = (function () {
       var v = GM.whValue(db, w.id);
       var lines = db.items.filter(function (i) { return GM.physical(db, i.id, w.id) !== 0; }).length;
       return '<tr><td><b>' + esc(w.name) + '</b><div class="muted" style="font-size:11px">' + esc(whKindName(w)) + '</div></td><td>' + lines + ' صنف</td><td>' + (hp ? '•••' : GM.fmt(v)) + '</td>' +
-        '<td class="row-act"><button class="btn sm ghost" data-wh-edit="' + w.id + '">تعديل</button></td></tr>';
+        '<td class="row-act">' + (hp ? '' : '<button class="btn sm ghost" data-trace="whvalue" data-trace-id="' + w.id + '">منين؟</button>') +
+          '<button class="btn sm ghost" data-wh-edit="' + w.id + '">تعديل</button></td></tr>';
     });
     var tot = db.whs.reduce(function (s, w) { return s + GM.whValue(db, w.id); }, 0);
     var oth = otherStockValue();
@@ -14395,7 +14605,7 @@ var GM_XLSX = (function () {
     var rows = docs.slice().reverse().map(function (d) {
       return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + dmy(d.date) + '</td>' +
         '<td>' + esc(d.partnerId ? pname(d.partnerId) : (d.note || (d.kind === 'opening' ? 'رصيد افتتاحي' : '—'))) + '</td><td><b>' + GM.fmt(docAmount(d)) + '</b></td>' +
-        '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : '<button class="btn sm ghost" data-rev="' + d.id + '">عكس</button>') + '</td></tr>';
+        '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : revBtn(d)) + '</td></tr>';
     });
     return pageHead('الحركات المالية', docs.length + ' حركة') +
       cardTable(['الرقم', 'النوع', 'التاريخ', 'الطرف', 'المبلغ', ''], rows, 'مفيش حركات مالية.');
