@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='6405b80';</script>
+<script>window.GM_BUILD='7a4c4c7';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -15949,7 +15949,10 @@ var GM_XLSX = (function () {
       if (p) { S.lines.push(['الطرف', p.name]); S.who = p.name; }
       if (d.note) S.lines.push(['البيان', d.note]);
     }
-    if (!S.lines.length) { S.who = 'بدون مصدر'; S.ok = false; } else S.ok = true;
+    S.ok = S.lines.length > 0;
+    /* إيراد من غير src (حصة شريك قديمة من rel9 وقبله): البيان مش مصدر — يتعلّم «بدون مصدر» زي أي حركة قديمة */
+    if (d.kind === 'income' && !(d.src && d.src.partnerName)) S.ok = false;
+    if (!S.ok) S.who = 'بدون مصدر';
     return S;
   }
   function moveModal(id) {

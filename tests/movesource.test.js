@@ -134,5 +134,26 @@ console.log('— مصدر كل حركة خزنة —');
   eq(val(s, 'الطرف'), 'عميل النور', 'الطرف');
 })();
 
+/* ١٠ — إيراد حصة شريك قديم (من rel9 وقبله): عنده بيان بس من غير src — يتعلّم «بدون مصدر» ومفيش مصدر مخترع */
+(function () {
+  var s = makeSource({ kind: 'income', no: 'IN-OLD9', source: 'partner', ref: 'PARTNER-SHARE',
+    note: 'حصة غنيم ميتل من صفقة الشريك — عمرو السيد', pay: [{ accountId: 'a1', amount: 5000 }] });
+  ok(!s.ok, 'حصة شريك قديمة من غير src مش مصدر');
+  eq(s.who, 'بدون مصدر', 'بيتعلّم بدون مصدر');
+  eq(val(s, 'الشريك'), null, 'مفيش شريك مخترع');
+  eq(val(s, 'النسبة'), null, 'مفيش نسبة مخترعة');
+})();
+
+/* ١١ — حصة شريك جديدة فيها src: المصدر كامل زي ما هو */
+(function () {
+  var s = makeSource({ kind: 'income', no: 'IN-1', ref: 'PARTNER-SHARE',
+    src: { partnerName: 'عمرو السيد', dealNo: 'PD-77', dealDate: '2026-12-08', base: 29165.5, pct: 25, basis: 'ربح الصفقة' },
+    pay: [{ accountId: 'a1', amount: 7291.38 }] });
+  ok(s.ok, 'الحصة الجديدة ليها مصدر');
+  eq(s.who, 'عمرو السيد', 'اسم الشريك');
+  eq(val(s, 'رقم الصفقة'), 'PD-77', 'رقم الصفقة');
+  eq(val(s, 'النسبة'), '25% من ربح الصفقة', 'النسبة والأساس');
+})();
+
 console.log('\nالنتيجة: ' + pass + ' ناجح، ' + fail + ' فاشل');
 if (fail) process.exit(1);

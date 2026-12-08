@@ -7980,7 +7980,10 @@ var GM_XLSX = (function () {
       if (p) { S.lines.push(['الطرف', p.name]); S.who = p.name; }
       if (d.note) S.lines.push(['البيان', d.note]);
     }
-    if (!S.lines.length) { S.who = 'بدون مصدر'; S.ok = false; } else S.ok = true;
+    S.ok = S.lines.length > 0;
+    /* إيراد من غير src (حصة شريك قديمة من rel9 وقبله): البيان مش مصدر — يتعلّم «بدون مصدر» زي أي حركة قديمة */
+    if (d.kind === 'income' && !(d.src && d.src.partnerName)) S.ok = false;
+    if (!S.ok) S.who = 'بدون مصدر';
     return S;
   }
   function moveModal(id) {
