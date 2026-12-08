@@ -2922,10 +2922,10 @@ var GM_XLSX = (function () {
   /* ---------- حاسبة ربح الشريك ---------- */
   var PC = null;
   function pcDefaults() {
-    /* افتراضي الكابتن في حاسبة الشريك السريع: الشريك ٥٠٪، وأنا ٥٠٪، والشركة ٠٪.
-       الثلاثة قابلين للتعديل من نفس الشاشة. */
+    /* النسب دي بتاعة شاشتي «حصة غنيم ميتل من الشريك» و«حسابي الشخصي» — زي ما كانت قبل rel9.
+       حاسبة الشريك السريع لوحدها افتراضيها ٥٠/٥٠/٠ (شوف pcSplit). */
     return { capital: 0, itemId: '', buyPer: 0, profitPer: 0, allInPer: 0, sellPer: 0, capitalCoversLabour: false,
-      sharePct: 50, lossPct: 0, captainPct: 50, companyPct: 0, splitVer: 2 };
+      sharePct: 50, lossPct: 0, captainPct: 25, companyPct: 25, splitSet: false };
   }
   function pcState() {
     if (!PC) {
@@ -2936,15 +2936,26 @@ var GM_XLSX = (function () {
         if (st.pc.labourPer != null && st.pc.allInPer == null) PC.allInPer = st.pc.labourPer;
       }
       if (!(PC.extras instanceof Array)) PC.extras = [];
-      /* مرة واحدة بس: الدفاتر القديمة كانت محفوظة بنسب ٢٥/٢٥/٢٥ — بنوّديهم لافتراضي الكابتن
-         (٥٠ ليه و٥٠ ليّ و٠ للشركة). العلامة بتتقرا من المحفوظ، مش من الافتراضي،
-         عشان الترقية تحصل مرة واحدة وبعدها أي تعديل بإيده بيثبت. */
-      var stPc = (st.pc && typeof st.pc === 'object') ? st.pc : null;
-      if (!stPc || stPc.splitVer !== 2) { PC.sharePct = 50; PC.captainPct = 50; PC.companyPct = 0; PC.splitVer = 2; }
+      /* مفيش أي ترحيل لنسب محفوظة: اللي الكابتن ظبطه بإيده بيفضل زي ما هو بالحرف.
+         بس لو الدفتر فيه نسب غير الافتراضي القديم (٥٠/٢٥)، الحاسبة السريعة بتعرضها زي ما هي
+         بدل ما تفترض إنه مالمسهاش. */
+      if (st.pc && (Number(st.pc.sharePct) !== 50 || Number(st.pc.captainPct) !== 25)) PC.splitSet = true;
     }
     return PC;
   }
   function pcSave() { GM.settingsOf(db).pc = JSON.parse(JSON.stringify(pcState())); save(); }
+  /* نسب حاسبة الشريك السريع: افتراضيها ٥٠ ليه و٥٠ ليّ و٠ للشركة لحد ما الكابتن يعدّلها بنفسه
+     على الشاشة. الشاشتين التانين (حصة غنيم / حسابي الشخصي) مابيتغيّروش من هنا. */
+  function pcSplit() {
+    var pc = pcState();
+    if (pc.splitSet === true) {
+      var sh = Number(pc.sharePct) || 0, cap = Number(pc.captainPct) || 0;
+      return { sharePct: sh, captainPct: cap, companyPct: Math.max(0, Math.round((100 - sh - cap) * 100) / 100) };
+    }
+    return { sharePct: 50, captainPct: 50, companyPct: 0 };
+  }
+  /* مدخلات الحاسبة كاملة: أرقام الشريك + نسب الحاسبة */
+  function pcCalcInput() { return Object.assign({}, pcState(), pcSplit()); }
   function pcLabourFor(itemId) {
     var ds = db.docs.filter(function (d) { return d.kind === 'production' && d.itemId === itemId && d.status === 'done' && Number(d.qty) > 0; });
     var d = ds[ds.length - 1];
@@ -2970,8 +2981,11 @@ var GM_XLSX = (function () {
     if (eS && document.activeElement !== eS) eS.value = pc.sellPer === 0 ? '' : pc.sellPer;
     var eP = document.querySelector('[data-pc="profitPer"]');
     if (eP && document.activeElement !== eP) eP.value = per === 0 ? '' : per;
-    /* نصيب الشركة = الباقي بعد الشريك ونصيبي — بيتحفظ كده عشان أي شاشة تقرا الحالة تلاقيه مظبوط */
-    pc.companyPct = Math.max(0, Math.round((100 - (Number(pc.sharePct) || 0) - (Number(pc.captainPct) || 0)) * 100) / 100);
+    /* نصيب الشركة = الباقي بعد الشريك ونصيبي. بنكتبه في الحالة بس لما النسب بقت نسبه هو،
+       عشان ما نلمسش نسب شاشتي «حصة غنيم ميتل» و«حسابي الشخصي» من غير علمه. */
+    if (pc.splitSet === true) {
+      pc.companyPct = Math.max(0, Math.round((100 - (Number(pc.sharePct) || 0) - (Number(pc.captainPct) || 0)) * 100) / 100);
+    }
   }
   function pcBasisLine(r) {
     return 'الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها';
@@ -2985,7 +2999,7 @@ var GM_XLSX = (function () {
     return '<div class="tblwrap"><table class="tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
   function pcReport() {
-    var r = GM.partnerSplit(db, pcState());
+    var r = GM.partnerSplit(db, pcCalcInput());
     var d = r.deal;
     var warn = '';
     if (!(d.gross > 0)) {
@@ -3023,6 +3037,7 @@ var GM_XLSX = (function () {
     var opt = function (i) { return '<option value="' + i.id + '"' + (pc.itemId === i.id ? ' selected' : '') + '>' + esc(i.name) + (GM.isSet(i) ? ' (طقم)' : '') + '</option>'; };
     var sets = items.filter(function (i) { return GM.isSet(i); });
     var prods = items.filter(function (i) { return !GM.isSet(i); });
+    var sp = pcSplit();
     var fld = function (k, label, hint, step) {
       var v = pc[k];
       return '<label class="fld"><span>' + label + '</span><input data-pc="' + k + '" type="number" inputmode="decimal"' +
@@ -3043,11 +3058,11 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>النتيجة</h3></div><div id="pcOut">' + pcReport() + '</div></div>' +
       '<div class="card"><div class="card-h"><h3>التوزيع بيني وبينه</h3></div><div style="padding:0 16px 14px">' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
-          fld('sharePct', 'نصيب الشريك %', '50', '0.1') +
-          fld('captainPct', 'نصيبي أنا %', '50', '0.1') +
+          '<label class="fld"><span>نصيب الشريك %</span><input data-pc="sharePct" type="number" inputmode="decimal" step="0.1" value="' + sp.sharePct + '" placeholder="50"></label>' +
+          '<label class="fld"><span>نصيبي أنا %</span><input data-pc="captainPct" type="number" inputmode="decimal" step="0.1" value="' + sp.captainPct + '" placeholder="50"></label>' +
         '</div>' +
-        '<p class="muted" style="font-size:12px;margin:2px 0 0">نصيب الشركة: <b>' + GM.fmt(Math.max(0, Math.round((100 - (Number(pc.sharePct) || 0) - (Number(pc.captainPct) || 0)) * 100) / 100)) + '%</b> (الباقي بعد الشريك ونصيبي)</p>' +
-        '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:6px 0 0">الافتراضي ٥٠ ليه و٥٠ ليّ و٠ للشركة — وكلهم بتعدّلهم. نفس النسب دي بتستخدمها شاشة «حصة غنيم ميتل من الشريك» و«حسابي الشخصي».</p>' +
+        '<p class="muted" style="font-size:12px;margin:2px 0 0">نصيب الشركة: <b>' + GM.fmt(sp.companyPct) + '%</b> (الباقي بعد الشريك ونصيبي)</p>' +
+        '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:6px 0 0">افتراضي الحاسبة ٥٠ ليه و٥٠ ليّ و٠ للشركة. لو عدّلتهم هنا، التعديل بيمشي كمان على شاشة «حصة غنيم ميتل من الشريك» و«حسابي الشخصي» — وسايب افتراضيهم ٥٠/٢٥/٢٥ لحد ما تعدّل بنفسك.</p>' +
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>تفاصيل إضافية (اختياري)</h3></div><div style="padding:0 16px 14px">' +
         fld('allInPer', 'تكليف كلي إضافي للوحدة (غير الشراء)', '0', '0.01') +
@@ -6464,6 +6479,7 @@ var GM_XLSX = (function () {
     else if (k === 'capitalCoversLabour') pc.capitalCoversLabour = !!v;
     else if (k === 'managerBasis') pc.managerBasis = v || '';
     else pc[k] = (v === '' || v == null) ? 0 : (isNaN(Number(v)) ? v : Number(v));
+    if (k === 'sharePct' || k === 'captainPct') pc.splitSet = true;   /* عدّل النسب بنفسه */
     /* عدّل سعر البيع بنفسه؟ يبقى المكسب بالجنيه هو اللي بيتحسب، مش العكس */
     if (k === 'sellPer') pc.profitPer = Math.round(((Number(pc.sellPer) || 0) - (Number(pc.buyPer) || 0) - (Number(pc.allInPer) || 0)) * 100) / 100;
     pcSyncPer();
@@ -6516,7 +6532,7 @@ var GM_XLSX = (function () {
     });
   }
   function printPartnerCalc() {
-    var r = GM.partnerSplit(db, pcState());
+    var r = GM.partnerSplit(db, pcCalcInput());
     var rows = r.steps.map(function (st, n) {
       return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
     }).join('');
