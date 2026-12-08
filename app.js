@@ -3505,16 +3505,11 @@ var GM_XLSX = (function () {
       (note ? '<div style="margin-top:10px;font-size:12.5px"><b>ملاحظات:</b><div style="margin-top:3px;line-height:1.7">' + esc(note) + '</div></div>' : '') +
       (terms ? '<div style="margin-top:8px;font-size:12.5px"><b>الشروط:</b><div style="margin-top:3px;line-height:1.7">' + esc(terms) + '</div></div>' : '');
   }
-  /* لوجو الشركة على ورق الطباعة — نفس الصورة المدمجة، وبيطبع بالأبيض والأسود كمان */
-  function pLogo() {
-    if (typeof window === 'undefined' || !window.GM_LOGO) return '';
-    return '<img class="p-logo" src="' + window.GM_LOGO + '" alt="">';
-  }
   function printDoc(d) {
     var hp = hidePrices();
     if (d.kind === 'expense') {
       var eAcc = (d.pay && d.pay[0]) ? (acc(d.pay[0].accountId) || {}).name : '';
-      $('#printArea').innerHTML = '<div class="p-head"><div>' + pLogo() + '<h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div>' +
+      $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div>' +
         '<div class="p-meta"><b>مصروف ' + esc(d.no) + '</b><br>التاريخ: ' + dmy(d.date) + '</div></div>' +
         '<table class="p-tbl"><thead><tr><th>البيان</th><th>القسم</th><th>يُخصم من</th><th>المبلغ</th></tr></thead><tbody>' +
         '<tr><td>' + esc(d.note || '—') + '</td><td>' + esc(GM.expCatName(db, d)) + '</td><td>' + esc(eAcc || '—') + '</td><td>' + GM.money(GM.docTotal(d)) + '</td></tr>' +
@@ -3533,7 +3528,7 @@ var GM_XLSX = (function () {
           '<td style="color:' + col + ';font-weight:700">' + (diff > 0 ? '+' : '') + GM.fmt(diff) + '</td></tr>';
       }).join('');
       var stDiff = (d.lines || []).filter(function (l) { return (Number(l.diff) || 0) !== 0; }).length;
-      $('#printArea').innerHTML = '<div class="p-head"><div>' + pLogo() + '<h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div>' +
+      $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div>' +
         '<div class="p-meta"><b>جرد مستقل ' + esc(d.no) + '</b><br>التاريخ: ' + dmy(d.date) + '<br>المخزن: ' + esc(whName(d.whId)) + '</div></div>' +
         '<table class="p-tbl"><thead><tr><th>الصنف</th><th>عدّ فعلي</th><th>رصيد قبل</th><th>الفرق</th></tr></thead><tbody>' + stRows + '</tbody></table>' +
         '<div class="p-tot">' + (d.lines || []).length + ' صنف اتعدّوا — ' + stDiff + ' عليهم فرق</div>' +
@@ -3548,7 +3543,7 @@ var GM_XLSX = (function () {
         var it = item(l.itemId);
         return '<tr><td>' + esc(it ? it.name : '—') + '</td><td>' + GM.fmt(l.qty) + (GM.lineUnit(db, l) ? ' ' + esc(GM.lineUnit(db, l)) : '') + '</td><td>' + GM.fmt(l.unitCost) + '</td><td>' + GM.fmt(l.cost) + '</td></tr>';
       }).join('');
-      $('#printArea').innerHTML = '<div class="p-head"><div>' + pLogo() + '<h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div>' +
+      $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p></div>' +
         '<div class="p-meta"><b>تحويل مخزون ' + esc(d.no) + '</b><br>التاريخ: ' + dmy(d.date) + '<br>من: ' + esc(whName(d.fromWh)) + '<br>إلى: ' + esc(whName(d.toWh)) + '</div></div>' +
         '<table class="p-tbl"><thead><tr><th>الصنف</th><th>الكمية</th><th>تكلفة الوحدة</th><th>القيمة</th></tr></thead><tbody>' + tprow + '</tbody></table>' +
         '<div class="p-tot">قيمة البضاعة المنقولة بتكلفتها: ' + GM.money(tcp) + '</div>' +
@@ -3601,7 +3596,7 @@ var GM_XLSX = (function () {
         '<div style="margin-top:4px">الإجمالي: <b>' + GM.money(GM.docTotal(d)) + '</b></div>' +
         '</div>';
     }
-    $('#printArea').innerHTML = '<div class="p-head"><div>' + pLogo() + '<h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p>' + regLine + '</div><div class="p-meta"><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + ' ' + esc(d.no) + '</b><br>التاريخ: ' + dmy(d.date) + '<br>الطرف: ' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</div></div>' +
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>نظام الإدارة</p>' + regLine + '</div><div class="p-meta"><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + ' ' + esc(d.no) + '</b><br>التاريخ: ' + dmy(d.date) + '<br>الطرف: ' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</div></div>' +
       warn +
       '<table class="p-tbl"><thead><tr>' + (hp ? '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th>' : '<th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th>' + (taxCol ? '<th>الضريبة</th>' : '')) + '</tr></thead><tbody>' + rows + '</tbody></table>' +
       (hp ? '' : (breakdown || '<div class="p-tot">الإجمالي: ' + GM.money(GM.docTotal(d)) + '</div>')) +
@@ -5127,20 +5122,8 @@ var GM_XLSX = (function () {
       el.classList.add('neg');
     });
   }
-  /* اللوجو الرسمي (UNITED): بيتحط في الهيدر/الشريط الجانبي/شاشة الدخول بدل مربع «GM».
-     الصورة مدمجة في الملف نفسه (data URI) — مفيش أي ملف خارجي بيتحمّل. */
-  function applyLogo() {
-    if (typeof window === 'undefined' || !window.GM_LOGO) return;
-    document.querySelectorAll('.logo').forEach(function (n) {
-      if (n.getAttribute('data-logo') === '1') return;
-      n.setAttribute('data-logo', '1');
-      n.classList.add('logo-img');
-      n.innerHTML = '<img src="' + window.GM_LOGO + '" alt="UNITED — Metal Working">';
-    });
-  }
   function render() {
     drawNav();
-    applyLogo();
     if (handleNew()) return;
     var v = route();
     var hh = location.hash || '#/';
@@ -5754,7 +5737,7 @@ var GM_XLSX = (function () {
     var rows = (acc.entries || []).map(function (e) {
       return '<tr><td>' + e.date + '</td><td>' + paTypeLabel(e.type) + (e.dealNo ? ' (' + esc(e.dealNo) + ')' : '') + (e.reversed ? ' — معكوسة' : '') + '</td><td>' + GM.fmt(e.amount) + '</td><td>' + GM.fmt(e.capitalAfter) + '</td><td>' + GM.fmt(e.profitAfter) + '</td><td>' + GM.fmt(e.withdrawnAfter) + '</td></tr>';
     }).join('');
-    $('#printArea').innerHTML = '<div class="p-head"><div>' + pLogo() + '<h2>' + esc(db.meta.company) + '</h2><p>كشف حساب الشريك — ' + esc(acc.name) + '</p></div><div class="p-meta"><b>' + GM.today() + '</b></div></div>' +
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>كشف حساب الشريك — ' + esc(acc.name) + '</p></div><div class="p-meta"><b>' + GM.today() + '</b></div></div>' +
       '<table class="p-tbl"><thead><tr><th>التاريخ</th><th>الحركة</th><th>المبلغ</th><th>رأس المال</th><th>الربح</th><th>المسحوب</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div class="p-tot">رأس المال: ' + GM.money(b.capital) + ' — الربح المستحق: ' + GM.money(b.profit) + ' — المسحوب: ' + GM.money(b.withdrawn) + ' — المتبقي: ' + GM.money(b.remaining) + '</div>' +
       '<p style="font-size:11px;color:#666;margin-top:8px">حساب الشريك بره حسابات الشركة: رأس ماله وأرباحه مش داخلة في الخزنة ولا المخزون ولا تقارير الشركة.</p>';
@@ -5786,7 +5769,7 @@ var GM_XLSX = (function () {
     var rows = r.steps.map(function (st, n) {
       return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
     }).join('');
-    $('#printArea').innerHTML = '<div class="p-head"><div>' + pLogo() + '<h2>' + esc(db.meta.company) + '</h2><p>حاسبة الشريك السريع — أرقام الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b></div></div>' +
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>حاسبة الشريك السريع — أرقام الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b></div></div>' +
       '<table class="p-tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div class="p-tot">ربح الصفقة: ' + GM.money(r.profit) + ' — نصيب الشريك: ' + GM.money(r.profit < 0 ? -r.partnerLoss : r.partnerShare) + ' — اللي يرجعله: ' + GM.money(r.partnerTake) + '</div>' +
       '<p style="font-size:11px;color:#666;margin-top:8px">الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها.</p>';
@@ -5798,7 +5781,7 @@ var GM_XLSX = (function () {
     var rows = r.steps.map(function (st, n) {
       return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
     }).join('');
-    $('#printArea').innerHTML = '<div class="p-head"><div>' + pLogo() + '<h2>' + esc(db.meta.company) + '</h2><p>حصة غنيم ميتل من الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b><br>' + GM.fmt(r.pct) + '% من ' + r.basisName + '</div></div>' +
+    $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>حصة غنيم ميتل من الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b><br>' + GM.fmt(r.pct) + '% من ' + r.basisName + '</div></div>' +
       '<table class="p-tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div class="p-tot">حصة غنيم ميتل: ' + GM.money(r.amount) + '</div>' +
       '<p style="font-size:11px;color:#666;margin-top:8px">الحصة بتتسجل كإيراد عادي في الخزنة. رأس مال الشريك وتكلفته وإيراده مش داخلين في حسابات الشركة.</p>';

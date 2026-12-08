@@ -23,11 +23,6 @@ try:
 except Exception:
     _hash = 'dev'
 new = re.sub(r"window\.GM_BUILD='[^']*'", "window.GM_BUILD='%s'" % _hash, new, count=1)
-# اللوجو الرسمي: صورة مدمجة (data URI) عشان البرنامج يفضل ملف واحد
-import os
-if os.path.exists('logo.b64'):
-    _logo = open('logo.b64').read().strip()
-    new = new.replace('<head>', "<head>\n<script>window.GM_LOGO='data:image/png;base64,%s';</script>" % _logo, 1)
 open('index.html', 'w', encoding='utf-8').write(new)
 
 missing = [f for f in MODULES if src[f].rstrip('\n') not in new]
