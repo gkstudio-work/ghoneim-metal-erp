@@ -291,10 +291,13 @@ var BACKUP = (function () {
       payload: payload
     };
     env.hash = hashOf(env);
+    /* بصمة المحتوى بس: من غير وقت التصدير ولا الاسم. «نفس الدفتر = نفس البصمة» */
+    env.payloadHash = shortHash(sha256Hex(canonical({ size: env.size, payload: payload })));
     return {
       ok: env,
       json: JSON.stringify(env, null, 2),
       hash: env.hash,
+      payloadHash: env.payloadHash,
       hashShort: shortHash(env.hash),
       size: env.size,
       fileBytes: byteLen(JSON.stringify(env, null, 2)),

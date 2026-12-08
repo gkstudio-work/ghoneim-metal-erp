@@ -23,8 +23,9 @@
     }
   }
 
-  function run(db) {
+  function run(db, opts) {
     var checks = [];
+    var O = opts || {};
     function add(id, title, ok, detail, bad) {
       checks.push({ id: id, title: title, ok: !!ok, detail: detail || '', bad: bad || [] });
     }
@@ -213,6 +214,76 @@
       });
       add('cashauto', 'كل فاتورة نقدية معاها مستند تلقائي غير معكوس', bad.length === 0,
         bad.length ? (bad.length + ' مستند ناقصه التحصيل التلقائي (السبب مكتوب في الملاحظات)') : 'كل المستندات النقدية ليها تحصيل/دفعة تلقائية', bad);
+    })();
+
+    /* 8) شغل الموظفين: أي مستند/حركة لسه في مفتاح نسخة «من غير أسعار» بره دفتر الشركة.
+       (الأرقام بتيجي من app.js اللي بيقدر يقرا localStorage — المدقق نفسه مابيلمسش تخزين.) */
+    (function () {
+      if (!O.np) return;
+      var bad = (O.np || []).filter(function (x) { return x && (Number(x.docs) || 0) + (Number(x.moves) || 0) > 0; })
+        .map(function (x) {
+          return { note: (x.who || 'موظف') + ': ' + (Number(x.docs) || 0) + ' مستند و' + (Number(x.moves) || 0) + ' حركة بره دفتر الشركة — محتاجين ترحيل' };
+        });
+      add('npbooks', 'شغل كل الموظفين داخل دفتر الشركة', bad.length === 0,
+        bad.length ? (bad.length + ' نسخة موظف لسه بره الدفتر') : 'مفيش نسخ موظفين بره الدفتر', bad);
+    })();
+
+    /* 9) مستند/حركة دخلت الدفتر بسعر صفر وصنفها له تكلفة معروفة — عيب صامت بيلخبط
+       قيمة المخزون ومتوسط التكلفة والأرباح. بيفضل أحمر لحد ما يتظبط. */
+    (function () {
+      var bad = [];
+      var costOf = function (itemId) {
+        var num = 0, den = 0;
+        (db.moves || []).forEach(function (m) {
+          if (!m || m.itemId !== itemId) return;
+          var q = Number(m.qty) || 0, c = Number(m.cost) || 0;
+          if (q > 0 && c > 0) { num += q * c; den += q; }
+        });
+        if (den > 1e-9) return num / den;
+        var it = (db.items || []).filter(function (x) { return x && x.id === itemId; })[0] || {};
+        return Number(it.buy || it.cost || it.price) || 0;
+      };
+      var nameOf = function (itemId) { var it = (db.items || []).filter(function (x) { return x && x.id === itemId; })[0]; return (it && it.name) || itemId; };
+      (db.moves || []).forEach(function (m) {
+        if (!m || Number(m.cost) > 0 || !(Number(m.qty) || 0)) return;
+        var kc = costOf(m.itemId);
+        bad.push({ doc: m.docNo || '', item: nameOf(m.itemId), note: kc > 0 ? ('حركة مخزون بتكلفة صفر — الصنف تكلفته ' + kc) : 'حركة مخزون بتكلفة صفر ومفيش تكلفة معروفة للصنف' });
+      });
+      var PRICED = { invoice: 1, purchase: 1, grn: 1, ret: 1 };
+      (db.docs || []).forEach(function (d) {
+        if (!d || d.reversed || !PRICED[d.kind]) return;
+        (d.lines || []).forEach(function (l) {
+          if (!l || Number(l.price) > 0 || !l.itemId) return;
+          var it = (db.items || []).filter(function (x) { return x && x.id === l.itemId; })[0] || {};
+          var pr = Number(it.buy || it.cost || it.price) || 0;
+          bad.push({ doc: d.no || '', item: nameOf(l.itemId), note: pr > 0 ? ('سطر بسعر صفر — الصنف سعره ' + pr) : 'سطر بسعر صفر ومفيش سعر معروف للصنف' });
+        });
+      });
+      add('zeroprice', 'مفيش مستند مرحّل بسعر صفر', bad.length === 0,
+        bad.length ? (bad.length + ' سطر دخل الدفتر بسعر صفر — بيخلي قيمة المخزون والأرباح غلط') : 'كل السطور والحركات ليها سعر', bad.slice(0, 20));
+    })();
+
+    /* 9) مستند بيع بسعر صفر: بيتحصّل من العميل، فممنوع يتسعّر تلقائيًا.
+       البند بيفضل أحمر لحد ما المالك يكتب السعر الحقيقي. */
+    (function () {
+      var zs = (GM.zeroSaleLines ? GM.zeroSaleLines(db) : []);
+      var bad = zs.map(function (x) {
+        return { doc: x.no || '', note: 'سطر «' + x.item + '» بكمية ' + GM.fmt(x.qty) + ' سعره صفر — محتاج تصحيح من المالك' };
+      });
+      add('saleprice', 'مفيش مستند بيع بسعر صفر', bad.length === 0,
+        bad.length ? (bad.length + ' سطر في مستندات بيع سعره صفر — الرقم ده بيتحصّل من العميل ومحدش يقدر يخترعه') : 'كل سطور البيع مسعّرة', bad.slice(0, 20));
+    })();
+
+    /* 10) أسعار كتبها البرنامج تلقائيًا: بند أحمر لحد ما المالك يأكدها بنفسه */
+    (function () {
+      var est = (GM.estPrices ? GM.estPrices(db) : []);
+      var ack = Number((db.meta || {}).priceAckCount) || 0;
+      var openN = Math.max(0, est.length - ack);
+      var bad = est.slice(ack).slice(0, 20).map(function (x) {
+        return { doc: x.no || '', note: x.kind + ' ' + GM.fmt(x.amt) + ' — كتبها البرنامج ومحتاجة تأكيدك' };
+      });
+      add('priceest', 'الأسعار المُقدّرة اتأكدت من المالك', openN === 0,
+        openN ? (openN + ' سعر/تكلفة كتبها البرنامج تلقائيًا ولحد دلوقتي المالك ماأكدهاش') : (est.length ? 'كل الأسعار المُقدّرة اتأكدت' : 'مفيش أسعار مُقدّرة'), bad);
     })();
 
     var failed = checks.filter(function (c) { return !c.ok; }).length;

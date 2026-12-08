@@ -307,6 +307,195 @@ var GM = (function () {
     return { revenue: r2(rev), invoices: r2(rev - other), otherIncome: r2(other), cogs: r2(cogs), expenses: r2(exp), profit: r2(rev - cogs - exp) };
   }
 
+  /* ---------- تتبع مصدر كل رقم (قراءة بس، مابيعدّلش حاجة) ----------
+     الأربعة اللي الكابتن بيسأل عنهم: رصيد حساب، رصيد طرف، قيمة مخزون صنف، الربح.
+     كل شجرة بترجّع نفس الرقم اللي الشاشة بتعرضه + المستندات والحركات اللي كوّنته. */
+  function trace(db, what, id) {
+    var out = { what: what, id: id || '', title: '', total: 0, groups: [], note: '' };
+    function row(no, date, label, amount, docId) {
+      return { no: no || '', date: date || '', label: label || '', amount: r2(amount), docId: docId || '' };
+    }
+    function sum(rows) { return r2((rows || []).reduce(function (s, x) { return s + (Number(x.amount) || 0); }, 0)); }
+    if (what === 'account') {
+      var a = id ? (db.accounts || []).filter(function (x) { return x.id === id; })[0] : null;
+      if (id && !a) return { error: 'الحساب مش موجود' };
+      if (!a) {
+        /* كل الخزائن والبنوك — الرقم اللي على لوحة التحكم */
+        out.title = 'أرصدة الخزائن والبنوك';
+        var tot = 0;
+        (db.accounts || []).forEach(function (acc) {
+          var b = r2(accountBalance(db, acc.id));
+          tot += b;
+          var one = trace(db, 'account', acc.id), rowsA = [];
+          (one.groups || []).forEach(function (g) {
+            (g.rows || []).forEach(function (r) { rowsA.push({ no: r.no, date: r.date, label: r.label, amount: r.amount, docId: r.docId }); });
+          });
+          out.groups.push({ label: acc.name + (acc.kind === 'bank' ? ' (بنك)' : ' (خزنة)'), subtotal: b, rows: rowsA });
+        });
+        out.total = r2(tot);
+        out.screen = r2((db.accounts || []).reduce(function (s2, acc) { return s2 + accountBalance(db, acc.id); }, 0));
+        out.note = 'كل حساب لوحده: الافتتاحي + اللي دخل − اللي خرج.';
+        return out;
+      }
+      out.title = 'رصيد ' + a.name;
+      var opening = Number(a.opening) || 0, ins = [], outs = [];
+      (db.docs || []).forEach(function (d) {
+        if (d.reversed) return;
+        (d.pay || []).forEach(function (p) {
+          if (p.accountId !== id) return;
+          var amt = Number(p.amount) || 0;
+          (amt >= 0 ? ins : outs).push(row(d.no, d.date, kindAr(d.kind) + (d.ref ? ' — ' + d.ref : ''), amt, d.id));
+        });
+      });
+      out.groups.push({ label: 'الرصيد الافتتاحي', subtotal: r2(opening), rows: opening ? [row('', '', 'افتتاحي', opening)] : [] });
+      out.groups.push({ label: 'داخل (تحصيل / إيراد / تحويل داخل)', subtotal: sum(ins), rows: ins });
+      out.groups.push({ label: 'خارج (دفعات / مصروفات / تحويل خارج)', subtotal: sum(outs), rows: outs });
+      out.total = r2(opening + sum(ins) + sum(outs));
+      out.screen = r2(accountBalance(db, id));
+      return out;
+    }
+    if (what === 'partner') {
+      var p = (db.partners || []).filter(function (x) { return x.id === id; })[0];
+      if (!p) return { error: 'الطرف مش موجود' };
+      out.title = 'رصيد ' + p.name + (p.kind === 'supplier' ? ' (مورد)' : ' (عميل)');
+      var g = { invoice: [], grn: [], receipt: [], payment: [], retIn: [], retOut: [] };
+      (db.docs || []).forEach(function (d) {
+        if (d.reversed || d.partnerId !== id) return;
+        var lineSum = (d.lines || []).reduce(function (t, l) { return t + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0) + (Number(d.extra) || 0) + (Number(d.taxAmt) || 0);
+        var paySum = (d.pay || []).reduce(function (t, x) { return t + (Number(x.amount) || 0); }, 0);
+        if (d.kind === 'invoice') g.invoice.push(row(d.no, d.date, 'فاتورة بيع', lineSum, d.id));
+        else if (d.kind === 'grn') g.grn.push(row(d.no, d.date, 'استلام بضاعة', -lineSum, d.id));
+        else if (d.kind === 'receipt') g.receipt.push(row(d.no, d.date, 'تحصيل' + (d.ref ? ' — ' + d.ref : ''), -paySum, d.id));
+        else if (d.kind === 'payment') g.payment.push(row(d.no, d.date, 'دفعة له' + (d.ref ? ' — ' + d.ref : ''), -paySum, d.id));
+        else if (d.kind === 'ret') (d.dir === 'out' ? g.retOut : g.retIn).push(row(d.no, d.date, d.dir === 'out' ? 'مرتجع مشتريات' : 'مرتجع للعميل (رصيد داين له)', d.dir === 'out' ? lineSum : -lineSum, d.id));
+      });
+      out.groups.push({ label: 'فواتير بيع (عليه لنا)', subtotal: sum(g.invoice), rows: g.invoice });
+      out.groups.push({ label: 'استلام بضاعة (علينا له)', subtotal: sum(g.grn), rows: g.grn });
+      out.groups.push({ label: 'تحصيلات دفعها', subtotal: sum(g.receipt), rows: g.receipt });
+      out.groups.push({ label: 'دفعات دفعناها له', subtotal: sum(g.payment), rows: g.payment });
+      out.groups.push({ label: 'مرتجعات للعميل (رصيد داين له)', subtotal: sum(g.retIn), rows: g.retIn });
+      out.groups.push({ label: 'مرتجع مشتريات', subtotal: sum(g.retOut), rows: g.retOut });
+      out.total = r2(sum(g.invoice) + sum(g.grn) + sum(g.receipt) + sum(g.payment) + sum(g.retIn) + sum(g.retOut));
+      out.screen = r2(partnerBalance(db, id));
+      out.note = 'الموجب = عليه لنا، السالب = ليه عندنا.';
+      return out;
+    }
+    if (what === 'stock') {
+      var it = id ? (db.items || []).filter(function (x) { return x.id === id; })[0] : null;
+      if (id && !it) return { error: 'الصنف مش موجود' };
+      if (!it) {
+        /* كل المخزون — نفس رقم «تقييم المخزون» على لوحة التحكم */
+        out.title = 'قيمة المخزون (FIFO)';
+        var rowsAll = (db.items || []).map(function (x) {
+          return row('', '', x.name || '', stockValueFor(db, x.id), '');
+        }).filter(function (r) { return Math.abs(r.amount) > 0.004; });
+        rowsAll.sort(function (x, y) { return Math.abs(y.amount) - Math.abs(x.amount); });
+        out.groups.push({ label: 'الأصناف اللي ليها رصيد — كل صنف بلوطاته الباقية', subtotal: sum(rowsAll), rows: rowsAll });
+        out.total = r2(stockValue(db));
+        out.screen = r2(stockValue(db));
+        out.note = 'الصنف اللي مفيش منه رصيد مش ظاهر هنا لأنه صفر. القيمة من اللوطات الباقية بتكلفتها.';
+        return out;
+      }
+      out.title = 'قيمة مخزون ' + it.name;
+      var inR = [], outR = [];
+      (db.moves || []).forEach(function (m) {
+        if (m.itemId !== id) return;
+        var q = Number(m.qty) || 0;
+        (q >= 0 ? inR : outR).push(row(m.docNo || '', m.date || '', kindAr(m.kind) + ' — ' + fmt(q) + ' × ' + fmt(m.cost), q * (Number(m.cost) || 0), m.docId));
+      });
+      var lrows = lots(db, id).map(function (l) { return row('', l.date || '', 'لوط باقي ' + fmt(l.qty) + ' × ' + fmt(l.cost), (Number(l.qty) || 0) * (Number(l.cost) || 0), ''); });
+      out.groups.push({ label: 'داخل المخزن', subtotal: sum(inR), rows: inR });
+      out.groups.push({ label: 'خارج المخزن', subtotal: sum(outR), rows: outR });
+      out.groups.push({ label: 'اللوطات الباقية (FIFO) — هي القيمة', subtotal: sum(lrows), rows: lrows });
+      out.total = r2(stockValueFor(db, id));
+      out.screen = r2(stockValueFor(db, id));
+      out.note = 'القيمة بتتحسب من اللوطات الباقية بتكلفتها، مش من آخر سعر شراء.';
+      return out;
+    }
+    if (what === 'profit') {
+      out.title = 'الربح';
+      var sales = [], cogsR = [], expR = [], otherR = [], retR = [];
+      (db.docs || []).forEach(function (d) {
+        if (d.reversed) return;
+        if (d.kind === 'expense') { expR.push(row(d.no, d.date, 'مصروف' + (d.catName ? ' — ' + d.catName : ''), -docTotal(d), d.id)); return; }
+        if (d.kind === 'ret' && d.dir === 'in') {
+          var rv = 0, cg = 0;
+          (d.lines || []).forEach(function (l) {
+            var q = Number(l.qty) || 0;
+            rv -= q * (Number(l.price) || 0);
+            cg -= q * (Number(l.retCost != null ? l.retCost : avgCost(db, l.itemId)) || 0);
+          });
+          retR.push(row(d.no, d.date, 'مرتجع عميل (بيقلّل الإيراد والتكلفة)', rv - cg, d.id));
+          sales.push(row(d.no, d.date, 'مرتجع — إيراد سالب', rv, d.id));
+          cogsR.push(row(d.no, d.date, 'مرتجع — تكلفة سالبة', -cg, d.id));
+          return;
+        }
+        if (d.kind === 'income') { otherR.push(row(d.no, d.date, 'إيراد مش من فاتورة', docTotal(d), d.id)); return; }
+        if (d.kind !== 'invoice') return;
+        var r2v = 0, c2 = 0;
+        (d.lines || []).forEach(function (l) {
+          var q = Number(l.qty) || 0;
+          r2v += q * (Number(l.price) || 0);
+          c2 += q * (Number(lineCost(db, d, l)) || 0);
+        });
+        r2v += Number(d.extra) || 0;
+        sales.push(row(d.no, d.date, 'فاتورة بيع', r2v, d.id));
+        cogsR.push(row(d.no, d.date, 'تكلفة البضاعة المبيعة', -c2, d.id));
+      });
+      out.groups.push({ label: 'إيراد (فواتير + إيراد مش من فاتورة + مرتجعات)', subtotal: r2(sum(sales) + sum(otherR)), rows: sales.concat(otherR) });
+      out.groups.push({ label: 'تكلفة البضاعة المبيعة (FIFO)', subtotal: sum(cogsR), rows: cogsR });
+      out.groups.push({ label: 'مصروفات', subtotal: sum(expR), rows: expR });
+      var pf = profitFor(db, null, null);
+      out.total = r2(pf.profit);
+      out.screen = r2(coProfit(db).profit);
+      out.note = 'الإيراد − التكلفة − المصروفات = الربح. الأرقام دي نفس اللي في شاشة الأرباح.';
+      return out;
+    }
+    if (what === 'avgcost') {
+      var ia = (db.items || []).filter(function (x) { return x.id === id; })[0];
+      if (!ia) return { error: 'الصنف مش موجود' };
+      out.title = 'متوسط تكلفة ' + ia.name;
+      out.kind = 'avg';
+      var L = lots(db, id);
+      var qSum = L.reduce(function (s, l) { return s + (Number(l.qty) || 0); }, 0);
+      var valSum = L.reduce(function (s, l) { return s + (Number(l.qty) || 0) * (Number(l.cost) || 0); }, 0);
+      var lr = L.map(function (l) {
+        return row('', '', 'لوط باقي ' + fmt(l.qty) + ' × ' + fmt(l.cost), (Number(l.qty) || 0) * (Number(l.cost) || 0), '');
+      });
+      out.groups.push({ label: 'اللوطات الباقية — الرصيد ' + fmt(qSum), subtotal: r2(valSum), rows: lr });
+      var zero = L.filter(function (l) { return !(Number(l.cost) > 0) && Math.abs(Number(l.qty) || 0) > 1e-9; });
+      if (zero.length) {
+        out.groups.push({ label: 'لوطات بتكلفة صفر — بتنزّل المتوسط، محتاجة تصحيح',
+          subtotal: 0,
+          rows: zero.map(function (l) { return row('', '', 'لوط ' + fmt(l.qty) + ' بتكلفة ' + fmt(l.cost), 0, ''); }) });
+      }
+      out.total = r2(avgCost(db, id));
+      out.screen = r2(avgCost(db, id));
+      out.note = 'المتوسط = قيمة اللوطات الباقية (' + fmt(valSum) + ') ÷ الكمية الباقية (' + fmt(qSum) + '). لو فيه لوط بتكلفة صفر، المتوسط بيطلع أقل من الحقيقة.';
+      return out;
+    }
+    if (what === 'whvalue') {
+      var w = (db.whs || []).filter(function (x) { return x.id === id; })[0];
+      if (!w) return { error: 'المخزن مش موجود' };
+      out.title = 'قيمة مخزون ' + w.name;
+      var wr = [];
+      (db.items || []).forEach(function (it2) {
+        var L2 = whLots(db, it2.id, id);
+        var q2 = L2.reduce(function (s, l) { return s + (Number(l.qty) || 0); }, 0);
+        var v2 = L2.reduce(function (s, l) { return s + (Number(l.qty) || 0) * (Number(l.cost) || 0); }, 0);
+        if (Math.abs(q2) < 1e-9 && Math.abs(v2) < 1e-9) return;
+        wr.push(row('', '', it2.name + ' — ' + fmt(q2) + ' × متوسط ' + fmt(q2 ? v2 / q2 : 0), v2, ''));
+      });
+      wr.sort(function (a, b) { return Math.abs(b.amount) - Math.abs(a.amount); });
+      out.groups.push({ label: 'أصناف المخزن — كل صنف بلوطاته في المخزن ده', subtotal: sum(wr), rows: wr });
+      out.total = r2(whValue(db, id));
+      out.screen = r2(whValue(db, id));
+      out.note = 'القيمة من لوطات المخزن ده بس، بتكلفتها — مفيش متوسط شركة داخل فيها.';
+      return out;
+    }
+    return { error: 'نوع التتبع مش معروف' };
+  }
+
   /* ---------- payment mode & automatic cash posting ---------- */
   /* defaultPayMode: 'cash' = الفاتورة بتحصّل نفسها على الخزنة | 'credit' = آجل، التحصيل بإيدك
      autoAccount: الحساب اللي بيتحرك تلقائياً (خزنة أو بنك) */
@@ -1302,7 +1491,14 @@ var GM = (function () {
     var i = input || {};
     var d = partnerDeal(db, i);
     var basis = i.basis || 'profit';
-    var pct = (i.pct == null || i.pct === '') ? 25 : (Number(i.pct) || 0);
+    /* النسبة الافتراضية = نصيب الشركة الفعلي من تقسيم الحاسبة (الباقي بعد الشريك وغنيم)،
+       مش 25% ثابتة. النسبة الثابتة كانت بتخلي شاشة «حصة غنيم» تعطي رقم مختلف عن الحاسبة. */
+    var pct;
+    if (i.pct == null || i.pct === '') {
+      var sp0 = (i.sharePct == null || i.sharePct === '') ? 50 : (Number(i.sharePct) || 0);
+      var cp0 = (i.captainPct == null || i.captainPct === '') ? 25 : (Number(i.captainPct) || 0);
+      pct = Math.max(0, Math.min(100, r2(100 - sp0 - cp0)));
+    } else pct = Number(i.pct) || 0;
     var autoBase = basis === 'revenue' ? d.revenue : (basis === 'capital' ? d.capital : d.gross);
     var manual = (i.base == null || i.base === '') ? null : Math.max(0, Number(i.base) || 0);
     var base = manual == null ? autoBase : manual;
@@ -1427,7 +1623,41 @@ var GM = (function () {
     return amount == null ? true : docTotal(d) === r2(amount);
   }
 
-  return { setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
+  /* الأسعار اللي كتبها البرنامج تلقائيًا (مُقدّرة) — محتاجة تأكيد المالك.
+     البند في المدقق بيفضل أحمر لحد ما المالك يأكدها بنفسه. */
+  function estPrices(db) {
+    var out = [];
+    (db.docs || []).forEach(function (d) {
+      if (!d || d.reversed) return;
+      (d.lines || []).forEach(function (l) {
+        if (l && l.priceEst) out.push({ kind: 'سعر مُقدّر', docId: d.id, no: d.no, amt: Number(l.price) || 0, filled: l.priceFilled || '' });
+      });
+    });
+    (db.moves || []).forEach(function (m) {
+      if (m && m.costEst) out.push({ kind: 'تكلفة مُقدّرة', docId: m.docId || '', no: m.docNo || '', amt: Number(m.cost) || 0, filled: m.costFilled || '' });
+    });
+    return out;
+  }
+  /* سطور بسعر صفر في مستند بيع نهائي — بتتحصّل من العميل، فممنوع تتسعّر تلقائيًا.
+     دي «محتاج تصحيح»: المالك هو اللي يكتب السعر الحقيقي. */
+  var SALE_KINDS = { invoice: 1, sale: 1, ret: 1 };
+  function zeroSaleLines(db) {
+    var out = [];
+    (db.docs || []).forEach(function (d) {
+      if (!d || d.reversed || !SALE_KINDS[d.kind]) return;
+      (d.lines || []).forEach(function (l, i) {
+        if (!l || !l.itemId) return;
+        if (Number(l.price) > 0) return;
+        if (!(Number(l.qty) > 0 || Number(l.pieces) > 0)) return;
+        var it = (db.items || []).filter(function (x) { return x && x.id === l.itemId; })[0] || {};
+        out.push({ docId: d.id, no: d.no, kind: d.kind, line: i, item: it.name || l.itemId, qty: Number(l.qty) || 0 });
+      });
+    });
+    return out;
+  }
+  function needsCorrection(d) { return !!(d && !d.reversed && SALE_KINDS[d.kind] && (d.lines || []).some(function (l) { return l && l.itemId && !(Number(l.price) > 0) && (Number(l.qty) > 0 || Number(l.pieces) > 0); })); }
+
+  return { estPrices: estPrices, zeroSaleLines: zeroSaleLines, needsCorrection: needsCorrection, setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, trace: trace, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,

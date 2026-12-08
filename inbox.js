@@ -97,7 +97,7 @@
       if (!fp.partner) need('partner', fp.error + (fp.suggestions && fp.suggestions.length ? ' — الموجودين: ' + fp.suggestions.join(' / ') : ' — اسم الطرف إيه؟'), fp.suggestions);
       else out.partnerId = fp.partner.id;
       var fw = pickWh(db, p.wh);
-      if (!fw.wh) need('wh', fw.error + (fw.suggestions && fw.suggestions.length ? ': ' + fw.suggestions.join(' / ') : ''), fw.suggestions);
+      if (!fw.wh) need('wh', fw.error + (fw.suggestions && fw.suggestions.length ? ' — ' + fw.suggestions.join(' / ') : ''), fw.suggestions);
       else out.whId = fw.wh.id;
       /* مينفعش نفترض إنه دفع كاش: كلمة «اشتريت» مش معناها إن الفلوس خرجت من الخزنة.
          الافتراضي آجل، وكاش بس لو الرسالة قالت كده صريح. */
@@ -113,7 +113,7 @@
       if (!(amt > 0)) need('amount', 'المبلغ كام؟');
       else out.amount = amt;
       var fa = pickAccount(db, p.account);
-      if (!fa.acc) need('account', fa.error + (fa.suggestions && fa.suggestions.length ? ': ' + fa.suggestions.join(' / ') : ''), fa.suggestions);
+      if (!fa.acc) need('account', fa.error + (fa.suggestions && fa.suggestions.length ? ' — ' + fa.suggestions.join(' / ') : ''), fa.suggestions);
       else out.accountId = fa.acc.id;
       if (kind === 'collect' || kind === 'pay') {
         var fp2 = findPartner(db, p.partner, kind === 'collect' ? 'customer' : 'supplier');
@@ -131,41 +131,59 @@
   }
 
   /* التسجيل: كله بكود البرنامج نفسه — مفيش أي كتابة بإيد */
-  function apply(db, parsed) {
+  /* meta = مصدر الأمر: الرقم اللي بعت، وقت الرسالة، ومعرّف الأمر.
+     كل مستند بيتولد من أمر واتساب بيتكتب عليه مصدره ووقته — عشان أي حد يفتح المستند
+     يعرف إنه جه من واتساب، من مين، وامتى. */
+  function stampSrc(db, ids, meta) {
+    var m = meta || {};
+    var from = norm(m.from), at = String(m.at || new Date().toISOString());
+    (ids || []).forEach(function (id) {
+      if (!id) return;
+      var doc = (db.docs || []).filter(function (x) { return x.id === id; })[0];
+      if (!doc) return;
+      doc.src = { kind: 'whatsapp', from: from, at: at, commandId: String(m.id || '') };
+      var when = at.slice(0, 16).replace('T', ' ');
+      doc.srcAr = 'من واتساب' + (from ? ' — ' + from : '') + ' — ' + when;
+      try { GM.log(db, 'مصدر المستند', doc.no + ' — واتساب ' + (from || '') + ' ' + when); } catch (e) { }
+    });
+  }
+
+  function apply(db, parsed, meta) {
     var v = validate(db, parsed);
     if (!v.ok) return v;
-    var d = v.draft, made = [], err = null, revId = null;
+    var d = v.draft, made = [], ids = [], err = null, revId = null;
     try {
       if (d.kind === 'purchase') {
         var po = GM.createPO(db, { date: d.date, partnerId: d.partnerId, note: d.note, payMode: d.payMode, lines: [{ itemId: d.itemId, qty: d.qty, price: d.price, unitName: d.unitName || '' }] });
-        made.push(po.no);
+        made.push(po.no); ids.push(po.id);
         var grn = GM.receivePO(db, po.id, [{ poLineId: po.lines[0].id, qty: d.qty }]);
         if (grn && grn.error) err = grn.error;
-        else { made.push(grn.no); revId = grn.id; }
+        else { made.push(grn.no); ids.push(grn.id); revId = grn.id; }
       } else if (d.kind === 'sale') {
         var so = GM.createSO(db, { date: d.date, partnerId: d.partnerId, note: d.note, payMode: d.payMode, lines: [{ itemId: d.itemId, qty: d.qty, price: d.price, unitName: d.unitName || '' }] });
-        made.push(so.no);
+        made.push(so.no); ids.push(so.id);
         var dn = GM.deliverSO(db, so.id, [{ soLineId: so.lines[0].id, qty: d.qty }]);
         if (dn && dn.error) err = dn.error;
         else {
-          made.push(dn.no);
+          made.push(dn.no); ids.push(dn.id);
           var inv = GM.invoiceSO(db, so.id, [{ soLineId: so.lines[0].id, qty: d.qty }]);
           if (inv && inv.error) err = inv.error;
-          else { made.push(inv.no); revId = inv.id; }
+          else { made.push(inv.no); ids.push(inv.id); revId = inv.id; }
         }
       } else if (d.kind === 'expense') {
         var ex = GM.addExpense(db, { date: d.date, amount: d.amount, accountId: d.accountId, note: d.note || d.catName, cat: GM.ensureExpCats(db) && (GM.ensureExpCats(db).filter(function (c) { return low(c.name) === low(d.catName); })[0] || {}).id });
-        made.push(ex.no); revId = ex.id;
+        made.push(ex.no); ids.push(ex.id); revId = ex.id;
       } else if (d.kind === 'collect') {
         var rc = GM.addReceipt(db, { date: d.date, partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, note: d.note, advance: true });
-        made.push(rc.no); revId = rc.id;
+        made.push(rc.no); ids.push(rc.id); revId = rc.id;
       } else if (d.kind === 'pay') {
         var py = GM.addPayment(db, { date: d.date, partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, note: d.note, advance: true });
-        made.push(py.no); revId = py.id;
+        made.push(py.no); ids.push(py.id); revId = py.id;
       }
     } catch (e) { err = String((e && e.message) || e); }
     if (err) return { ok: false, error: err, made: made };
-    return { ok: true, draft: d, made: made, reverseId: revId };
+    stampSrc(db, ids, meta);
+    return { ok: true, draft: d, made: made, reverseId: revId, ids: ids };
   }
 
   /* الإرجاع: عكس متسلسل بكود البرنامج، مفيش أي مسح */

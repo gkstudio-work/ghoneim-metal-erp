@@ -122,6 +122,9 @@
       return changes.length;
     }
     function pending() { return queue().length; }
+    function stuckKey() { return 'gm_sync_stuck:' + companyId; }
+    function stuckList() { var a = read(stuckKey(), []); return Array.isArray(a) ? a : []; }
+    function stuckClear() { write(stuckKey(), []); }
     function lastRev() { return Number(read(R, 0)) || 0; }
     function setRev(n) { write(R, Number(n) || 0); }
 
@@ -134,13 +137,29 @@
         if (!res || res.ok !== true) return { ok: false, offline: true, pushed: 0, pending: q.length, error: (res || {}).error };
         /* الطابور بيتفضّى للجداول اللي نجحت بس — الجدول اللي فشل بيفضل مستني، ومفيش حاجة بتضيع */
         var failed = res.failed || {};
-        var done = {};
+        /* خطأ ثابت (400 / نوع بيانات غلط / صف مرفوض) مش بيطيب بإعادة المحاولة:
+           بيتشال من الطابور ويتحول لصف «محتاج تصحيح» — بدل ما يفضل يعيد للأبد. */
+        /* 400/409 ونوع بيانات غلط = خطأ ثابت. أما 404/جدول مش موجود فبيفضل في الطابور
+           (زي الشرائح: الجدول ممكن يتعمل بعدين والصف مايضيعش). */
+        var PERM = /supabase 4(00|09|22)|22P02|23502|23505|invalid input|violates/i;
+        var done = {}, stuck = [];
         q.forEach(function (c) {
-          /* شريحة فشلت لوحدها (gm_slices:<slice>) بتفضل في الطابور، والباقي بيفضى */
-          if (failed[c.table]) return;
-          if (c.table === 'gm_slices' && failed['gm_slices:' + String(c.id).split(SLICE_SEP)[0]]) return;
+          var fe = failed[c.table] || (c.table === 'gm_slices' ? failed['gm_slices:' + String(c.id).split(SLICE_SEP)[0]] : null);
+          if (fe) {
+            if (PERM.test(String(fe))) {
+              stuck.push({ table: c.table, id: c.id, error: String(fe).slice(0, 200), at: new Date().toISOString() });
+              done[c.table + '|' + c.id] = true;
+            }
+            return;
+          }
           done[c.table + '|' + c.id] = true;
         });
+        if (stuck.length) {
+          try {
+            var prev = read(stuckKey(), []);
+            write(stuckKey(), (Array.isArray(prev) ? prev : []).concat(stuck).slice(-50));
+          } catch (eS) { }
+        }
         var rest = queue().filter(function (c) { return !done[c.table + '|' + c.id]; });  /* اللي اتضاف أثناء الدفع يفضل */
         write(Q, rest);
         if (res.rev) setRev(Math.max(lastRev(), Number(res.rev) || 0));
@@ -297,6 +316,7 @@
 
     return { rowsOf: rowsOf, diff: diff, capture: capture, enqueue: enqueue, queue: queue, pending: pending,
       push: push, pull: pull, applyRows: applyRows, lastRev: lastRev, setRev: setRev,
+      stuckList: stuckList, stuckClear: stuckClear,
       setTransport: function (t) { transport = t; } };
   }
   /* ---- ناقل Supabase (PostgREST). مستخدمش لسه: المفاتيح لسه ماوصلتش ---- */
@@ -395,6 +415,15 @@
                 { method: 'DELETE', headers: hdr() });
             });
           }, Promise.resolve());
+        });
+      } else if (dels.length && table === 'doc_payments') {
+        /* id المدفوعة عندنا مركّب «معرّف المستند:رقم السطر»، والعمود id على السيرفر bigint.
+           فممنوع نبعت الـid المركّب — بنمسح حركات المستند كلها بمفتاح document_id. */
+        var delDocs = dels.map(function (x) { return String(x).split(':')[0]; })
+          .filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+        p = p.then(function () {
+          return call('doc_payments?company_id=eq.' + companyId + '&document_id=in.(' + delDocs.map(encodeURIComponent).join(',') + ')',
+            { method: 'DELETE', headers: hdr() });
         });
       } else if (dels.length) p = p.then(function () {
         return call(table + '?company_id=eq.' + companyId + '&id=in.(' + dels.map(encodeURIComponent).join(',') + ')', { method: 'DELETE', headers: hdr() });
