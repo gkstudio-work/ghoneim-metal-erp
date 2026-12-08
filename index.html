@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='02b35c2';</script>
+<script>window.GM_BUILD='43ce14e';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -1987,6 +1987,8 @@ var GM = (function () {
     var d = { id: uid('d'), kind: 'income', no: nextNo(db, 'IN'), date: data.date || today(), note: data.note || '',
       source: data.source || '', ref: data.ref || '', status: 'posted',
       lines: [{ qty: 1, price: amt }], pay: [{ accountId: data.accountId, amount: amt }] };
+    /* مصدر التوريد بالتفصيل: مين جابه ومن أنهي صفقة وبنسبة كام — بيتحفظ على المستند نفسه */
+    if (data.src && typeof data.src === 'object') d.src = data.src;
     db.docs.push(d); log(db, 'إيراد', d.no + ' ' + money(amt));
     return d;
   }
@@ -10889,26 +10891,30 @@ var GM_XLSX = (function () {
     if (!it) return;
     PC.buyPer = GM.isSet(it) ? GM.setRecipeBuy(db, it.id) : (Number(it.buy) || GM.avgCost(db, it.id) || 0);
     var sp = GM.priceFor(db, it.id, '', 'sale') || Number(it.price) || 0;
-    /* سعر البيع بييجي من الصنف لو موجود؛ والمكسب بالجنيه بيتظبط عليه عشان الخانات تفضل متسقة */
-    if (sp > 0) {
-      PC.sellPer = sp;
-      PC.profitPer = Math.round((sp - (Number(PC.buyPer) || 0) - (Number(PC.allInPer) || 0)) * 100) / 100;
-    }
+    if (sp > 0) PC.sellPer = sp;
+    pcDerive('itemId');
   }
-  /* سعر البيع = الشراء + التكليف + المكسب بالجنيه. اللي بيتكتب بإيده هو اللي بيمشي، والتاني بيتحسب. */
-  function pcSyncPer() {
+  /* الحاسبة ٣ أرقام: رأس المال، سعر القطعة عليّا، سعر البيع. مكسب القطعة بيتحسب = البيع − التكلفة.
+     ولو كتب المكسب بالجنيه بنفسه في التفاصيل الإضافية، سعر البيع بيتظبط عليه. */
+  function pcDerive(k) {
     var pc = pcState();
-    var buy = Number(pc.buyPer) || 0, allIn = Number(pc.allInPer) || 0, per = Number(pc.profitPer) || 0;
-    pc.sellPer = Math.round((buy + allIn + per) * 100) / 100;
-    var eS = document.querySelector('[data-pc="sellPer"]');
-    if (eS && document.activeElement !== eS) eS.value = pc.sellPer === 0 ? '' : pc.sellPer;
-    var eP = document.querySelector('[data-pc="profitPer"]');
-    if (eP && document.activeElement !== eP) eP.value = per === 0 ? '' : per;
+    var buy = Number(pc.buyPer) || 0, allIn = Number(pc.allInPer) || 0;
+    var sell = Number(pc.sellPer) || 0, per = Number(pc.profitPer) || 0;
+    if (k === 'profitPer') pc.sellPer = Math.round((buy + allIn + per) * 100) / 100;
+    else pc.profitPer = Math.round((sell - buy - allIn) * 100) / 100;
     /* نصيب الشركة = الباقي بعد الشريك ونصيبي. بنكتبه في الحالة بس لما النسب بقت نسبه هو،
        عشان ما نلمسش نسب شاشتي «حصة غنيم ميتل» و«حسابي الشخصي» من غير علمه. */
     if (pc.splitSet === true) {
       pc.companyPct = Math.max(0, Math.round((100 - (Number(pc.sharePct) || 0) - (Number(pc.captainPct) || 0)) * 100) / 100);
     }
+  }
+  /* الخانات على الشاشة بتتظبط على الحالة، من غير ما نلمس الخانة اللي هو بيكتب فيها */
+  function pcMirror() {
+    var pc = pcState();
+    [['sellPer', pc.sellPer], ['profitPer', pc.profitPer]].forEach(function (pr) {
+      var e = document.querySelector('[data-pc="' + pr[0] + '"]');
+      if (e && document.activeElement !== e) e.value = (pr[1] === 0 || pr[1] == null) ? '' : pr[1];
+    });
   }
   function pcBasisLine(r) {
     return 'الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها';
@@ -10928,26 +10934,27 @@ var GM_XLSX = (function () {
     if (!(d.gross > 0)) {
       warn = '<div style="margin:10px 16px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
         (d.gross < 0
-          ? 'المكسب بالسالب: سعر البيع أقل من الشراء والتكليف — الصفقة خسرانة <b>' + GM.fmt(Math.abs(d.gross)) + ' ج.م</b>. الشريك مابيتحمّلش خسارة، والخسارة كلها عليك.'
-          : 'المكسب صفر: سعر البيع = الشراء + التكليف، يعني مفيش ربح يتوزع. زوّد «المكسب بالجنيه».') +
+          ? 'سعر البيع أقل من التكلفة — الصفقة خسرانة <b>' + GM.fmt(Math.abs(d.gross)) + ' ج.م</b>. الشريك مابيتحمّلش خسارة، والخسارة كلها عليك.'
+          : 'مكسب القطعة صفر: سعر البيع = التكلفة، يعني مفيش ربح يتوزع.') +
         '</div>';
     }
     var overWarn = (Number(r.sharePct) + Number(r.captainPct) > 100)
       ? '<div style="margin:10px 16px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
         'النسب بتعدّي ١٠٠٪: شريك ' + GM.fmt(r.sharePct) + '% + أنا ' + GM.fmt(r.captainPct) + '% = ' + GM.fmt(Number(r.sharePct) + Number(r.captainPct)) + '%. ' +
-        'نصيبي اتقصّ عند الحساب عشان مايتعداش الربح — راجع النسب لو ده مش قصدك.</div>' : '';
+        'نصيبي اتقصّ عند الحساب عشان مايتعداش الربح.</div>' : '';
     var kpi = function (label, val, big) {
       return '<div class="kpi"><span>' + label + '</span><b' + (big ? ' style="font-size:19px"' : '') + '>' + val + '</b></div>';
     };
     var companyPct = d.gross > 0 ? Math.round(r.companyAmt / d.gross * 1000) / 10 : 0;
     var box = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px">' +
-      kpi('عدد الوحدات', GM.fmt(d.units)) +
+      kpi('مكسب القطعة', GM.fmt(d.unitProfit) + ' ج.م') +
+      kpi('عدد القطع', GM.fmt(d.units)) +
       kpi('إجمالي البيع', GM.fmt(d.revenue) + ' ج.م') +
-      kpi('المكسب', GM.fmt(d.gross) + ' ج.م', true) +
-      kpi('اللي يرجع للشريك (رأس ماله + نصيبه)', GM.fmt(r.partnerTake) + ' ج.م') +
+      kpi('إجمالي المكسب', GM.fmt(d.gross) + ' ج.م', true) +
       kpi('نصيب الشريك (' + GM.fmt(r.sharePct) + '%)', GM.fmt(r.partnerShare) + ' ج.م', true) +
       kpi('نصيبي أنا (' + GM.fmt(r.captainPct) + '%)', GM.fmt(r.captainShare) + ' ج.م', true) +
-      (r.companyAmt > 0 ? kpi('نصيب الشركة (' + GM.fmt(companyPct) + '%)', GM.fmt(r.companyAmt) + ' ج.م') : '') +
+      kpi('نصيب الشركة (' + GM.fmt(companyPct) + '%)', GM.fmt(r.companyAmt) + ' ج.م') +
+      kpi('اللي يرجع للشريك (رأس ماله + نصيبه)', GM.fmt(r.partnerTake) + ' ج.م') +
       '</div>';
     return warn + overWarn + box + pcStepsTable(r.steps) +
       '<p class="muted" style="font-size:11px;line-height:1.7;margin:0;padding:8px 16px 0">' + esc(pcBasisLine(d)) +
@@ -10961,22 +10968,17 @@ var GM_XLSX = (function () {
     var sets = items.filter(function (i) { return GM.isSet(i); });
     var prods = items.filter(function (i) { return !GM.isSet(i); });
     var sp = pcSplit();
-    var fld = function (k, label, hint, step) {
-      var v = pc[k];
+    var fld = function (k, label, hint, step, v0) {
+      var v = v0 == null ? pc[k] : v0;
       return '<label class="fld"><span>' + label + '</span><input data-pc="' + k + '" type="number" inputmode="decimal"' +
         (step ? ' step="' + step + '"' : '') + ' value="' + (v === 0 || v == null ? '' : v) + '" placeholder="' + (hint || '0') + '"></label>';
     };
-    return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1><p class="muted">أربع خانات: الصنف، الشراء، المكسب بالجنيه، رأس ماله — والباقي بيتطلع لوحده.</p></div></div>' +
+    return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1><p class="muted">٣ أرقام وبس: رأس ماله، سعر القطعة عليّا، وسعر البيع — والباقي بيتطلع لوحده.</p></div></div>' +
       '<div class="card"><div class="card-h"><h3>الحسبة</h3></div><div style="padding:0 16px 14px">' +
-        '<label class="fld"><span>١) الصنف</span><select data-pc="itemId"><option value="">— أدخلها بإيدي —</option>' +
-          (sets.length ? '<optgroup label="أطقم">' + sets.map(opt).join('') + '</optgroup>' : '') +
-          (prods.length ? '<optgroup label="منتجات">' + prods.map(opt).join('') + '</optgroup>' : '') +
-        '</select></label>' +
-        fld('buyPer', '٢) سعر الشراء / التكليف (ج.م)', '8', '0.01') +
-        fld('profitPer', '٣) المكسب بالجنيه (ج.م)', '2', '0.01') +
-        '<label class="fld"><span>سعر البيع (ج.م) — بيتطلع لوحده = شراء + مكسب</span><input data-pc="sellPer" type="number" inputmode="decimal" step="0.01" value="' + (pc.sellPer === 0 || pc.sellPer == null ? '' : pc.sellPer) + '" placeholder="10"></label>' +
-        fld('capital', '٤) رأس مال الشريك (ج.م)', '100000', '0.01') +
-        '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:-2px 0 0">لو اخترت صنف، سعر شرائه بييجي لوحده وتقدر تعدله. ولو عدّلت سعر البيع بنفسك، المكسب بالجنيه بيتظبط عليه.</p>' +
+        fld('capital', '١) رأس مال الشريك (ج.م)', '100000', '0.01') +
+        fld('buyPer', '٢) سعر القطعة عليّا (ج.م)', '6', '0.01') +
+        fld('sellPer', '٣) سعر البيع للقطعة (ج.م)', '7.75', '0.01') +
+        '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:-2px 0 0">مكسب القطعة بيتحسب لوحده = سعر البيع − التكلفة. لو عايز تختار صنف أو تكتب المكسب بالجنيه، هتلاقيهم في «تفاصيل إضافية» تحت.</p>' +
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>النتيجة</h3></div><div id="pcOut">' + pcReport() + '</div></div>' +
       '<div class="card"><div class="card-h"><h3>التوزيع بيني وبينه</h3></div><div style="padding:0 16px 14px">' +
@@ -10987,11 +10989,16 @@ var GM_XLSX = (function () {
         '<p class="muted" id="pcCo" style="font-size:12px;margin:2px 0 0">' + pcCoLine() + '</p>' +
         '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:6px 0 0">افتراضي الحاسبة ٥٠ ليه و٥٠ ليّ و٠ للشركة. لو عدّلتهم هنا، التعديل بيمشي كمان على شاشة «حصة غنيم ميتل من الشريك» و«حسابي الشخصي» — وسايب افتراضيهم ٥٠/٢٥/٢٥ لحد ما تعدّل بنفسك.</p>' +
       '</div></div>' +
-      '<div class="card"><div class="card-h"><h3>تفاصيل إضافية (اختياري)</h3></div><div style="padding:0 16px 14px">' +
-        fld('allInPer', 'تكليف كلي إضافي للوحدة (غير الشراء)', '0', '0.01') +
+      '<div class="card"><details id="pcExtra"><summary style="padding:13px 16px;cursor:pointer;font-weight:700;font-size:13.5px">تفاصيل إضافية (اختياري) — صنف، مكسب بالجنيه، تكليف كلي، نصيب من الخسارة</summary><div style="padding:0 16px 14px">' +
+        '<label class="fld"><span>الصنف (بيجيب سعر الشراء والبيع لوحده)</span><select data-pc="itemId"><option value="">— مفيش —</option>' +
+          (sets.length ? '<optgroup label="أطقم">' + sets.map(opt).join('') + '</optgroup>' : '') +
+          (prods.length ? '<optgroup label="منتجات">' + prods.map(opt).join('') + '</optgroup>' : '') +
+        '</select></label>' +
+        fld('profitPer', 'المكسب بالجنيه (لو عايز تحدده بنفسك)', '1.75', '0.01') +
+        fld('allInPer', 'تكليف كلي إضافي للقطعة (غير الشراء)', '0', '0.01') +
         fld('lossPct', 'نصيب الشريك من الخسارة %', '0', '0.1') +
         '<label class="chk"><input type="checkbox" data-pc="capitalCoversLabour"' + (pc.capitalCoversLabour === true ? ' checked' : '') + '><span>المبلغ بيغطي التكليف الكلي كمان</span></label>' +
-      '</div></div>' +
+      '</div></details></div>' +
       '<div class="card"><div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="pcPrint">طباعة تقرير الشريك</button>' +
       '<button class="btn" data-go="#/ghoneimShare">حصة غنيم ميتل من الشريك ›</button>' +
       '<button class="btn ghost" data-act="pcReset">تصفير</button></div></div>';
@@ -11713,6 +11720,21 @@ var GM_XLSX = (function () {
         (d.note ? '<p class="muted">' + esc(d.note) + '</p>' : '') +
         '<p class="muted">مستند افتتاحي — بيتعكس زي أي مستند، ومش بيتمسح.</p>';
       openModal(d.no, obBody + srcP, '<button class="btn ghost" data-close>إغلاق</button>' + revDocBtn(d), true);
+      if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
+      return;
+    }
+    if (d.kind === 'receipt' || d.kind === 'payment' || d.kind === 'income' || d.kind === 'acctransfer') {
+      var ms = moveSource(d);
+      var msRows = ms.lines.map(function (l) { return '<tr><td class="muted" style="width:40%">' + esc(l[0]) + '</td><td><b>' + esc(String(l[1])) + '</b></td></tr>'; }).join('');
+      var msPay = (d.pay || []).map(function (p3) { var a3 = acc(p3.accountId) || {}; return '<div>' + esc(a3.name || '—') + ': <b>' + GM.money(p3.amount) + '</b></div>'; }).join('');
+      var msBody = '<div class="doc-meta"><div><span>النوع</span><b>' + esc(ms.type) + '</b></div><div><span>التاريخ</span><b>' + dmy(d.date) + '</b></div>' +
+        '<div><span>المبلغ</span><b>' + GM.money(docAmount(d)) + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div></div>' +
+        (ms.ok
+          ? '<div class="card-h" style="border-top:1px solid hsl(214 18% 94%)"><h3>المصدر</h3></div><div class="tblwrap"><table class="tbl"><tbody>' + msRows + '</tbody></table></div>'
+          : '<p style="font-size:12px;line-height:1.7;margin:10px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px">مستند قديم من غير مصدر معروف — مفيش أي مصدر اتخترع له.</p>') +
+        (msPay ? '<div class="tot" style="text-align:start">' + msPay + '</div>' : '') +
+        (d.note ? '<p class="muted">' + esc(d.note) + '</p>' : '') + srcP;
+      openModal(d.no, msBody, '<button class="btn ghost" data-close>إغلاق</button>' + revDocBtn(d), true);
       if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
       return;
     }
@@ -14403,9 +14425,8 @@ var GM_XLSX = (function () {
     else if (k === 'managerBasis') pc.managerBasis = v || '';
     else pc[k] = (v === '' || v == null) ? 0 : (isNaN(Number(v)) ? v : Number(v));
     if (k === 'sharePct' || k === 'captainPct') pc.splitSet = true;   /* عدّل النسب بنفسه */
-    /* عدّل سعر البيع بنفسه؟ يبقى المكسب بالجنيه هو اللي بيتحسب، مش العكس */
-    if (k === 'sellPer') pc.profitPer = Math.round(((Number(pc.sellPer) || 0) - (Number(pc.buyPer) || 0) - (Number(pc.allInPer) || 0)) * 100) / 100;
-    pcSyncPer();
+    pcDerive(k);
+    pcMirror();
     if (persist) pcSave();
     var out = $('#pcOut');
     if (out) out.innerHTML = pcReport();
@@ -14569,6 +14590,8 @@ var GM_XLSX = (function () {
     }
   });
   document.addEventListener('click', function (e) {
+    var mvRow = e.target.closest('[data-move]');
+    if (mvRow && !e.target.closest('button')) { moveModal(mvRow.getAttribute('data-move')); return; }
     if (e.target.id === 'taxSave') {
       var st2 = GM.settingsOf(db);
       var rv = ($('#taxRate').value || '').trim();
@@ -14676,8 +14699,22 @@ var GM_XLSX = (function () {
       if (!(gsR.amount > 0)) { toast('مفيش حصة تتسجل', true); return; }
       var gsPrev = GM.incomeDoc(db, 'PARTNER-SHARE', GM.today());
       if (gsPrev) { toast('حصة الشركة مسجلة النهارده (' + gsPrev.no + ') — اعكسها الأول لو عايز تغيّرها', true); return; }
-      confirmBox('تسجيل حصة الشركة', 'هيتسجل إيراد ' + GM.money(gsR.amount) + ' في ' + gsAccName + ' بتاريخ ' + GM.today() + ' كحصة الشركة من صفقة الشريك. متأكد؟', 'تسجيل', function () {
-        var gsD = GM.addIncome(db, { amount: gsR.amount, accountId: gsAcc, date: GM.today(), ref: 'PARTNER-SHARE', source: 'partner', note: 'حصة غنيم ميتل من صفقة الشريك — ' + GM.fmt(gsR.pct) + '% من ' + gsR.basisName });
+      /* توريد بمصدر: الشريك، الصفقة، الربح الأساسي، النسبة، والمبلغ — مش حركة خزنة عريانة */
+      formModal('تسجيل حصة الشركة — ' + GM.money(gsR.amount), [
+        { name: 'partnerName', label: 'اسم الشريك', value: (gsState().lastPartner || '') },
+        { name: 'dealNo', label: 'رقم الصفقة (اختياري)', value: '' },
+        { name: 'dealDate', label: 'تاريخ الصفقة', type: 'date', value: GM.today() }
+      ], 'تسجيل في ' + gsAccName, function (f) {
+        var nmP = String(f.partnerName || '').trim();
+        if (!nmP) { toast('اكتب اسم الشريك — التوريد لازم يقول الفلوس جت منين', true); return false; }
+        var gsD = GM.addIncome(db, {
+          amount: gsR.amount, accountId: gsAcc, date: GM.today(), ref: 'PARTNER-SHARE', source: 'partner',
+          src: { partnerName: nmP, dealNo: String(f.dealNo || '').trim(), dealDate: f.dealDate || GM.today(),
+            base: gsR.base, pct: gsR.pct, basis: gsR.basisName, amount: gsR.amount },
+          note: 'حصة غنيم ميتل من صفقة الشريك — ' + nmP + (String(f.dealNo || '').trim() ? ' (' + String(f.dealNo).trim() + ')' : '') +
+            ' — ' + GM.fmt(gsR.pct) + '% من ' + gsR.basisName + ' ' + GM.money(gsR.base)
+        });
+        gsState().lastPartner = nmP; gsSave();
         save(); render(); toast('اتسجلت: ' + gsD.no + ' — ' + GM.money(gsR.amount));
       });
       return;
@@ -15684,15 +15721,94 @@ var GM_XLSX = (function () {
         return '<td>' + esc(d.note || '—') + '</td><td>' + esc(GM.expCatName(db, d)) + '</td><td><b>' + GM.fmt(GM.docTotal(d)) + '</b></td>';
       }, 'مفيش مصروفات.', [4]) + '</div>';
   };
+  /* مصدر كل حركة خزنة — من المستند نفسه. اللي مش معروف بيتعلّم «بدون مصدر»، ومفيش اختراع. */
+  function moveSource(d) {
+    var S = { ok: false, type: (KIND[d.kind] || {}).label || d.kind, who: '', lines: [] };
+    var p = d.partnerId ? partner(d.partnerId) : null;
+    var pay = d.pay || [];
+    var accNameOf = function (id) { var a = acc(id); return a ? a.name : '—'; };
+    if (d.kind === 'receipt') {
+      S.type = 'تحصيل';
+      if (p) { S.who = p.name; S.lines.push(['العميل', p.name + (p.phone ? ' — ' + p.phone : '')]); }
+      S.lines.push(['نوع الحركة', d.advance ? 'دفعة مقدمة' : 'تحصيل على المديونية']);
+      if (d.ref) S.lines.push(['مرجع', d.ref]);
+      if (d.src && d.src.invoiceNo) S.lines.push(['فاتورة', d.src.invoiceNo]);
+      if (d.auto && d.sourceId) { var sv = db.docs.filter(function (x) { return x.id === d.sourceId; })[0]; if (sv) S.lines.push(['اتعمل تلقائي من', sv.no]); }
+    } else if (d.kind === 'payment') {
+      S.type = 'دفعة مورد';
+      if (p) { S.who = p.name; S.lines.push(['المورد', p.name + (p.phone ? ' — ' + p.phone : '')]); }
+      S.lines.push(['نوع الحركة', d.advance ? 'دفعة مقدمة' : 'دفعة على المستحق']);
+      if (d.ref) S.lines.push(['مرجع', d.ref]);
+      if (d.auto && d.sourceId) { var sv2 = db.docs.filter(function (x) { return x.id === d.sourceId; })[0]; if (sv2) S.lines.push(['اتعمل تلقائي من', sv2.no]); }
+    } else if (d.kind === 'expense') {
+      S.type = 'مصروف';
+      S.who = GM.expCatName(db, d);
+      S.lines.push(['القسم', GM.expCatName(db, d)]);
+      if (d.note) S.lines.push(['البيان', d.note]);
+    } else if (d.kind === 'income') {
+      if (d.src && d.src.partnerName) {
+        S.type = 'حصة شريك';
+        S.who = d.src.partnerName;
+        S.lines.push(['الشريك', d.src.partnerName]);
+        if (d.src.dealNo) S.lines.push(['رقم الصفقة', d.src.dealNo]);
+        if (d.src.dealDate) S.lines.push(['تاريخ الصفقة', dmy(d.src.dealDate)]);
+        if (d.src.base != null) S.lines.push(['الربح الأساسي', GM.money(d.src.base)]);
+        if (d.src.pct != null) S.lines.push(['النسبة', GM.fmt(d.src.pct) + '%' + (d.src.basis ? ' من ' + d.src.basis : '')]);
+      } else {
+        S.type = 'إيراد';
+        if (d.note) S.lines.push(['البيان', d.note]);
+        if (d.ref) S.lines.push(['مرجع', d.ref]);
+      }
+    } else if (d.kind === 'acctransfer') {
+      S.type = 'تحويل بين الحسابات';
+      var from = pay.filter(function (x) { return Number(x.amount) < 0; })[0];
+      var to = pay.filter(function (x) { return Number(x.amount) > 0; })[0];
+      if (from) S.lines.push(['من حساب', accNameOf(from.accountId)]);
+      if (to) { S.lines.push(['إلى حساب', accNameOf(to.accountId)]); S.who = accNameOf(to.accountId); }
+    } else if (d.kind === 'opening') {
+      S.type = 'رصيد افتتاحي';
+      if (pay[0]) { S.lines.push(['الحساب', accNameOf(pay[0].accountId)]); S.who = accNameOf(pay[0].accountId); }
+      if (d.note) S.lines.push(['البيان', d.note]);
+    } else {
+      if (p) { S.lines.push(['الطرف', p.name]); S.who = p.name; }
+      if (d.note) S.lines.push(['البيان', d.note]);
+    }
+    if (!S.lines.length) { S.who = 'بدون مصدر'; S.ok = false; } else S.ok = true;
+    return S;
+  }
+  function moveModal(id) {
+    var d = db.docs.filter(function (x) { return x.id === id; })[0];
+    if (!d) return;
+    var s2 = moveSource(d);
+    var rows = s2.lines.map(function (l) { return '<tr><td class="muted" style="width:40%">' + esc(l[0]) + '</td><td><b>' + esc(String(l[1])) + '</b></td></tr>'; }).join('');
+    var payL = (d.pay || []).map(function (p2) { var a = acc(p2.accountId) || {}; return '<div>' + esc(a.name || '—') + ': <b>' + GM.money(p2.amount) + '</b></div>'; }).join('');
+    var body = '<div class="doc-meta"><div><span>النوع</span><b>' + esc(s2.type) + '</b></div><div><span>المبلغ</span><b>' + GM.money(docAmount(d)) + '</b></div>' +
+      '<div><span>التاريخ</span><b>' + dmy(d.date) + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div></div>' +
+      (s2.ok
+        ? '<div class="card-h" style="border-top:1px solid hsl(214 18% 94%)"><h3>المصدر</h3></div><div class="tblwrap"><table class="tbl"><tbody>' + rows + '</tbody></table></div>'
+        : '<p style="font-size:12px;line-height:1.7;margin:10px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px">الحركة دي مسجلة من غير مصدر معروف. مش هنخترع ليها مصدر — لو تعرف جت منين، سجلها بمستند جديد.</p>') +
+      (payL ? '<div class="tot" style="text-align:start">' + payL + '</div>' : '');
+    openModal('تفاصيل الحركة — ' + d.no, body, '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="mvDoc">افتح المستند</button>' + revDocBtn(d), true);
+    if ($('#mvDoc')) $('#mvDoc').onclick = function () { closeModal(); viewDoc(id); };
+    if ($('#dRev')) $('#dRev').onclick = function () { closeModal(); reverseAsk(id); };
+  }
   R.moves = function () {
     var docs = db.docs.filter(function (d) { return ['receipt', 'payment', 'expense', 'income', 'acctransfer', 'opening'].indexOf(d.kind) >= 0; });
+    var noSrc = 0;
     var rows = docs.slice().reverse().map(function (d) {
-      return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</td><td>' + dmy(d.date) + '</td>' +
-        '<td>' + esc(d.partnerId ? pname(d.partnerId) : (d.note || (d.kind === 'opening' ? 'رصيد افتتاحي' : '—'))) + '</td><td><b>' + GM.fmt(docAmount(d)) + '</b></td>' +
+      var s2 = moveSource(d);
+      if (!s2.ok) noSrc++;
+      return '<tr data-move="' + d.id + '" style="cursor:pointer">' +
+        '<td class="mono">' + esc(d.no) + '</td>' +
+        '<td>' + esc(s2.type) + '</td>' +
+        '<td>' + dmy(d.date) + '</td>' +
+        '<td>' + (s2.ok ? esc(s2.who || '—') : '<span class="pill rev">بدون مصدر</span>') + '</td>' +
+        '<td><b>' + GM.fmt(docAmount(d)) + '</b></td>' +
         '<td class="row-act">' + (d.reversed ? '<span class="pill rev">معكوس</span>' : revBtn(d)) + '</td></tr>';
     });
-    return pageHead('الحركات المالية', docs.length + ' حركة') +
-      cardTable(['الرقم', 'النوع', 'التاريخ', 'الطرف', 'المبلغ', ''], rows, 'مفيش حركات مالية.');
+    return pageHead('الحركات المالية', docs.length + ' حركة' + (noSrc ? ' — منها ' + noSrc + ' بدون مصدر' : '')) +
+      '<div class="card"><p class="muted" style="font-size:12px;line-height:1.7;margin:0;padding:10px 16px 0">كل حركة هنا ليها مستند ومصدر. دوس على أي سطر تشوف جت منين وتفتح المستند.</p></div>' +
+      cardTable(['الرقم', 'النوع', 'التاريخ', 'المصدر', 'المبلغ', ''], rows, 'مفيش حركات مالية.');
   };
   /* ---------- whatsapp ---------- */
   var WA_TOK_KEY = 'gm_wa_token';
