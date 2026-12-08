@@ -4,7 +4,12 @@
    3. recompute stock value, account balances and profit from the tables
    4. compare with what the app computes for the same book
    5. prove RLS: a non-member sees zero rows */
-const { PGlite } = require('@electric-sql/pglite');
+let PGlite = null;
+try { PGlite = require('@electric-sql/pglite').PGlite; } catch (e) {
+  /* المكتبة مش متسطبة على الجهاز ده: الفحص بيتخطى برسالة واضحة بدل ما يقع */
+  console.log('تخطّي: فحص السكيما محتاج @electric-sql/pglite (npm i @electric-sql/pglite) — الفحص ده بيتشغّل على جهاز التطوير بس');
+  process.exit(0);
+}
 const fs = require('fs');
 const GM = require('../logic.js');
 

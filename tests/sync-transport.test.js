@@ -55,7 +55,20 @@ global.fetch = function (url, opt) {
   var r3 = await bad.push();
   /* الفشل بقى لكل جدول لوحده: الرفع بيرجع ok مع قايمة failed، والطابور بيفضل للجداول اللي فشلت */
   ok('a rejected table is named in failed', Object.keys(r3.failed || {}), ['items']);
-  ok('a rejected push keeps its rows in the queue', bad.pending(), 1);
+  /* العقد بقى: خطأ ثابت (400 / نوع بيانات) بيتشال من الطابور ويتحول لصف «محتاج تصحيح»،
+     عشان مايفضلش يعيد للأبد. والصف مايضيعش — بيتسجل في stuckList. */
+  ok('a permanently rejected row leaves the retry queue', bad.pending(), 0);
+  ok('the rejected row is kept for fixing', (bad.stuckList() || []).length, 1);
+  ok('the rejected row names its table', ((bad.stuckList() || [])[0] || {}).table, 'items');
+  /* أما جدول مش موجود (404) فالصف بيفضل مستني — زي الشرائح اللي جدولها ممكن يتعمل بعدين */
+  status = 404;
+  var miss = GM_SYNC.create({
+    storage: { _s: {}, getItem: function (k) { return this._s[k] || null; }, setItem: function (k, v) { this._s[k] = v; }, removeItem: function (k) { delete this._s[k]; } },
+    transport: GM_SYNC.postgrest(url, key, { token: 'device-token' }), companyId: 'co-1'
+  });
+  miss.enqueue([{ table: 'items', id: 'i1', op: 'upsert', row: { id: 'i1', name: 'x' } }]);
+  await miss.push();
+  ok('a missing table keeps its rows in the queue', miss.pending(), 1);
 
   /* رقم مستند متكرر: القاعدة بترفض بـ409 (مفتاح فريد company_id,no)،
      والمزامنة بتاخد رقم جديد من البرنامج وتعيد مرة واحدة بدل ما تضيع المستند */
@@ -115,6 +128,75 @@ global.fetch = function (url, opt) {
   await t4.push('co-1', [{ table: 'gm_slices', id: 'cheques|ch1', op: 'delete' }]);
   var sd = calls.filter(function (c) { return c.method === 'DELETE'; })[0];
   ok('deleting a slice row targets slice and id', sd.url.indexOf('slice=eq.cheques') > 0 && sd.url.indexOf('id=eq.ch1') > 0, true);
+
+  /* ---- «محتاج تصحيح»: تفاصيل الصف + «حاول تاني» + رجوع تلقائي مرة واحدة ---- */
+  var mem = function () { return { _s: {}, getItem: function (k) { return this._s[k] || null; }, setItem: function (k, v) { this._s[k] = v; }, removeItem: function (k) { delete this._s[k]; } }; };
+  var serve = function (failTable, code) {
+    global.fetch = function (url, opt) {
+      var hit = failTable && url.indexOf('/rest/v1/' + failTable) > 0;
+      return Promise.resolve(hit
+        ? { ok: false, status: 400, text: function () { return Promise.resolve('{"code":"' + (code || '22P02') + '","message":"invalid input syntax"}'); } }
+        : { ok: true, status: 201, text: function () { return Promise.resolve((opt && opt.method === 'POST') ? '' : '[]'); } });
+    };
+  };
+
+  serve(null, null);
+  var s1 = GM_SYNC.create({ storage: mem(), transport: GM_SYNC.postgrest(url, key, { token: 'device-token' }), companyId: 'co-1' });
+  serve('documents', '23505');
+  s1.enqueue([{ table: 'documents', id: 'd9', op: 'upsert', row: { id: 'd9', no: 'INV-9' } }]);
+  await s1.push();
+  var sk1 = s1.stuckList()[0] || {};
+  ok('the rejected row keeps what it was doing', sk1.op, 'upsert');
+  ok('the rejected row keeps the server reason', /23505/.test(String(sk1.error)), true);
+  ok('the rejected row says when it was rejected', !!sk1.at, true);
+  ok('the first rejection is still open for one automatic retry', Number(sk1.tries) || 0, 0);
+
+  /* «حاول تاني»: الصف بيرجع للطابور والقايمة تتفضى */
+  ok('retry returns how many rows went back', s1.stuckRetry('documents', 'd9'), 1);
+  ok('retry clears the row from the fix list', s1.stuckList().length, 0);
+  ok('retry puts the row back in the queue', s1.pending(), 1);
+
+  /* صف واقف + رفعة ناجحة = فرصة تلقائية واحدة بعدها، وبعدها مابيعيدش لوحده */
+  serve('items', '23502');
+  var s2 = GM_SYNC.create({ storage: mem(), transport: GM_SYNC.postgrest(url, key, { token: 'device-token' }), companyId: 'co-1' });
+  s2.stuckMark('items', 'i8', 'supabase 400 not-null violation', 0, { id: 'i8', name: 'x' });
+  ok('a stuck row is listed', s2.stuckList().length, 1);
+  await s2.push();
+  ok('no automatic retry before any successful push', s2.pending(), 0);
+  s2.enqueue([{ table: 'partners', id: 'p1', op: 'upsert', row: { id: 'p1', name: 'x' } }]);
+  await s2.push();
+  ok('the successful push does not carry the stuck row yet', s2.pending(), 0);
+  ok('the stuck row is still listed', s2.stuckList().length, 1);
+  await s2.push();
+  ok('the next push carries the stuck row once', s2.pending(), 0);
+  ok('the row is marked as retried once', Number((s2.stuckList()[0] || {}).tries), 1);
+  await s2.push();
+  ok('a row that keeps failing is not retried forever', s2.pending(), 0);
+
+  /* نفس الصف لو المشكلة اتصلحت: الرفعة التلقائية بتنجح وبيتشال من القايمة */
+  serve(null, null);
+  var s3 = GM_SYNC.create({ storage: mem(), transport: GM_SYNC.postgrest(url, key, { token: 'device-token' }), companyId: 'co-1' });
+  s3.stuckMark('items', 'i9', 'supabase 400 invalid input', 0, { id: 'i9', name: 'x' });
+  s3.enqueue([{ table: 'partners', id: 'p1', op: 'upsert', row: { id: 'p1', name: 'x' } }]);
+  await s3.push();
+  await s3.push();
+  ok('a stuck row that goes through leaves the fix list', s3.stuckList().length, 0);
+  ok('and the queue is empty again', s3.pending(), 0);
+
+  /* الصف بيتعاد بأحدث نسخة من الدفتر، مش بنسخة وقت الرفض */
+  var sentBodies = [];
+  global.fetch = function (url, opt) {
+    sentBodies.push(String((opt || {}).body || ''));
+    return Promise.resolve({ ok: true, status: 201, text: function () { return Promise.resolve((opt && opt.method === 'POST') ? '' : '[]'); } });
+  };
+  var s4 = GM_SYNC.create({ storage: mem(), transport: GM_SYNC.postgrest(url, key, { token: 'device-token' }), companyId: 'co-1',
+    rowOf: function (t, id) { return (t === 'items' && id === 'i5') ? { id: 'i5', name: 'الاسم الجديد' } : null; } });
+  s4.stuckMark('items', 'i5', 'supabase 400 invalid input', 0, { id: 'i5', name: 'الاسم القديم' });
+  s4.enqueue([{ table: 'partners', id: 'p1', op: 'upsert', row: { id: 'p1', name: 'x' } }]);
+  await s4.push();
+  await s4.push();
+  ok('the retry carries the current row, not the stale snapshot',
+    sentBodies.some(function (b) { return b.indexOf('الاسم الجديد') >= 0 && b.indexOf('الاسم القديم') < 0; }), true);
 
   console.log('---');
   console.log(pass + ' passed, ' + fail + ' failed');

@@ -1,39 +1,40 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='0b6800f';</script>
+<script>window.GM_BUILD='6af5506';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
 <title>GHONEIM METAL — نظام الإدارة</title>
 <script>
-/* إزالة نسخة قديمة من البرنامج كانت مسجّلة service worker وبتخدم نفسها من الكاش
-   للأبد. بيتمسح الـservice worker والكاش بس — بيانات الشغل في localStorage
-   مابتتلمسش خالص. Removal of an older build's service worker and caches only;
-   the app's saved data is never touched. */
+/* الأوفلاين: بنسجّل service worker (sw.js) بيخدم البرنامج من الكاش لو النت قطع.
+   لو حصلت مشكلة نسخة قديمة عالقة: نفس اللينك ومعاه ?gmclean=1 — بيمسح الـSW والكاش
+   ويعيد التحميل، وبيانات الشغل في localStorage مابتتلمسش. */
 (function () {
   try {
     if (!('serviceWorker' in navigator)) return;
     var href = location.href;
-    var cleaned = href.indexOf('gmclean=1') >= 0;
-    navigator.serviceWorker.getRegistrations().then(function (regs) {
-      var had = !!(regs && regs.length);
-      var controlled = !!navigator.serviceWorker.controller;
-      var jobs = (regs || []).map(function (r) { return r.unregister(); });
-      var cacheJob = (window.caches && caches.keys) ? caches.keys().then(function (keys) {
+    if (href.indexOf('gmclean=1') >= 0) {
+      var jobs = navigator.serviceWorker.getRegistrations().then(function (regs) {
+        return Promise.all((regs || []).map(function (r) { return r.unregister(); }));
+      });
+      var cj = (window.caches && caches.keys) ? caches.keys().then(function (keys) {
         return Promise.all(keys.map(function (k) { return caches.delete(k); }));
       }) : Promise.resolve();
-      return Promise.all(jobs.concat([cacheJob])).then(function () {
-        if (!had && !controlled) {
-          if (cleaned) { try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { } }
-          return;
-        }
-        if (cleaned) return;
-        var base = href.split('#')[0];
-        base += (base.indexOf('?') >= 0 ? '&' : '?') + 'gmclean=1';
-        location.replace(base + location.hash);
-      });
-    }).catch(function () { });
+      Promise.all([jobs, cj]).then(function () {
+        try {
+          var clean = href.split('#')[0].replace(/[?&]gmclean=1/, '').replace(/[?&]$/, '');
+          history.replaceState(null, '', clean + location.hash);
+        } catch (e) { }
+        location.reload();
+      }).catch(function () { });
+      return;
+    }
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        try { reg.update(); } catch (e) { }
+      }).catch(function () { });
+    });
   } catch (e) { }
 })();
 </script>
@@ -9466,7 +9467,9 @@ var GM_XLSX = (function () {
           var what = doc ? ((KIND[doc.kind] ? KIND[doc.kind].label : doc.kind) + ' ' + (doc.no || '')) : (SYNC_TABLE_AR[x.table] || 'تعديل');
           var when = doc ? dmy(doc.date) : (x.at ? dmy(String(x.at).slice(0, 10)) : '—');
           return '<tr><td>' + esc(what) + '</td><td class="date">' + esc(when) + '</td>' +
-            '<td>' + esc(syncWhy(x.error)) + '<div class="muted m-hide" dir="ltr" style="font-size:10.5px;line-height:1.5">' + esc(String(x.error || '').slice(0, 80)) + '</div></td>' +
+            '<td>' + esc(syncWhy(x.error)) +
+              '<details class="m-hide" style="margin-top:4px"><summary class="muted" style="font-size:11px;cursor:pointer">تفاصيل للدعم</summary>' +
+              '<div class="muted" dir="ltr" style="font-size:10.5px;line-height:1.5;word-break:break-word">' + esc(String(x.error || '').slice(0, 90)) + '</div></details></td>' +
             '<td class="row-act"><button class="btn sm" data-stuck-retry="' + esc(x.table) + '|' + esc(x.id) + '">حاول تاني</button></td></tr>';
         }).join('');
         return '<div class="card"><div class="card-h"><h3>محتاج تصحيح</h3><span class="pill rev">' + GM.fmt(stuck.length) + ' تعديل</span></div>' +
@@ -10332,7 +10335,8 @@ var GM_XLSX = (function () {
           var b = GM.partnerBalance(db, p.id);
           return '<tr><td><b>' + esc(p.name) + '</b></td><td>' + (p.kind === 'customer' ? 'عميل' : 'مورد') + '</td><td class="mono">' + esc(p.phone || '') + '</td><td class="' + (b < 0 && !hidePrices() ? 'neg' : '') + '">' + balText(b) + '</td>' +
             '<td class="row-act"><button class="btn sm ghost" data-trace="partner" data-trace-id="' + p.id + '">منين؟</button>' +
-            (isOwner() ? '<button class="btn sm ghost" data-partner-del="' + p.id + '">حذف</button>' : '') + '</td></tr>';
+            (isOwner() ? '<button class="btn sm ghost" data-edit-partner="' + p.id + '">تعديل</button>' +
+              '<button class="btn sm ghost" data-partner-del="' + p.id + '">حذف</button>' : '') + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش عملاء أو موردين.</p>') + '</div>';
   };
   function docList(kind, title, actionsFn, newLink) {
@@ -10949,6 +10953,8 @@ var GM_XLSX = (function () {
          بيتفتح بالكود gmcloud=1 لو احتجناه يوم من الأيام. */
       (location.search.indexOf('gmcloud=1') >= 0 ? cloudCard() : '') +
       '<div class="card"><div class="card-h"><h3>إصدار البرنامج</h3></div><div style="padding:4px 16px 14px">' +
+        '<p class="muted" style="line-height:1.9">من غير نت: <b>' + (offlineReady() ? 'شغال — البرنامج بيفتح من الجهاز' : 'لسه بيتجهز') + '</b>' +
+        ' <button class="btn ghost sm" data-act="appUpdate" style="margin-inline-start:8px">نزّل آخر نسخة</button></p>' +
         '<p class="muted" style="line-height:1.9">الإصدار اللي شغال عندك دلوقتي: <b dir="ltr" style="font-family:monospace">' + esc((typeof window !== 'undefined' && window.GM_BUILD) || 'غير معروف') + '</b>' +
         '<br>لو حد قال إن حاجة مش شغالة، الرقم ده هو اللي بيقول إذا كان عنده آخر نسخة ولا نسخة قديمة محفوظة في المتصفح. لو مش آخر إصدار: افتح اللينك ومعاه <span dir="ltr" style="font-family:monospace">?gmclean=1</span> مرة واحدة.</p></div></div>' +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
@@ -10958,6 +10964,10 @@ var GM_XLSX = (function () {
       }).join('') + '</tbody></table></div>';
   };
   /* فاتورة الضريبة: النسبة ورقم التسجيل والترقيم — كله هو اللي بيكتبه، ومفيش نسبة افتراضية */
+  /* البرنامج بيفتح من غير نت لما الـservice worker يكون مسجّل ومسيطر على الصفحة */
+  function offlineReady() {
+    try { return !!(typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller); } catch (e) { return false; }
+  }
   function taxCard() {
     var st = GM.settingsOf(db);
     var lock = st.invLocked || null;
@@ -11258,7 +11268,8 @@ var GM_XLSX = (function () {
 
   /* ---------- reports ---------- */
   /* تصدير الإكسل: الفلوس بألوف من غير كسور (.00)، والتاريخ يوم/شهر/سنة — نفس اللي بيشوفه في الشاشة */
-  function csvMoney(n) { var v = Math.round(Number(n) || 0); return GM.fmt(v).replace(/\.00$/, ''); }
+  /* رقم خام من غير فاصلة ألوف عشان إكسل يجمعه (15000 مش 15,000)، وبيتقرب لأقرب قرش */
+  function csvMoney(n) { var v = Math.round((Number(n) || 0) * 100) / 100; return String(v); }
   function csvDate(d) { return dmy(d); }
   function csv(name, rows) {
     var s = rows.map(function (r) { return r.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(','); }).join('\r\n');
@@ -13088,6 +13099,18 @@ var GM_XLSX = (function () {
     /* الترحيل (استلام/تسليم/فاتورة) بيتحكم فيه PERM جوه الدالة، مش مستوى الشاشة —
        المحاسب مستواه ٢ وبيترحّل زي المالك. اللي هنا للحذف والإدارة بس. */
     if (!canFull() && (t.dataset.delUser || t.dataset.delRole || t.dataset.delStage || t.dataset.delAsset || t.dataset.opening || t.dataset.startPr)) { toast('دورك مابيسمحش بالحذف', true); return; }
+    /* «نزّل آخر نسخة»: بيشيل الـservice worker والكاش ويعيد التحميل — الداتا مابتتلمسش */
+    if (t.dataset.act === 'appUpdate') {
+      var jobs = ('serviceWorker' in navigator) ? navigator.serviceWorker.getRegistrations().then(function (rs) {
+        return Promise.all(rs.map(function (r) { return r.unregister(); }));
+      }) : Promise.resolve();
+      var cj = (window.caches && caches.keys) ? caches.keys().then(function (ks) {
+        return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+      }) : Promise.resolve();
+      toast('بننزّل آخر نسخة…');
+      Promise.all([jobs, cj]).then(function () { location.reload(); }).catch(function () { location.reload(); });
+      return;
+    }
     if (readOnly() && (t.dataset.saveRole || t.dataset.delRole || t.dataset.opening || t.dataset.act || t.dataset.recv || t.dataset.dlv || t.dataset.inv || t.dataset.rev || t.dataset.finish || t.dataset.collect || t.dataset.editItem || t.dataset.conv || t.dataset.delUser || t.dataset.editDoc || t.dataset.delDoc || t.dataset.startPr || t.dataset.delStage || t.dataset.delAsset)) { toast('صلاحية قراءة فقط', true); return; }
     if (t.dataset.editDoc) { editDoc(t.dataset.editDoc); return; }
     if (t.dataset.act === 'auditnow') { auditRunNow('يدوي'); toast('الفحص خلص'); render(); return; }
@@ -13915,7 +13938,22 @@ var GM_XLSX = (function () {
       GM.log(db, 'قسم مصروف جديد', ncName); save(); render(); toast('اتضاف قسم ' + ncName);
       return;
     }
-    /* مفيش «حفظ الاسم» على صف القسم — القاعدة: الحذف بس وللمالك، زي صف المخزن */
+    var ecEd = e.target.closest('[data-expcat-edit]');
+    if (ecEd) {
+      if (!isOwner()) { toast('تعديل الأقسام للمالك بس', true); return; }
+      var cc = GM.expCat(db, ecEd.getAttribute('data-expcat-edit')); if (!cc) return;
+      var oldName = cc.name;
+      formModal('تعديل قسم', [{ name: 'name', label: 'اسم القسم', value: cc.name }], 'حفظ', function (d) {
+        var nm2 = String(d.name || '').trim();
+        if (!nm2) { toast('الاسم مطلوب', true); return false; }
+        if (nm2 === oldName) { toast('الاسم زي ما هو'); return; }
+        cc.name = nm2;
+        /* مصاريف القسم اللي اتسجلت قبل كده بتاخد الاسم الجديد كمان — الاسم بس، مفيش أي مبلغ بيتلمس */
+        (db.docs || []).forEach(function (d) { if (d.kind === 'expense' && d.cat === cc.id) d.catName = nm2; });
+        GM.log(db, 'تغيير اسم قسم', oldName + ' ← ' + nm2); save(); render(); toast('اتغير الاسم');
+      });
+      return;
+    }
     var ecDel = e.target.closest('[data-expcat-del]');
     if (ecDel) {
       if (!isOwner()) { toast('حذف الأقسام للمالك بس', true); return; }
@@ -14527,7 +14565,8 @@ var GM_XLSX = (function () {
       return '<tr><td><b>' + esc(w.name) + '</b><div class="muted" style="font-size:11px">' + esc(whKindName(w)) + '</div></td><td>' + lines + ' صنف</td><td>' + (hp ? '•••' : GM.fmt(v)) + '</td>' +
         /* صف المخزن: «حذف» للمالك بس — مفيش «تعديل» على الصف */
         '<td class="row-act">' + (hp ? '' : '<button class="btn sm ghost" data-trace="whvalue" data-trace-id="' + w.id + '">منين؟</button>') +
-          (isOwner() ? '<button class="btn sm ghost" data-wh-del="' + w.id + '">حذف</button>' : '') + '</td></tr>';
+          (isOwner() ? '<button class="btn sm ghost" data-wh-edit="' + w.id + '">تعديل</button>' +
+            '<button class="btn sm ghost" data-wh-del="' + w.id + '">حذف</button>' : '') + '</td></tr>';
     });
     var tot = db.whs.reduce(function (s, w) { return s + GM.whValue(db, w.id); }, 0);
     var oth = otherStockValue();
@@ -14698,7 +14737,8 @@ var GM_XLSX = (function () {
       return '<tr><td><b>' + esc(p.name) + '</b>' + (p.taxNo ? '<div class="muted" style="font-size:11px">ضريبي <span dir="ltr">' + esc(p.taxNo) + '</span></div>' : '') + '</td><td class="mono">' + esc(p.phone || '') + '</td>' +
         '<td class="' + (b < 0 && !hidePrices() ? 'neg' : '') + '">' + balText(b) + '</td>' +
         /* صف الطرف: «حذف» للمالك بس — مفيش «تعديل» على الصف */
-        '<td class="row-act">' + (isOwner() ? '<button class="btn sm ghost" data-partner-del="' + p.id + '">حذف</button>' : '') + '</td></tr>';
+        '<td class="row-act">' + (isOwner() ? '<button class="btn sm ghost" data-edit-partner="' + p.id + '">تعديل</button>' +
+          '<button class="btn sm ghost" data-partner-del="' + p.id + '">حذف</button>' : '') + '</td></tr>';
     });
     return pageHead(title, list.length + ' طرف', permCan('add', 'partner') ? '<button class="btn primary" data-act="newPartner">+ ' + (kind === 'customer' ? 'عميل' : 'مورد') + '</button>' : '') +
       cardTable(['الاسم', 'الهاتف', 'الرصيد', ''], rows, 'مفيش سجلات.');
@@ -14759,10 +14799,12 @@ var GM_XLSX = (function () {
     var cats = GM.ensureExpCats(db);
     var rg = expRange();
     var sm = GM.expenseSummary(db, rg.from, rg.to);
-    /* صف القسم: اسم مقروء + «حذف» للمالك بس — مفيش تعديل على الصف */
+    /* صف القسم: للمالك خانة اسم + «حفظ الاسم» + «حذف»؛ لأي دور تاني اسم مقروء بس */
     var catRows = cats.map(function (c) {
+      if (!isOwner()) return '<tr><td style="width:100%">' + esc(c.name) + '</td><td></td></tr>';
       return '<tr><td style="width:100%">' + esc(c.name) + '</td>' +
-        '<td>' + (isOwner() ? '<button class="btn sm danger" data-expcat-del="' + c.id + '">حذف</button>' : '') + '</td></tr>';
+        '<td style="white-space:nowrap"><button class="btn sm ghost" data-expcat-edit="' + c.id + '">تعديل</button>' +
+        '<button class="btn sm danger" data-expcat-del="' + c.id + '">حذف</button></td></tr>';
     }).join('');
     var sumRows = sm.rows.map(function (r) {
       return '<tr><td style="width:100%">' + esc(r.name) + '</td><td>' + r.count + '</td><td><b>' + GM.fmt(r.total) + '</b></td></tr>';
@@ -14782,7 +14824,7 @@ var GM_XLSX = (function () {
         sumRows +
         '<tr style="border-top:2px solid #cfd6df"><td><b>الإجمالي</b></td><td><b>' + sm.count + '</b></td><td><b>' + GM.fmt(sm.total) + '</b></td></tr>' +
       '</tbody></table></div></div>';
-    var catCard = '<div class="card"><div class="card-h"><h3>أقسام المصروفات</h3><span class="muted" style="font-size:11.5px">بتضيفها من هنا — والحذف للمالك بس</span></div>' +
+    var catCard = '<div class="card"><div class="card-h"><h3>أقسام المصروفات</h3><span class="muted" style="font-size:11.5px">إنت اللي بتكتبها وتغيّرها</span></div>' +
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>القسم</th><th></th></tr></thead><tbody>' + catRows + '</tbody></table></div>' +
       '<div style="padding:10px 16px 14px"><label class="fld"><span>قسم جديد</span><input id="expCatNew" placeholder="مثال: المصعد"></label>' +
       (permCan('add', 'expense') ? '<button class="btn primary sm" data-act="expCatAdd">+ ضيف القسم</button>' : '') +

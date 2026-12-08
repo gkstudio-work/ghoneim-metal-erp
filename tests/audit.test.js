@@ -52,7 +52,11 @@ console.log('1) دفتر سليم');
 {
   const db = cleanBook();
   const r = AUDIT.run(db);
-  ok(r.total === 7, 'المدقق بيفحص 7 ثوابت (زاد بند التحصيل التلقائي للفاتورة النقدية)');
+  const EXPECTED = ['moves', 'stock', 'partners', 'accounts', 'profit', 'links', 'cashauto', 'zeroprice', 'saleprice', 'priceest'];
+  ok(r.checks.map(c => c.id).join(',') === EXPECTED.join(','),
+    'المدقق بيفحص الـ10 بنود دي بالظبط وبنفس الترتيب (لو بند اتشال أو اتضاف الاختبار بيفشل)',
+    r.checks.map(c => c.id).join(','));
+  ok(r.total === EXPECTED.length, 'عدد البنود = ' + EXPECTED.length, String(r.total));
   r.checks.forEach(c => ok(c.ok, 'الثابت سليم: ' + c.title, c.detail));
   ok(r.failed === 0, 'مفيش أي فرق في دفتر سليم');
   ok(GM.physical(db, 'i1') === 6, 'الرصيد 6 بعد البيع (اختبار الكتاب نفسه)');
@@ -138,6 +142,71 @@ console.log('7) رقم مستند مكرر + رابط مقطوع');
   ok(check(r, 'links').ok === false, 'المدقق لقط التكرار والرابط المقطوع');
   const d = JSON.stringify(check(r, 'links').bad);
   ok(d.includes('مكرر') && d.includes('مش موجود'), 'السببين مذكورين', d);
+}
+
+console.log('8) فاتورة نقدية من غير تحصيل تلقائي');
+{
+  const db = cleanBook();
+  const inv = db.docs.filter(d => d.kind === 'invoice')[0];
+  inv.payMode = 'cash';
+  db.docs = db.docs.filter(d => d.sourceId !== inv.id);
+  const c = check(AUDIT.run(db), 'cashauto');
+  ok(c.ok === false, 'المدقق لقط الفاتورة النقدية اللي مفيش لها تحصيل تلقائي');
+  ok(JSON.stringify(c.bad).includes(inv.no), 'رقم الفاتورة مذكور', JSON.stringify(c.bad));
+
+  /* التحصيل موجود بس معكوس = نفس الحكم، والسبب مختلف */
+  const db2 = cleanBook();
+  const inv2 = db2.docs.filter(d => d.kind === 'invoice')[0];
+  inv2.payMode = 'cash';
+  db2.docs.push({ id: 'autoX', kind: 'receipt', no: 'RC-9', date: inv2.date, partnerId: inv2.partnerId,
+    sourceId: inv2.id, auto: true, reversed: true, lines: [], pay: [] });
+  const c2 = check(AUDIT.run(db2), 'cashauto');
+  ok(c2.ok === false, 'التحصيل التلقائي المعكوس بيلقطه كمان');
+  ok(JSON.stringify(c2.bad).includes('اتعكست'), 'والسبب مكتوب: التحصيل التلقائي اتعكس', JSON.stringify(c2.bad));
+}
+
+console.log('9) مستند شراء دخل الدفتر بسعر صفر');
+{
+  const db = cleanBook();
+  const po = GM.createPO(db, { partnerId: 's1', lines: [{ itemId: 'i1', qty: 1, price: 0 }] });
+  GM.receivePO(db, po.id, {});
+  const c = check(AUDIT.run(db), 'zeroprice');
+  ok(c.ok === false, 'المدقق لقط سطر دخل بسعر صفر');
+  ok(JSON.stringify(c.bad).includes('حديد'), 'الصنف مذكور', JSON.stringify(c.bad));
+}
+
+console.log('10) مستند بيع بسعر صفر');
+{
+  const db = cleanBook();
+  /* البرنامج نفسه بيرفض يبيع بسعر صفر — البند ده شبكة أمان لو السعر وصل صفر بأي طريق تاني */
+  const guard = GM.createSO(db, { partnerId: 'c1', lines: [{ itemId: 'i1', qty: 2, price: 0 }] });
+  ok(!!guard.error, 'أمر البيع بسعر صفر مرفوض من الأصل', JSON.stringify(guard));
+  const inv = db.docs.filter(d => d.kind === 'invoice')[0];
+  inv.lines[0].price = 0;
+  const c = check(AUDIT.run(db), 'saleprice');
+  ok(c.ok === false, 'المدقق لقط سطر بيع سعره صفر (بيتحصّل من العميل ومحدش يخترعه)');
+  ok(JSON.stringify(c.bad).includes('حديد'), 'الصنف مذكور', JSON.stringify(c.bad));
+}
+
+console.log('11) سعر كتبه البرنامج ومحتاج تأكيد المالك');
+{
+  const db = cleanBook();
+  const inv = db.docs.filter(d => d.kind === 'invoice')[0];
+  inv.lines[0].priceEst = true;
+  const c = check(AUDIT.run(db), 'priceest');
+  ok(c.ok === false, 'البند أحمر لحد ما المالك يأكد');
+  ok(JSON.stringify(c.bad).includes(inv.no), 'المستند مذكور', JSON.stringify(c.bad));
+  db.meta = db.meta || {}; db.meta.priceAckCount = 1;
+  ok(check(AUDIT.run(db), 'priceest').ok === true, 'لما المالك يأكد البند يعدّي');
+}
+
+console.log('12) شغل موظف بره دفتر الشركة');
+{
+  const db = cleanBook();
+  const c = check(AUDIT.run(db, { np: [{ who: 'موظف المخزن', docs: 2, moves: 0 }] }), 'npbooks');
+  ok(c.ok === false, 'المدقق لقط نسخة موظف فيها شغل بره الدفتر');
+  ok(JSON.stringify(c.bad).includes('موظف المخزن'), 'الموظف مذكور', JSON.stringify(c.bad));
+  ok(check(AUDIT.run(db, { np: [{ who: 'موظف', docs: 0, moves: 0 }] }), 'npbooks').ok === true, 'نسخة فاضية مابتتحسبش');
 }
 
 console.log('\n' + pass + '/' + (pass + fail) + ' اختبار ناجح');
