@@ -6982,24 +6982,45 @@ var GM_XLSX = (function () {
     if ($('#lgOpen')) $('#lgOpen').onclick = function () { closeModal(); openingForm(accId); };
     if ($('#lgRev')) $('#lgRev').onclick = function () { closeModal(); reverseAsk(ob.id); };
   }
-  /* طرف مكتوب بالإيد في شاشة تحصيل/دفع: موجود = يتختار، جديد = يتعمل ويتسجل (مالك بس) */
-  function partnerFromTyped(nm0, kind, where) {
+  /* طرف مكتوب بالإيد في شاشة تحصيل/دفع: الدالة دي بتقرر بس — مفيش أي حاجة بتتكتب في الدفتر هنا.
+     موجود = {id}، جديد = {create: الاسم} (بيتعمل جوّه الحفظ)، قريب = {near, typed}. */
+  function partnerFromTyped(nm0, kind) {
     var nm = String(nm0 || '').trim();
     if (!nm) return null;
     var list = db.partners.filter(function (x) { return x.kind === kind; });
     var hit = list.filter(function (x) { return normAr(x.name) === normAr(nm); })[0];
     if (hit) return { id: hit.id };
     if (!isOwner()) return { error: '«' + nm + '» مش موجود — الإضافة للمالك بس' };
+    if (nearOkName() === nm) return { create: nm };     /* الكاشير أكّد «لأ، اعمل جديد» */
     var near = nearName(list.map(function (x) { return x.name; }), nm);
     if (near) {
       var np = list.filter(function (x) { return x.name === near.name; })[0];
       return { near: { id: np.id, name: np.name }, typed: nm };
     }
-    var p = { id: GM.uid('p'), kind: kind, name: nm, phone: '' };
+    return { create: nm };
+  }
+  /* تأكيد «اعمل جديد» على الفورم نفسه: عمره ما بيعمل طرف، بيسمح للحفظ إنه يعمله */
+  function nearOkName() { var f = $('#frm'); return f ? String(f.getAttribute('data-newok') || '') : ''; }
+  function nearOkSet(nm) { var f = $('#frm'); if (f) f.setAttribute('data-newok', String(nm || '')); }
+  /* الطرف الجديد بيتعمل جوّه الحفظ نفسه: لو المستند فشل بيتشال، ولو الفورم اتقفل مفيش حاجة بتتعمل */
+  function partnerPending(res, kind, where) {
+    if (!res || !res.create) return { id: '', done: function () { } };
+    var p = { id: GM.uid('p'), kind: kind, name: res.create, phone: '' };
     db.partners.push(p);
-    GM.log(db, 'إضافة ' + (kind === 'supplier' ? 'مورد' : 'عميل') + ' من ' + where, nm);
-    save();
-    return { id: p.id };
+    return {
+      id: p.id,
+      done: function (r) {
+        if (r && r.error) {
+          var ix = -1;
+          for (var i = 0; i < db.partners.length; i++) { if (db.partners[i].id === p.id) { ix = i; break; } }
+          if (ix >= 0) db.partners.splice(ix, 1);
+          return;
+        }
+        GM.log(db, 'إضافة ' + (kind === 'supplier' ? 'مورد' : 'عميل') + ' من ' + where, p.name);
+        nearOkSet('');
+        save();
+      }
+    };
   }
   /* سؤال الاسم القريب جوه فورم التحصيل/الدفع: «أيوه اختاره» أو «لأ اعمل جديد» — مش رفض */
   function askNearInForm(near, nm, kind, where) {
@@ -7014,20 +7035,14 @@ var GM_XLSX = (function () {
     $('#frmNearUse').onclick = function () {
       var sel = $('#frm [name="partnerId"]'); if (sel) sel.value = near.id;
       var t = $('#frm [name="partnerNew"]'); if (t) t.value = '';
+      nearOkSet('');
       box.innerHTML = '';
       var ok = $('#fOk'); if (ok) ok.click();
     };
     $('#frmNearNew').onclick = function () {
-      var p = { id: GM.uid('p'), kind: kind, name: nm, phone: '' };
-      db.partners.push(p);
-      GM.log(db, 'إضافة ' + (kind === 'supplier' ? 'مورد' : 'عميل') + ' من ' + where, nm);
-      save();
-      var sel = $('#frm [name="partnerId"]');
-      if (sel) {
-        var o = document.createElement('option'); o.value = p.id; o.textContent = p.name;
-        sel.appendChild(o); sel.value = p.id;
-      }
-      var t = $('#frm [name="partnerNew"]'); if (t) t.value = '';
+      /* مفيش طرف بيتعمل هنا: بنقول للحفظ إن الاسم ده جديد، والطرف بيتعمل وقت الحفظ بس */
+      nearOkSet(nm);
+      var t = $('#frm [name="partnerNew"]'); if (t) t.value = nm;
       box.innerHTML = '';
       var ok = $('#fOk'); if (ok) ok.click();
     };
@@ -7044,12 +7059,17 @@ var GM_XLSX = (function () {
       { name: 'advance', label: 'نوع الحركة', type: 'select', options: [{ value: '', label: 'تحصيل على المديونية' }, { value: '1', label: 'دفعة مقدمة (أكبر من المديونية)' }] }
     ].concat(isOwner() ? [{ name: 'partnerNew', label: 'أو عميل جديد (اكتب اسمه هنا)' }] : []), 'تسجيل', function (d) {
       if (!permCan('add', 'collection')) return toast(permWhy('add', 'collection'), true);
-      var pidN = partnerFromTyped(d.partnerNew, 'customer', 'التحصيل');
+      var pidN = partnerFromTyped(d.partnerNew, 'customer');
       if (pidN && pidN.error) return toast(pidN.error, true);
       if (pidN && pidN.near) { askNearInForm(pidN.near, pidN.typed, 'customer', 'التحصيل'); return false; }
       if (pidN && pidN.id) d.partnerId = pidN.id;
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
-      var r = act(function () { return GM.addReceipt(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
+      var r = act(function () {
+        var pend = partnerPending(pidN, 'customer', 'التحصيل');
+        var res = GM.addReceipt(db, { partnerId: pend.id || d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' });
+        pend.done(res);
+        return res;
+      });
       if (r) toast('تم تسجيل التحصيل');
     });
     showDebtNote('partnerId', 'receipt');
@@ -7082,12 +7102,17 @@ var GM_XLSX = (function () {
       { name: 'advance', label: 'نوع الحركة', type: 'select', options: [{ value: '', label: 'دفعة على المستحق' }, { value: '1', label: 'دفعة مقدمة (أكبر من المستحق)' }] }
     ].concat(isOwner() ? [{ name: 'partnerNew', label: 'أو مورد جديد (اكتب اسمه هنا)' }] : []), 'تسجيل', function (d) {
       if (!permCan('add', 'supplierPayment')) { toast(permWhy('add', 'supplierPayment'), true); return false; }
-      var pidP = partnerFromTyped(d.partnerNew, 'supplier', 'الدفع');
+      var pidP = partnerFromTyped(d.partnerNew, 'supplier');
       if (pidP && pidP.error) return toast(pidP.error, true);
       if (pidP && pidP.near) { askNearInForm(pidP.near, pidP.typed, 'supplier', 'الدفع'); return false; }
       if (pidP && pidP.id) d.partnerId = pidP.id;
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
-      var r = act(function () { return GM.addPayment(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
+      var r = act(function () {
+        var pendP = partnerPending(pidP, 'supplier', 'الدفع');
+        var resP = GM.addPayment(db, { partnerId: pendP.id || d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' });
+        pendP.done(resP);
+        return resP;
+      });
       if (r) toast('تم تسجيل الدفعة');
     });
     showDebtNote('partnerId', 'payment');
