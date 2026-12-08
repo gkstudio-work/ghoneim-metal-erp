@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='711c8fd';</script>
+<script>window.GM_BUILD='0198605';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -9722,7 +9722,7 @@ var GM_XLSX = (function () {
   function normAr(x) {
     return String(x || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '')
       .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647')
-      .replace(/[\u0624\u0626]/g, '\u0621').replace(/\s+/g, ' ').trim().toLowerCase();
+      .replace(/\u0624/g, '\u0648').replace(/\u0626/g, '\u064A').replace(/\s+/g, ' ').trim().toLowerCase();
   }
   function lev(a, b) {
     a = String(a); b = String(b);
@@ -9742,12 +9742,20 @@ var GM_XLSX = (function () {
   function nearName(names, nm) {
     var t = normAr(nm), best = null;
     if (!t) return null;
+    var tt = t.split(' ');
     names.forEach(function (x) {
       var c = normAr(x); if (!c || c === t) return;
       var sc = 1 - lev(c, t) / Math.max(c.length, t.length);
+      var ct = c.split(' ');
+      var shortT = tt.length <= ct.length ? tt : ct;
+      var longT = tt.length <= ct.length ? ct : tt;
+      /* كل كلمات الأقصر موجودة في الأطول = نفس الاسم بكلمة زيادة («النور» جوه «شركة النور») */
+      var allIn = shortT.every(function (w) { return longT.indexOf(w) >= 0; });
+      if (allIn) sc = Math.max(sc, 0.9);
+      else if (c.indexOf(t) === 0 || t.indexOf(c) === 0) sc = Math.max(sc, 0.85);   /* بداية واحدة */
       if (!best || sc > best.score) best = { name: x, score: sc };
     });
-    return (best && best.score >= 0.8) ? best : null;
+    return (best && best.score >= 0.75) ? best : null;
   }
   function docBuilder(kind, partnerKind, dir, existing) {
     if (!existing) {
@@ -14759,12 +14767,46 @@ var GM_XLSX = (function () {
     if (hit) return { id: hit.id };
     if (!isOwner()) return { error: '«' + nm + '» مش موجود — الإضافة للمالك بس' };
     var near = nearName(list.map(function (x) { return x.name; }), nm);
-    if (near) return { error: 'فيه بالفعل «' + near.name + '» قريب من «' + nm + '» — اختاره من القايمة' };
+    if (near) {
+      var np = list.filter(function (x) { return x.name === near.name; })[0];
+      return { near: { id: np.id, name: np.name }, typed: nm };
+    }
     var p = { id: GM.uid('p'), kind: kind, name: nm, phone: '' };
     db.partners.push(p);
     GM.log(db, 'إضافة ' + (kind === 'supplier' ? 'مورد' : 'عميل') + ' من ' + where, nm);
     save();
     return { id: p.id };
+  }
+  /* سؤال الاسم القريب جوه فورم التحصيل/الدفع: «أيوه اختاره» أو «لأ اعمل جديد» — مش رفض */
+  function askNearInForm(near, nm, kind, where) {
+    var f = $('#frm'); if (!f) return;
+    var box = $('#frmNear');
+    if (!box) { box = document.createElement('div'); box.id = 'frmNear'; box.style.margin = '4px 0 8px'; f.appendChild(box); }
+    box.innerHTML = '<div style="border:1px solid #f0c36d;background:#fffaf0;border-radius:9px;padding:8px 10px;font-size:12px">' +
+      'فيه بالفعل «' + esc(near.name) + '» قريب من «' + esc(nm) + '» — تقصده؟' +
+      '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
+      '<button type="button" class="btn sm primary" id="frmNearUse">أيوه، اختار «' + esc(near.name) + '»</button>' +
+      '<button type="button" class="btn sm ghost" id="frmNearNew">لأ، اعمل جديد «' + esc(nm) + '»</button></div></div>';
+    $('#frmNearUse').onclick = function () {
+      var sel = $('#frm [name="partnerId"]'); if (sel) sel.value = near.id;
+      var t = $('#frm [name="partnerNew"]'); if (t) t.value = '';
+      box.innerHTML = '';
+      var ok = $('#fOk'); if (ok) ok.click();
+    };
+    $('#frmNearNew').onclick = function () {
+      var p = { id: GM.uid('p'), kind: kind, name: nm, phone: '' };
+      db.partners.push(p);
+      GM.log(db, 'إضافة ' + (kind === 'supplier' ? 'مورد' : 'عميل') + ' من ' + where, nm);
+      save();
+      var sel = $('#frm [name="partnerId"]');
+      if (sel) {
+        var o = document.createElement('option'); o.value = p.id; o.textContent = p.name;
+        sel.appendChild(o); sel.value = p.id;
+      }
+      var t = $('#frm [name="partnerNew"]'); if (t) t.value = '';
+      box.innerHTML = '';
+      var ok = $('#fOk'); if (ok) ok.click();
+    };
   }
   function collectForm(partnerId, suggested, ref) {
     if (!permCan('add', 'collection')) return toast(permWhy('add', 'collection'), true);
@@ -14780,6 +14822,7 @@ var GM_XLSX = (function () {
       if (!permCan('add', 'collection')) return toast(permWhy('add', 'collection'), true);
       var pidN = partnerFromTyped(d.partnerNew, 'customer', 'التحصيل');
       if (pidN && pidN.error) return toast(pidN.error, true);
+      if (pidN && pidN.near) { askNearInForm(pidN.near, pidN.typed, 'customer', 'التحصيل'); return false; }
       if (pidN && pidN.id) d.partnerId = pidN.id;
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var r = act(function () { return GM.addReceipt(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
@@ -14817,6 +14860,7 @@ var GM_XLSX = (function () {
       if (!permCan('add', 'supplierPayment')) { toast(permWhy('add', 'supplierPayment'), true); return false; }
       var pidP = partnerFromTyped(d.partnerNew, 'supplier', 'الدفع');
       if (pidP && pidP.error) return toast(pidP.error, true);
+      if (pidP && pidP.near) { askNearInForm(pidP.near, pidP.typed, 'supplier', 'الدفع'); return false; }
       if (pidP && pidP.id) d.partnerId = pidP.id;
       if (!(Number(d.amount) > 0)) return toast('المبلغ لازم أكبر من صفر', true);
       var r = act(function () { return GM.addPayment(db, { partnerId: d.partnerId, amount: d.amount, accountId: d.accountId, date: d.date, ref: d.ref, advance: d.advance === '1' }); });
