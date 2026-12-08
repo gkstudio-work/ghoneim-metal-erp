@@ -976,7 +976,7 @@ var GM_XLSX = (function () {
     bar.innerHTML = '<b style="flex:0 0 auto">⚠ فحص الحسابات</b>' +
       '<span style="flex:1 1 auto;overflow:hidden;text-overflow:ellipsis">' + auditCountAr(r.failed) +
       (auditFixHint(r) ? ' — ' + esc(auditFixHint(r)) : '') + '</span>' +
-      '<button class="btn sm" id="auditBarAll" style="flex:0 0 auto;background:#fff;color:#b3261e">اعرض</button>' +
+      '<button class="btn sm" id="auditBarAll" style="flex:0 0 auto;background:#fff;color:var(--danger)">اعرض</button>' +
       '<button class="btn sm" id="auditBarX" style="flex:0 0 auto;background:transparent;color:#fff;border:1px solid #fff;padding:2px 8px">×</button>';
     document.getElementById('auditBarAll').onclick = function () { go('#/auditcheck'); };
     document.getElementById('auditBarX').onclick = function () {
@@ -1651,7 +1651,7 @@ var GM_XLSX = (function () {
       (SYNC_STATE.blocked === 'pull' ? '<div class="warnbar" style="margin:8px 0">مش قادر أسحب من السحابة، فمفيش رفع ولا نسخة سحابية لحد ما النت يرجع.</div>' : '') +
       '<div class="qa wrap" style="padding:8px 0"><button class="btn primary" data-act="cloudBk"' + (ready ? '' : ' disabled') + '>نسخة سحابية الآن</button>' +
       (rollbackInfo() ? '<button class="btn ghost" data-act="rollbackNow">رجوع لنسخة ما قبل الاسترجاع — ' + esc(CLOUDBK.label((rollbackInfo() || {}).at)) + ' (' + GM.fmt((rollbackInfo() || {}).docs || 0) + ' مستند)</button>' : '') + '</div>' +
-      (ready ? '' : '<p class="muted" style="color:#b26a00">المزامنة مش شغالة على الجهاز ده. شغّلها من كارت «النسخة الاحتياطية السحابية» تحت الأول.</p>') +
+      (ready ? '' : '<p class="muted" style="color:var(--note-fg)">المزامنة مش شغالة على الجهاز ده. شغّلها من كارت «النسخة الاحتياطية السحابية» تحت الأول.</p>') +
 
       (isOwner()
         ? '<div style="' + sep + '"><b>١) جهاز جديد — كود دعوة</b>' +
@@ -1691,14 +1691,14 @@ var GM_XLSX = (function () {
     return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3>' +
       (isPrimaryDevice() ? '<span class="pill ok">الجهاز الأساسي</span>' : '') + '</div>' +
       /* رسالة واحدة واضحة: النسخ والاسترجاع شغالين، المزامنة بين جهازين لسه تحت التجهيز */
-      '<p style="background:#eef6ff;color:#123;border:1px solid #cfe3f7;border-radius:8px;padding:9px 12px;line-height:1.8;' +
+      '<p style="background:var(--hint-bg);color:#123;border:1px solid var(--hint-bd);border-radius:8px;padding:9px 12px;line-height:1.8;' +
       'font-weight:600;margin:0 0 8px;white-space:normal;overflow:visible;box-sizing:border-box">' +
       'النسخ الاحتياطي والاسترجاع بكود الاسترجاع شغالين. المزامنة بين جهازين لسه تحت التجهيز.</p>' +
       '<p class="muted" style="line-height:1.9"><b>شغّل المزامنة على الجهاز اللي فيه شغلك</b> — ده الجهاز الأساسي، وهو اللي بياخد النسخة اليومية.<br>' +
       'على أي جهاز جديد: خد كود الاسترجاع من الجهاز الأساسي، اكتبه في كارت الاسترجاع تحت، ودوس «استرجاع من السحابة».</p>' +
       '<p class="muted"><span class="pill ' + (on ? (SYNC_STATE.last ? 'rev' : 'ok') : 'warn') + '">' + (on ? 'شغالة' : 'مطفية') + '</span> ' + line + '</p>' +
       '<p class="muted">السحابة مرآة للاحتياطي بس. الدفتر الأساسي هو اللي على الجهاز، ومفيش رقم بيتحسب من السحابة.</p>' +
-      (syncChoicePending() ? '<div style="margin:10px 0;padding:10px 12px;border:1px solid #f0c36d;background:#fff8e6;border-radius:8px">' +
+      (syncChoicePending() ? '<div style="margin:10px 0;padding:10px 12px;border:1px solid var(--note-bd);background:var(--note-bg-2);border-radius:8px">' +
         '<p style="margin:0 0 6px;font-weight:700">الجهاز ده فيه بيانات بالفعل</p>' +
         '<p class="muted" style="margin:0 0 8px;line-height:1.8">قبل ما نشغّل النسخة السحابية: تنضم لشركة موجودة بكود الدعوة، ولا ترفع دفتر الجهاز ده كشركة جديدة؟</p>' +
         '<div class="qa wrap"><button class="btn primary" data-act="syncNewCompany">ارفع بيانات الجهاز ده كشركة جديدة</button>' +
@@ -2198,7 +2198,7 @@ var GM_XLSX = (function () {
           var near = nearName(list.map(function (x) { return x.name; }), nm);
           if (near) {
             var nearP = list.filter(function (x) { return x.name === near.name; })[0];
-            if (pSug) pSug.innerHTML = '<div style="border:1px solid #f0c36d;background:#fffaf0;border-radius:9px;padding:8px 10px;font-size:12px">' +
+            if (pSug) pSug.innerHTML = '<div style="border:1px solid var(--note-bd);background:var(--note-bg-2);border-radius:9px;padding:8px 10px;font-size:12px">' +
               'فيه بالفعل «' + esc(near.name) + '» — تقصده؟' +
               '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
               '<button type="button" class="btn sm primary" id="pUseNear">أيوه، اختار «' + esc(near.name) + '»</button>' +
@@ -2567,7 +2567,7 @@ var GM_XLSX = (function () {
     var f = null;
     try { f = JSON.parse(localStorage.getItem('gm_sync_fail') || 'null'); } catch (e) { return ''; }
     if (!f || !f.table) return '';
-    return '<div class="card" style="border-right:6px solid #b3261e;padding:12px 16px">' +
+    return '<div class="card" style="border-right:6px solid var(--danger);padding:12px 16px">' +
       '<div><span class="pill rev">مزامنة</span> <b>حاجة مش بتترفع للسحابة دلوقتي.</b></div>' +
       '<div class="muted" style="font-size:12.5px;line-height:1.7;margin-top:4px">التعديلات محفوظة على الجهاز ومش هتضيع. ' +
       'ابعتلي صورة الرسالة دي وأنا أظبطها.</div>' +
@@ -2581,7 +2581,7 @@ var GM_XLSX = (function () {
       GM.fmt(n('danger')) + ' خطر، ' + GM.fmt(n('warn')) + ' تحذير، ' + GM.fmt(n('info')) + ' معلومة</p></div>' +
       '<div class="qa"><button class="btn" data-act="alertsRefresh">حدّث</button></div></div>' +
       syncFailBanner() +
-      (!syncOn() ? '<div class="card" style="border-right:6px solid #b26a00;padding:12px 16px"><div><span class="pill warn">النسخ على النت</span> <b>النسخ على النت واقف.</b></div>' +
+      (!syncOn() ? '<div class="card" style="border-right:6px solid var(--note-fg);padding:12px 16px"><div><span class="pill warn">النسخ على النت</span> <b>النسخ على النت واقف.</b></div>' +
         '<div class="muted" style="font-size:12.5px;line-height:1.7;margin-top:4px">بياناتك على الجهاز ومحفوظة. النسخ الاحتياطي على النت مش شغال دلوقتي.</div></div>' : '') +
       (all.length ? '<div class="card" style="padding:6px 0">' + shown.map(function (a) {
         var tg = alertTarget(a);
@@ -3008,14 +3008,14 @@ var GM_XLSX = (function () {
     var d = r.deal;
     var warn = '';
     if (!(d.gross > 0)) {
-      warn = '<div style="margin:10px 16px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
+      warn = '<div style="margin:10px 16px 0;background:var(--note-bg);border:1px solid var(--note-bd);color:var(--note-fg);border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
         (d.gross < 0
           ? 'سعر البيع أقل من التكلفة — الصفقة خسرانة <b>' + GM.fmt(Math.abs(d.gross)) + ' ج.م</b>. الشريك مابيتحمّلش خسارة، والخسارة كلها عليك.'
           : 'مكسب القطعة صفر: سعر البيع = التكلفة، يعني مفيش ربح يتوزع.') +
         '</div>';
     }
     var overWarn = (Number(r.sharePct) + Number(r.captainPct) > 100)
-      ? '<div style="margin:10px 16px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
+      ? '<div style="margin:10px 16px 0;background:var(--note-bg);border:1px solid var(--note-bd);color:var(--note-fg);border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
         'النسب بتعدّي ١٠٠٪: شريك ' + GM.fmt(r.sharePct) + '% + أنا ' + GM.fmt(r.captainPct) + '% = ' + GM.fmt(Number(r.sharePct) + Number(r.captainPct)) + '%. ' +
         'نصيبي اتقصّ عند الحساب عشان مايتعداش الربح.</div>' : '';
     var kpi = function (label, val, big) {
@@ -3116,7 +3116,7 @@ var GM_XLSX = (function () {
     var ob = GM.ownerBalances(oa);
     var posted = GM.ownerShareToday(db);
     var act = posted
-      ? '<p style="font-size:12px;line-height:1.6;margin:0;background:#eefaf0;border:1px solid #b7e0c0;border-radius:10px;padding:8px 10px">نصيبي الشخصي مسجل النهارده: ' + GM.fmt(posted.amount) + ' في «حسابي الشخصي». لو عايز تغيّره، اعكسه من حسابي الشخصي الأول وبعدين سجّل تاني.</p>'
+      ? '<p style="font-size:12px;line-height:1.6;margin:0;background:var(--ok-bg);border:1px solid var(--ok-bd);border-radius:10px;padding:8px 10px">نصيبي الشخصي مسجل النهارده: ' + GM.fmt(posted.amount) + ' في «حسابي الشخصي». لو عايز تغيّره، اعكسه من حسابي الشخصي الأول وبعدين سجّل تاني.</p>'
       : (sh.amount > 0
         ? '<button class="btn primary" data-act="gsPostMine">سجّل نصيبي الشخصي (' + GM.fmt(sh.amount) + ') في حسابي الشخصي</button>'
         : '<button class="btn" disabled>مفيش نصيب شخصي يتسجل</button>');
@@ -3132,7 +3132,7 @@ var GM_XLSX = (function () {
     var pcPct = (pcNow.profit > 0) ? r2v(pcNow.companyAmt / pcNow.profit * 100) : 0;
     var mismatch = (gsState().basis === 'profit') && Math.abs(Number(r.amount) - Number(pcNow.companyAmt)) > 0.5;
     var pctWarn = (Number(pcState().sharePct) + Number(pcState().captainPct) > 100)
-      ? '<div style="margin:0 16px 10px;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
+      ? '<div style="margin:0 16px 10px;background:var(--note-bg);border:1px solid var(--note-bd);color:var(--note-fg);border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
         'النسب في حاسبة الشريك بتعدّي 100% (شريك ' + GM.fmt(pcState().sharePct) + '% + غنيم ' + GM.fmt(pcState().captainPct) + '% = ' + GM.fmt(Number(pcState().sharePct) + Number(pcState().captainPct)) + '%). ' +
         'نصيب غنيم اتقصّ عند الحساب عشان مايتعداش الربح — راجع النسب لو ده مش قصدك.</div>' : '';
     var accId = gsAccount();
@@ -3143,7 +3143,7 @@ var GM_XLSX = (function () {
       return '<tr><td>' + b[1] + '</td><td>' + GM.fmt(c2.base) + '</td><td>' + GM.fmt(c2.pct) + '%</td><td><b>' + GM.fmt(c2.amount) + '</b></td></tr>';
     }).join('');
     return pctWarn +
-      (mismatch ? '<div style="margin:0 16px 10px;background:#fdecea;border:1px solid #f2b8b5;color:#8a1c17;border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
+      (mismatch ? '<div style="margin:0 16px 10px;background:var(--bad-bg);border:1px solid var(--bad-bd);color:var(--danger);border-radius:10px;padding:9px 11px;font-size:12px;line-height:1.7">' +
         'الرقمين مش متطابقين: الشاشة دي بتقول <b>' + GM.fmt(r.amount) + '</b> (' + GM.fmt(r.pct) + '%)، وحاسبة الشريك بتقول <b>' + GM.fmt(pcNow.companyAmt) + '</b> (' + GM.fmt(pcPct) + '%). ' +
         'نصيب الشركة لازم يبقى واحد في الشاشتين.' +
         '<div class="qa" style="margin-top:6px"><button class="btn sm" data-act="gsUsePc">خد نسبة الحاسبة (' + GM.fmt(pcPct) + '%)</button></div></div>' : '') +
@@ -3151,12 +3151,12 @@ var GM_XLSX = (function () {
         '<div class="muted" style="font-size:11.5px;margin-top:4px">' + GM.fmt(r.pct) + '% من ' + r.basisName + ' = ' + GM.fmt(r.base) +
         (gsState().pct == null || gsState().pct === '' ? ' — النسبة جاية من حاسبة الشريك' : ' — نسبة مكتوبة بإيدك') + '</div></div></div>' +
       pcStepsTable(r.steps) +
-      (r.loss ? '<p style="font-size:12px;line-height:1.6;margin:0 16px;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:8px 10px">الصفقة خسرت — مفيش حصة تتسجل في الخزنة.</p>' : '') +
+      (r.loss ? '<p style="font-size:12px;line-height:1.6;margin:0 16px;background:var(--note-bg);border:1px solid var(--note-bd);color:var(--note-fg);border-radius:10px;padding:8px 10px">الصفقة خسرت — مفيش حصة تتسجل في الخزنة.</p>' : '') +
       '<div class="card-h" style="border-top:1px solid hsl(214 18% 94%)"><h3>لو غيّرت الأساس</h3></div>' +
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>الأساس</th><th>المبلغ</th><th>النسبة</th><th>حصة غنيم ميتل</th></tr></thead><tbody>' + all + '</tbody></table></div>' +
       '<div style="padding:10px 16px 0">' +
         (postedDoc
-          ? '<p style="font-size:12px;line-height:1.6;margin:0;background:#eefaf0;border:1px solid #b7e0c0;border-radius:10px;padding:8px 10px">حصة الشركة مسجلة النهارده: ' + esc(postedDoc.no) + ' — ' + GM.fmt(GM.docTotal(postedDoc)) + ' في ' + esc(accName) + '. لو عايز تغيّر المبلغ، اعكسها من الحركات المالية الأول وبعدين سجّل تاني.</p>'
+          ? '<p style="font-size:12px;line-height:1.6;margin:0;background:var(--ok-bg);border:1px solid var(--ok-bd);border-radius:10px;padding:8px 10px">حصة الشركة مسجلة النهارده: ' + esc(postedDoc.no) + ' — ' + GM.fmt(GM.docTotal(postedDoc)) + ' في ' + esc(accName) + '. لو عايز تغيّر المبلغ، اعكسها من الحركات المالية الأول وبعدين سجّل تاني.</p>'
           : (r.amount > 0
             ? '<button class="btn primary" data-act="gsPost">سجّل حصة الشركة (' + GM.fmt(r.amount) + ') في ' + esc(accName) + '</button>'
             : '<button class="btn" disabled>مفيش حصة تتسجل</button>')) +
@@ -3424,7 +3424,7 @@ var GM_XLSX = (function () {
       '<div class="qa wrap"><button class="btn primary" data-act="invite">اعمل كود دعوة لمحاسب</button></div>' +
       '<div id="inviteBox"></div>' +
       '<div id="teamList"><p class="muted">بنجيب المستخدمين…</p></div>' +
-      '<hr style="border:0;border-top:1px solid #e5e9ef;margin:12px 0">' +
+      '<hr style="border:0;border-top:1px solid var(--border);margin:12px 0">' +
       '<p class="muted">على جهاز جديد: اكتب الكود اللي وصلك عشان تنضم للشركة (الجهاز لازم يكون دفتره فاضي).</p>' +
       '<label class="fld"><span>كود الدعوة</span><input id="joinCodeCard" dir="ltr" placeholder="ABCD1234" autocapitalize="characters"></label>' +
       '<div class="qa wrap"><button class="btn" data-act="join">انضم بالكود</button></div>' +
@@ -3595,7 +3595,7 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>إصدار البرنامج</h3></div><div style="padding:4px 16px 14px">' +
         '<p class="muted" style="line-height:1.9">من غير نت: <b>' + (offlineReady() ? 'شغال — البرنامج بيفتح من الجهاز' : 'لسه بيتجهز') + '</b>' +
         ' <button class="btn ghost sm" data-act="appUpdate" style="margin-inline-start:8px">نزّل آخر نسخة</button>' +
-        (isOwner() ? ' <button class="btn ghost sm" data-act="wipeTest" style="margin-inline-start:8px;color:#b42318">مسح كل البيانات التجريبية</button>' : '') + '</p>' +
+        (isOwner() ? ' <button class="btn ghost sm" data-act="wipeTest" style="margin-inline-start:8px;color:var(--danger)">مسح كل البيانات التجريبية</button>' : '') + '</p>' +
         '<p class="muted" style="line-height:1.9">الإصدار اللي شغال عندك دلوقتي: <b dir="ltr" style="font-family:monospace">' + esc((typeof window !== 'undefined' && window.GM_BUILD) || 'غير معروف') + '</b>' +
         '<br>لو حد قال إن حاجة مش شغالة، الرقم ده هو اللي بيقول إذا كان عنده آخر نسخة ولا نسخة قديمة محفوظة في المتصفح. لو مش آخر إصدار: افتح اللينك ومعاه <span dir="ltr" style="font-family:monospace">?gmclean=1</span> مرة واحدة.</p></div></div>' +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
@@ -3640,7 +3640,7 @@ var GM_XLSX = (function () {
       '<label class="fld"><span>الحساب اللي بيتحرك تلقائي</span><select id="pmAcc">' +
       db.accounts.map(function (a) { return '<option value="' + a.id + '"' + (st.autoAccount === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') +
       '</select></label>' +
-      '<p class="muted" style="color:#b26a00">تنبيه: في وضع «نقدي» الخزنة هتوريك فلوس اتعملت فواتيرها ولسه ما استلمتهاش فعلاً، ومستحقات العملاء والموردين هتنزل للناقص. لو عايز تشوف اللي لسه متحصّلش، اختار «آجل» في المستند.</p>' +
+      '<p class="muted" style="color:var(--note-fg)">تنبيه: في وضع «نقدي» الخزنة هتوريك فلوس اتعملت فواتيرها ولسه ما استلمتهاش فعلاً، ومستحقات العملاء والموردين هتنزل للناقص. لو عايز تشوف اللي لسه متحصّلش، اختار «آجل» في المستند.</p>' +
       '<div class="qa" style="padding:8px 0 12px"><button class="btn primary sm" id="pmSave">حفظ</button></div>' +
       '</div></div>';
   }
@@ -3719,13 +3719,13 @@ var GM_XLSX = (function () {
     var ov = document.createElement('div');
     ov.id = 'dataGate';
     ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#f4f6f8;display:flex;align-items:center;justify-content:center;padding:16px;font-family:inherit;direction:rtl';
-    ov.innerHTML = '<div style="max-width:540px;background:#fff;border:1px solid #e3e6ea;border-radius:16px;padding:22px;text-align:center">' +
+    ov.innerHTML = '<div style="max-width:540px;background:#fff;border:1px solid var(--border);border-radius:16px;padding:22px;text-align:center">' +
       '<div style="font-size:32px;margin-bottom:4px">⚠️</div>' +
-      '<h3 style="margin:0 0 10px;color:#b42318;font-size:17px">بياناتك أحدث من النسخة اللي فتحت</h3>' +
+      '<h3 style="margin:0 0 10px;color:var(--danger);font-size:17px">بياناتك أحدث من النسخة اللي فتحت</h3>' +
       '<p style="line-height:1.95;margin:0 0 14px;color:#444;font-size:14px">البرنامج اللي فتح دلوقتي أقدم من النسخة اللي كتبت بياناتك — غالبًا النت كان مقطوع فالبرنامج فتح من نسخة محفوظة على الجهاز. مش هنفتح بنسخة أقدم عشان مانكتبش على بياناتك بالغلط. دوس «نزّل آخر نسخة» والنت شغال، وكل حاجة هترجع زي ما هي.</p>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">' +
-      '<button id="gateUpd" style="background:#142943;color:#fff;border:0;border-radius:10px;padding:11px 16px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer">نزّل آخر نسخة</button>' +
-      '<button id="gateBk" style="background:#fff;color:#142943;border:1px solid #cfd6de;border-radius:10px;padding:11px 16px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer">نزّل نسخة احتياطية</button>' +
+      '<button id="gateUpd" style="background:var(--primary);color:#fff;border:0;border-radius:10px;padding:11px 16px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer">نزّل آخر نسخة</button>' +
+      '<button id="gateBk" style="background:#fff;color:var(--primary);border:1px solid var(--border);border-radius:10px;padding:11px 16px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer">نزّل نسخة احتياطية</button>' +
       '</div><p id="gateMsg" style="font-size:12px;color:#0a7a3d;margin:12px 0 0;min-height:18px"></p>' +
       '<p style="font-size:11.5px;color:#777;margin:6px 0 0">بياناتك على الجهاز مااتلمستش. لو الزرار مافتحش البرنامج، افتح نفس اللينك ومعاه ?gmclean=1</p></div>';
     document.body.appendChild(ov);
@@ -3766,12 +3766,12 @@ var GM_XLSX = (function () {
       '<div class="qa"><button class="btn primary" data-act="auditnow">افحص دلوقتي</button></div></div>';
     if (!r) return head + '<div class="card"><p class="empty">لسه مفيش فحص. دوس «افحص دلوقتي».</p></div>';
     var okAll = !r.failed;
-    var state = '<div class="card" style="border-right:6px solid ' + (okAll ? '#1a7f37' : '#b3261e') + '"><div class="card-h"><h3>' +
+    var state = '<div class="card" style="border-right:6px solid ' + (okAll ? 'var(--ok-fg)' : 'var(--danger)') + '"><div class="card-h"><h3>' +
       (okAll ? '✓ كل الأرقام متطابقة' : '⚠ فيه ' + r.failed + ' فرق من ' + r.total) + '</h3>' +
       '<span class="muted">آخر فحص: ' + esc(String(r.at || '').replace('T', ' ').slice(0, 16)) + ' · ' + esc(r.why || '') + '</span></div></div>';
     var rows = (r.checks || []).map(function (c) {
       var bad = (c.bad && c.bad.length) ? '<div class="muted" style="padding:2px 0 8px;font-size:12px">' + c.bad.slice(0, 4).map(function (b) { return esc(auditBadLine(c, b)); }).join('<br>') + (c.bad.length > 4 ? '<br>… و' + (c.bad.length - 4) + ' كمان' : '') + '</div>' : '';
-      return '<div style="padding:8px 16px;border-top:1px solid #eee"><div><b style="color:' + (c.ok ? '#1a7f37' : '#b3261e') + '">' + (c.ok ? '✓' : '✗') + '</b> ' + esc(c.title) + '</div>' +
+      return '<div style="padding:8px 16px;border-top:1px solid var(--border)"><div><b style="color:' + (c.ok ? 'var(--ok-fg)' : 'var(--danger)') + '">' + (c.ok ? '✓' : '✗') + '</b> ' + esc(c.title) + '</div>' +
         '<div class="muted" style="font-size:12px">' + esc(c.detail || '') + '</div>' + bad + '</div>';
     }).join('');
     var hist = auditRuns().slice(1, 11).map(function (h) {
@@ -3787,7 +3787,7 @@ var GM_XLSX = (function () {
     if (!d) return;
     var hpV = hidePrices();
     /* مصدر المستند لو جه من أمر واتساب: من مين وامتى — جوه المستند نفسه */
-    var srcP = d.srcAr ? '<p class="muted" style="font-size:12px;background:#eef6ff;border:1px solid #cfe3f7;border-radius:8px;padding:7px 10px;margin:8px 0">المصدر: ' + esc(d.srcAr) + '</p>' : '';
+    var srcP = d.srcAr ? '<p class="muted" style="font-size:12px;background:var(--hint-bg);border:1px solid var(--hint-bd);border-radius:8px;padding:7px 10px;margin:8px 0">المصدر: ' + esc(d.srcAr) + '</p>' : '';
     if (d.kind === 'opening') {
       var accN = (d.pay && d.pay[0]) ? acc(d.pay[0].accountId).name : '—';
       var obBody = '<div class="doc-meta"><div><span>النوع</span><b>رصيد افتتاحي</b></div><div><span>التاريخ</span><b>' + dmy(d.date) + '</b></div>' +
@@ -3807,7 +3807,7 @@ var GM_XLSX = (function () {
         '<div><span>المبلغ</span><b>' + GM.money(docAmount(d)) + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div></div>' +
         (ms.ok
           ? '<div class="card-h" style="border-top:1px solid hsl(214 18% 94%)"><h3>المصدر</h3></div><div class="tblwrap"><table class="tbl"><tbody>' + msRows + '</tbody></table></div>'
-          : '<p style="font-size:12px;line-height:1.7;margin:10px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px">مستند قديم من غير مصدر معروف — مفيش أي مصدر اتخترع له.</p>') +
+          : '<p style="font-size:12px;line-height:1.7;margin:10px 0;background:var(--note-bg);border:1px solid var(--note-bd);color:var(--note-fg);border-radius:10px;padding:9px 11px">مستند قديم من غير مصدر معروف — مفيش أي مصدر اتخترع له.</p>') +
         (msPay ? '<div class="tot" style="text-align:start">' + msPay + '</div>' : '') +
         (d.note ? '<p class="muted">' + esc(d.note) + '</p>' : '') + srcP;
       openModal(d.no, msBody, '<button class="btn ghost" data-close>إغلاق</button>' + revDocBtn(d), true);
@@ -4017,7 +4017,7 @@ var GM_XLSX = (function () {
     var line = function (x) {
       return '<tr><td>' + esc(x.name || '—') + '</td><td>' + GM.fmt(x.total) + '</td><td>' + GM.fmt(x.current) + '</td>' +
         '<td>' + GM.fmt(x.b0_30) + '</td><td>' + GM.fmt(x.b31_60) + '</td><td>' + GM.fmt(x.b61_90) + '</td>' +
-        '<td>' + GM.fmt(x.b90plus) + '</td><td' + (x.overdue > 0 ? ' style="color:#b02a2a;font-weight:700"' : '') + '>' + GM.fmt(x.overdue) + '</td></tr>';
+        '<td>' + GM.fmt(x.b90plus) + '</td><td' + (x.overdue > 0 ? ' style="color:var(--danger);font-weight:700"' : '') + '>' + GM.fmt(x.overdue) + '</td></tr>';
     };
     var tot = function (rows) {
       var t = { total: 0, current: 0, b0_30: 0, b31_60: 0, b61_90: 0, b90plus: 0, overdue: 0 };
@@ -4284,7 +4284,7 @@ var GM_XLSX = (function () {
       var near = nearName(db.whs.map(function (x) { return x.name; }), nm);
       if (near) {
         var np = db.whs.filter(function (x) { return x.name === near.name; })[0];
-        if (sug) sug.innerHTML = '<div style="border:1px solid #f0c36d;background:#fffaf0;border-radius:9px;padding:8px 10px;font-size:12px">' +
+        if (sug) sug.innerHTML = '<div style="border:1px solid var(--note-bd);background:var(--note-bg-2);border-radius:9px;padding:8px 10px;font-size:12px">' +
           'فيه بالفعل «' + esc(near.name) + '» — تقصده؟<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
           '<button type="button" class="btn sm primary" data-whuse="' + np.id + '">أيوه، اختار «' + esc(near.name) + '»</button>' +
           '<button type="button" class="btn sm ghost" data-whnew="1">لأ، اعمل جديد «' + esc(nm) + '»</button></div></div>';
@@ -4461,7 +4461,7 @@ var GM_XLSX = (function () {
       if (qni) {
         if (!isOwner()) return toast('إضافة صنف من هنا للمالك بس', true);
         var tr0 = qni.closest('tr'), box = $('#qNiBox');
-        box.innerHTML = '<div style="margin:8px 0;padding:10px 12px;border:1px dashed var(--border);border-radius:10px;background:#fffdf6">' +
+        box.innerHTML = '<div style="margin:8px 0;padding:10px 12px;border:1px dashed var(--border);border-radius:10px;background:var(--note-bg-2)">' +
           '<div style="font-size:12px;font-weight:700;margin-bottom:8px">صنف جديد — بيتحفظ في الأصناف، وبيتختار في البند ده على طول</div>' +
           '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">' +
           '<label class="fld" style="flex:2;min-width:140px;margin:0"><span>اسم الصنف</span><input id="qniName" placeholder="مثال: زاوية ٤٠×٤٠"></label>' +
@@ -4941,7 +4941,7 @@ var GM_XLSX = (function () {
       }).join('') + '</select></label>' +
       '<p class="muted" id="lgCos" style="font-size:11.5px;margin:-4px 0 8px"></p>' +
       '<label class="fld"><span>الرقم السري</span><input id="lgPin" type="password" inputmode="numeric"></label>' +
-      '<button class="btn primary" id="lgOk" style="width:100%">دخول</button><p class="muted" id="lgErr" style="color:#c0392b;margin-top:10px"></p></div></div>';
+      '<button class="btn primary" id="lgOk" style="width:100%">دخول</button><p class="muted" id="lgErr" style="color:var(--danger);margin-top:10px"></p></div></div>';
     document.body.insertAdjacentHTML('beforeend', html);
     function drawCos() {
       var u = usersEnsure().filter(function (x) { return x.id === $('#lgUser').value; })[0];
@@ -5132,7 +5132,7 @@ var GM_XLSX = (function () {
     /* أول مستخدم في البرنامج بيبقى المالك تلقائيًا — نقولها صريحة بدل ما نخبيها،
        ونقفل اختيار الدور عشان اللي بيتخزن يبقى هو اللي بيتعرض. */
     var firstOwner = !u && !ul.some(function (x) { return x.owner; });
-    var body = (firstOwner ? '<p style="background:#eef6ff;border:1px solid #cfe3f7;border-radius:8px;padding:8px 10px;margin:0 0 10px;line-height:1.7">' +
+    var body = (firstOwner ? '<p style="background:var(--hint-bg);border:1px solid var(--hint-bd);border-radius:8px;padding:8px 10px;margin:0 0 10px;line-height:1.7">' +
       '<b>أول مستخدم في البرنامج هو المالك</b> — بيشوف كل الشركات وكل حاجة. الدور هنا مقفول على «كل حاجة».</p>' : '') +
       '<label class="fld"><span>الاسم</span><input id="uName" value="' + esc(u ? u.name : '') + '"></label>' +
       '<label class="fld"><span>الموبايل (للدخول)</span><input id="uPhone" inputmode="tel" value="' + esc(u ? (u.phone || '') : '') + '"></label>' +
@@ -5666,7 +5666,7 @@ var GM_XLSX = (function () {
       var b = live ? db : readBook(c.id);
       var body;
       if (!b) {
-        body = '<p class="muted" style="color:#c0392b">مقدرتش أقرأ بيانات الشركة دي على الجهاز. متلمسش حاجة، وقول للمحاسب.</p>';
+        body = '<p class="muted" style="color:var(--danger)">مقدرتش أقرأ بيانات الشركة دي على الجهاز. متلمسش حاجة، وقول للمحاسب.</p>';
       } else if (hp) {
         body = '<p class="muted">الأرقام مخفية لحسابك.</p>';
       } else {
@@ -5743,7 +5743,7 @@ var GM_XLSX = (function () {
         (ranked.length > 1 && !hp && r.profit > 0 && r.profit === best.profit ? ' <span class="pill ok">الأعلى ربحًا</span>' : '') +
         (ranked.length > 1 && !hp && r.profit < 0 ? ' <span class="pill bad">خسرانة</span>' : '') + '</h3>' +
         '<div class="qa" style="flex:0 0 auto">' + (r.live ? '' : '<button class="btn primary sm" data-co-open="' + r.c.id + '">افتح</button>') + '</div></div>';
-      if (r.bad) return '<div class="card">' + head + '<div style="padding:12px 16px"><p class="muted" style="color:#c0392b">مقدرتش أقرا دفتر الشركة دي على الجهاز. متلمسش حاجة وقول للمحاسب.</p></div></div>';
+      if (r.bad) return '<div class="card">' + head + '<div style="padding:12px 16px"><p class="muted" style="color:var(--danger)">مقدرتش أقرا دفتر الشركة دي على الجهاز. متلمسش حاجة وقول للمحاسب.</p></div></div>';
       if (hp) return '<div class="card">' + head + '<div style="padding:12px 16px"><p class="muted">الأرقام مخفية لحسابك.</p></div></div>';
       return '<div class="card">' + head + '<div style="padding:12px 16px">' +
         '<div class="kpis small" style="margin:0">' +
@@ -5763,7 +5763,7 @@ var GM_XLSX = (function () {
       '<div class="qa"><button class="btn" data-go="#/companies">إدارة الشركات</button></div></div>' +
       '<div class="card"><div class="card-h"><h3>مين كسبان ومين خسران</h3></div><div style="padding:4px 16px 14px">' + verdict + '</div></div>' +
       cards +
-      (hp || !good.length ? '' : '<div class="card" style="border:2px solid #cfd6df"><div class="card-h"><h3>إجمالي المجموعة</h3><span class="muted" style="font-size:12px">جمع بين الشركات — هنا بس</span></div>' +
+      (hp || !good.length ? '' : '<div class="card" style="border:2px solid var(--border)"><div class="card-h"><h3>إجمالي المجموعة</h3><span class="muted" style="font-size:12px">جمع بين الشركات — هنا بس</span></div>' +
         '<div style="padding:12px 16px"><div class="kpis small" style="margin:0">' +
         kpi('المبيعات', GM.fmt(tot.sales), 'blue') +
         kpi('الربح', GM.fmt(tot.profit), tot.profit < 0 ? 'red' : (tot.profit > 0 ? 'green' : '')) +
@@ -5839,6 +5839,38 @@ var GM_XLSX = (function () {
       el.classList.add('neg');
     });
   }
+  /* rel11: حركة خفيفة — أرقام كروت الشاشة بتعد لحد قيمتها، وبنحترم إعداد تقليل الحركة */
+  function motionOff() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+  }
+  function fmtCount(v, dec) {
+    var s = Math.abs(v).toFixed(dec), parts = s.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return (v < 0 ? '-' : '') + parts.join('.');
+  }
+  function countUp(el) {
+    var raw = (el.textContent || '').trim();
+    var m = raw.match(/^(-?)([\d,]+(?:\.\d+)?)([\s\S]*)$/);
+    if (!m) return;
+    var num = parseFloat(m[2].replace(/,/g, ''));
+    if (!isFinite(num) || Math.abs(num) < 1 || raw.length > 20) return;
+    var dec = (m[2].split('.')[1] || '').length;
+    if (dec > 2) return;
+    var t0 = null, dur = 420;
+    function step(t) {
+      if (t0 === null) t0 = t;
+      var p = (t - t0) / dur; if (p > 1) p = 1;
+      var e = 1 - Math.pow(1 - p, 3);
+      el.textContent = m[1] + fmtCount(num * e, dec) + m[3];
+      if (p < 1) requestAnimationFrame(step); else el.textContent = raw;
+    }
+    requestAnimationFrame(step);
+  }
+  function motionPolish(root) {
+    if (!root || motionOff()) return;
+    var ks = root.querySelectorAll('.kpi b');
+    for (var i = 0; i < ks.length && i < 12; i++) countUp(ks[i]);
+  }
   function render() {
     drawNav();
     if (handleNew()) return;
@@ -5857,6 +5889,7 @@ var GM_XLSX = (function () {
     wrapTables($('#view'));
     trimActions(lvl(hh));
     markNegatives($('#view'));
+    motionPolish($('#view'));
     var h = location.hash;
     var titles = { '#/dayreport': 'تقرير آخر اليوم', '#/items': 'المنتجات', '#/consumables': 'المستهلكات', '#/customers': 'العملاء', '#/suppliers': 'الموردون والمسبكات',
       '#/grn': 'إذن استلام البضاعة', '#/deliveries': 'التسليمات', '#/movements': 'الأرصدة والحركات', '#/warehouses': 'المخازن',
@@ -6253,7 +6286,7 @@ var GM_XLSX = (function () {
         tc.tr.rpc('make_invite', { cid: tc.cid, p_role: 'accountant', p_label: 'جهاز جديد' }).then(function (code) {
           if (typeof code !== 'string' || !code) return toast('مش هينفع نعمل كود دعوة دلوقتي', true);
           var b = $('#invBox');
-          if (b) b.innerHTML = '<div style="margin:10px 0;padding:12px 16px;border:1px dashed #9fb0c4;border-radius:10px;text-align:center">' +
+          if (b) b.innerHTML = '<div style="margin:10px 0;padding:12px 16px;border:1px dashed var(--hint-bd);border-radius:10px;text-align:center">' +
             '<p style="margin:0 0 6px">كود الدعوة</p><p style="margin:0;font-size:20px;letter-spacing:2px" dir="ltr"><b>' + esc(code) + '</b></p>' +
             '<p class="muted" style="margin:6px 0 0">صالح ٧ أيام ولمرة واحدة. اكتبه على الجهاز الجديد في «انضمام بكود».</p></div>';
           toast('اتعمل كود الدعوة');
@@ -6379,7 +6412,7 @@ var GM_XLSX = (function () {
       tc.tr.rpc('make_invite', { cid: tc.cid, p_role: 'accountant', p_label: 'محاسب' }).then(function (code) {
         if (typeof code !== 'string' || !code) return toast('مش هينفع نعمل كود دلوقتي', true);
         var b = $('#inviteBox');
-        if (b) b.innerHTML = '<div style="margin:10px 0;padding:12px 16px;border:1px dashed #9fb0c4;border-radius:10px;text-align:center">' +
+        if (b) b.innerHTML = '<div style="margin:10px 0;padding:12px 16px;border:1px dashed var(--hint-bd);border-radius:10px;text-align:center">' +
           '<p style="margin:0 0 6px">كود الدعوة</p><p style="margin:0;font-size:22px;letter-spacing:3px" dir="ltr"><b>' + esc(code) + '</b></p>' +
           '<p class="muted" style="margin:6px 0 0">صالح 7 أيام ولمرة واحدة.</p></div>';
         toast('اتعمل كود الدعوة');
@@ -6529,7 +6562,7 @@ var GM_XLSX = (function () {
     $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>كشف حساب الشريك — ' + esc(acc.name) + '</p></div><div class="p-meta"><b>' + GM.today() + '</b></div></div>' +
       '<table class="p-tbl"><thead><tr><th>التاريخ</th><th>الحركة</th><th>المبلغ</th><th>رأس المال</th><th>الربح</th><th>المسحوب</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div class="p-tot">رأس المال: ' + GM.money(b.capital) + ' — الربح المستحق: ' + GM.money(b.profit) + ' — المسحوب: ' + GM.money(b.withdrawn) + ' — المتبقي: ' + GM.money(b.remaining) + '</div>' +
-      '<p style="font-size:11px;color:#666;margin-top:8px">حساب الشريك بره حسابات الشركة: رأس ماله وأرباحه مش داخلة في الخزنة ولا المخزون ولا تقارير الشركة.</p>';
+      '<p style="font-size:11px;color:var(--muted);margin-top:8px">حساب الشريك بره حسابات الشركة: رأس ماله وأرباحه مش داخلة في الخزنة ولا المخزون ولا تقارير الشركة.</p>';
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
@@ -6556,24 +6589,24 @@ var GM_XLSX = (function () {
   function printPartnerCalc() {
     var r = GM.partnerSplit(db, pcCalcInput());
     var rows = r.steps.map(function (st, n) {
-      return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
+      return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:var(--muted);font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
     }).join('');
     $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>حاسبة الشريك السريع — أرقام الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b></div></div>' +
       '<table class="p-tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div class="p-tot">ربح الصفقة: ' + GM.money(r.profit) + ' — نصيب الشريك: ' + GM.money(r.profit < 0 ? -r.partnerLoss : r.partnerShare) + ' — اللي يرجعله: ' + GM.money(r.partnerTake) + '</div>' +
-      '<p style="font-size:11px;color:#666;margin-top:8px">الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها.</p>';
+      '<p style="font-size:11px;color:var(--muted);margin-top:8px">الأرقام دي بتاعة الشريك لوحده — مش داخلة في خزنة الشركة ولا مستحقاتها.</p>';
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
   function printGhoneimShare() {
     var r = GM.companyShare(db, gsArgs());
     var rows = r.steps.map(function (st, n) {
-      return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:#666;font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
+      return '<tr><td>' + (n + 1) + '</td><td>' + esc(st.label) + (st.formula ? '<br><span style="color:var(--muted);font-size:11px">' + esc(st.formula) + '</span>' : '') + '</td><td><b>' + (st.text || GM.fmt(st.value)) + '</b></td></tr>';
     }).join('');
     $('#printArea').innerHTML = '<div class="p-head"><div><h2>' + esc(db.meta.company) + '</h2><p>حصة غنيم ميتل من الشريك</p></div><div class="p-meta"><b>' + GM.today() + '</b><br>' + GM.fmt(r.pct) + '% من ' + r.basisName + '</div></div>' +
       '<table class="p-tbl"><thead><tr><th>#</th><th>البند والحساب</th><th>القيمة</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div class="p-tot">حصة غنيم ميتل: ' + GM.money(r.amount) + '</div>' +
-      '<p style="font-size:11px;color:#666;margin-top:8px">الحصة بتتسجل كإيراد عادي في الخزنة. رأس مال الشريك وتكلفته وإيراده مش داخلين في حسابات الشركة.</p>';
+      '<p style="font-size:11px;color:var(--muted);margin-top:8px">الحصة بتتسجل كإيراد عادي في الخزنة. رأس مال الشريك وتكلفته وإيراده مش داخلين في حسابات الشركة.</p>';
     document.body.classList.add('printing');
     setTimeout(function () { window.print(); document.body.classList.remove('printing'); }, 100);
   }
@@ -7158,7 +7191,7 @@ var GM_XLSX = (function () {
     var f = $('#frm'); if (!f) return;
     var box = $('#frmNear');
     if (!box) { box = document.createElement('div'); box.id = 'frmNear'; box.style.margin = '4px 0 8px'; f.appendChild(box); }
-    box.innerHTML = '<div style="border:1px solid #f0c36d;background:#fffaf0;border-radius:9px;padding:8px 10px;font-size:12px">' +
+    box.innerHTML = '<div style="border:1px solid var(--note-bd);background:var(--note-bg-2);border-radius:9px;padding:8px 10px;font-size:12px">' +
       'فيه بالفعل «' + esc(near.name) + '» قريب من «' + esc(nm) + '» — تقصده؟' +
       '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
       '<button type="button" class="btn sm primary" id="frmNearUse">أيوه، اختار «' + esc(near.name) + '»</button>' +
@@ -7437,7 +7470,7 @@ var GM_XLSX = (function () {
     var valsTable = '<div class="card"><div class="card-h"><h3>قيمة مخزون كل شركة</h3><span class="muted" style="font-size:11.5px">المجموع ثابت وقت النقل</span></div>' +
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>الشركة</th><th>قيمة المخزون</th></tr></thead><tbody>' +
       vals.map(function (x) { return '<tr><td>' + esc(x.c.name) + (x.c.id === act ? ' <span class="pill">مفتوحة</span>' : '') + '</td><td>' + (hp ? '•••' : (x.v == null ? 'مقدرتش أقراها' : GM.fmt(x.v))) + '</td></tr>'; }).join('') +
-      (hp ? '' : '<tr style="border-top:2px solid #cfd6df"><td><b>المجموع</b></td><td><b>' + GM.fmt(tot) + '</b></td></tr>') +
+      (hp ? '' : '<tr style="border-top:2px solid var(--border)"><td><b>المجموع</b></td><td><b>' + GM.fmt(tot) + '</b></td></tr>') +
       '</tbody></table></div></div>';
     return head + valsTable +
       '<div class="card"><div class="card-h"><h3>الحركات بين الشركات</h3></div>' +
@@ -7783,7 +7816,7 @@ var GM_XLSX = (function () {
       '</div></div>' +
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>القسم</th><th>عدد المستندات</th><th>الإجمالي</th></tr></thead><tbody>' +
         sumRows +
-        '<tr style="border-top:2px solid #cfd6df"><td><b>الإجمالي</b></td><td><b>' + sm.count + '</b></td><td><b>' + GM.fmt(sm.total) + '</b></td></tr>' +
+        '<tr style="border-top:2px solid var(--border)"><td><b>الإجمالي</b></td><td><b>' + sm.count + '</b></td><td><b>' + GM.fmt(sm.total) + '</b></td></tr>' +
       '</tbody></table></div></div>';
     var catCard = '<div class="card"><div class="card-h"><h3>أقسام المصروفات</h3><span class="muted" style="font-size:11.5px">إنت اللي بتكتبها وتغيّرها</span></div>' +
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>القسم</th><th></th></tr></thead><tbody>' + catRows + '</tbody></table></div>' +
@@ -7862,7 +7895,7 @@ var GM_XLSX = (function () {
       '<div><span>التاريخ</span><b>' + dmy(d.date) + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div></div>' +
       (s2.ok
         ? '<div class="card-h" style="border-top:1px solid hsl(214 18% 94%)"><h3>المصدر</h3></div><div class="tblwrap"><table class="tbl"><tbody>' + rows + '</tbody></table></div>'
-        : '<p style="font-size:12px;line-height:1.7;margin:10px 0;background:#fff4e5;border:1px solid #f0c48a;color:#7a4a12;border-radius:10px;padding:9px 11px">الحركة دي مسجلة من غير مصدر معروف. مش هنخترع ليها مصدر — لو تعرف جت منين، سجلها بمستند جديد.</p>') +
+        : '<p style="font-size:12px;line-height:1.7;margin:10px 0;background:var(--note-bg);border:1px solid var(--note-bd);color:var(--note-fg);border-radius:10px;padding:9px 11px">الحركة دي مسجلة من غير مصدر معروف. مش هنخترع ليها مصدر — لو تعرف جت منين، سجلها بمستند جديد.</p>') +
       (payL ? '<div class="tot" style="text-align:start">' + payL + '</div>' : '');
     openModal('تفاصيل الحركة — ' + d.no, body, '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="mvDoc">افتح المستند</button>' + revDocBtn(d), true);
     if ($('#mvDoc')) $('#mvDoc').onclick = function () { closeModal(); viewDoc(id); };
@@ -7949,7 +7982,7 @@ var GM_XLSX = (function () {
     var st = c.enabled ? (waReady() ? '<span class="pill ok">مفعّل وجاهز</span>' : '<span class="pill warn">مفعّل بس ناقص رقم أو توكن</span>') : '<span class="pill rev">موقوف</span>';
     var rows = q.slice(0, 30).map(function (e) {
       var pill = e.status === 'sent' ? '<span class="pill ok">اتبعتت</span>' : (e.status === 'failed' ? '<span class="pill rev">فشلت</span>' : '<span class="pill warn">في الانتظار</span>');
-      return '<tr><td class="mono">' + esc((e.at || '').slice(0, 16).replace('T', ' ')) + '</td><td class="mono">' + esc(e.to) + '</td><td>' + esc((e.text || '').slice(0, 70)) + (e.tries ? ' <span class="muted">(' + e.tries + ' محاولة)</span>' : '') + (e.err ? '<div class="muted" style="color:#c0392b">' + esc(String(e.err).slice(0, 90)) + '</div>' : '') + '</td><td>' + pill + '</td><td class="row-act">' +
+      return '<tr><td class="mono">' + esc((e.at || '').slice(0, 16).replace('T', ' ')) + '</td><td class="mono">' + esc(e.to) + '</td><td>' + esc((e.text || '').slice(0, 70)) + (e.tries ? ' <span class="muted">(' + e.tries + ' محاولة)</span>' : '') + (e.err ? '<div class="muted" style="color:var(--danger)">' + esc(String(e.err).slice(0, 90)) + '</div>' : '') + '</td><td>' + pill + '</td><td class="row-act">' +
         (e.status !== 'sent' ? '<button class="btn sm ghost" data-wa-retry="' + e.id + '">إعادة</button><button class="btn sm ghost" data-wa-del="' + e.id + '">حذف</button>' : '') + '</td></tr>';
     }).join('');
     return pageHead('تنبيهات واتساب', 'تأكيد فاتورة، تذكير تحصيل، تنبيه مخزون') +
