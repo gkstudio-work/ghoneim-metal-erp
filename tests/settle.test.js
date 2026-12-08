@@ -69,5 +69,17 @@ var acc = function (db) { return GM.accountBalance(db, db.settings.autoAccount);
   ok(!inv.autoPayId && !!inv.settleError, 'D: مفيش خزنة → سبب واضح', inv.settleError);
 })();
 
+
+/* E — رصيد داين أكبر من الفاتورة: التحصيل كامل والمذكرة بتذكر الرصيد كله */
+(function () {
+  var db = db0();
+  GM.addReceipt(db, { partnerId: 'c1', amount: 1200, accountId: db.settings.autoAccount, advance: true, date: '2026-01-03' });
+  var before = acc(db);
+  var inv = cashInvoice(db, 12, 50);
+  ok(!!inv.autoPayId, 'E: تحصيل تلقائي رغم رصيد داين أكبر من الفاتورة', inv.autoPayId);
+  ok(/1,200|1200/.test(String(inv.settleNote || '')), 'E: المذكرة بتذكر الرصيد الداين 1,200', inv.settleNote);
+  ok(Math.abs((acc(db) - before) - 600) < 0.005, 'E: الخزنة زادت 600 بس', acc(db) - before);
+})();
+
 console.log((fail ? '✗ ' : '✓ ') + pass + ' نجح، ' + fail + ' فشل');
 process.exit(fail ? 1 : 0);

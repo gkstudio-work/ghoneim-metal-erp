@@ -631,6 +631,8 @@ var GM_XLSX = (function () {
   function auditBadLine(c, b) {
     if (!b) return c.detail || '';
     if (b.note === 'مستند مفيهوش أي حركة مخزون') return 'المستند ' + (b.doc || '') + ': مفيهوش أي حركة مخزون';
+    /* ملاحظة جاهزة على مستند (زي البند السادس): بتتعرض زي ما هي، مش «الحركة undefined» */
+    if (b.doc && b.note) return 'المستند ' + b.doc + ' — ' + b.note;
     if (b.doc) return 'المستند ' + b.doc + (b.item ? ' · ' + b.item : '') + ' · الحركة ' + GM.fmt(b.moves) + ' والسطور ' + (typeof b.lines === 'number' ? GM.fmt(b.lines) : b.lines);
     if (b.partner) return b.partner + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
     if (b.account) return b.account + ' · المستندات ' + GM.fmt(b.docs) + ' والشاشة ' + GM.fmt(b.screen);
@@ -2539,10 +2541,24 @@ var GM_XLSX = (function () {
       '<div class="qa" style="padding:8px 0 12px"><button class="btn primary sm" id="pmSave">حفظ</button></div>' +
       '</div></div>';
   }
+  /* نفس فحوصات «فحص الحسابات» بالحرف — مصدر واحد، مش نسختين.
+     البند السادس (كل فاتورة نقدية ليها مستند تلقائي) كان بيظهر في شاشة واحدة بس. */
+  function auditChecksNow() {
+    try {
+      if (typeof GM_AUDIT === 'undefined' || !GM_AUDIT.run) return [];
+      var a = GM_AUDIT.run(db);
+      return (a.checks || []).map(function (c) {
+        var bad = (c.bad && c.bad.length) ? (' — ' + c.bad.map(function (b) { return auditBadLine(c, b); }).join(' · ')) : '';
+        return { ok: !!c.ok, label: c.title, detail: (c.detail || '') + bad };
+      });
+    } catch (e) { return []; }
+  }
   R.reconcile = function () {
     var r = GM.reconcile(db);
     var hpR = hidePrices();
-    var checkRow = r.checks.map(function (c) {
+    var allChecks = auditChecksNow().concat(r.checks);
+    var okAll = allChecks.every(function (c) { return c.ok; });
+    var checkRow = allChecks.map(function (c) {
       return '<tr><td>' + (c.ok ? '<span class="pill ok">مطابق</span>' : '<span class="pill rev">مش مطابق</span>') + '</td><td>' + esc(c.label) + '</td><td class="muted">' + esc(c.detail) + '</td></tr>';
     }).join('');
     var accRows = r.accounts.map(function (a) {
@@ -2555,7 +2571,7 @@ var GM_XLSX = (function () {
       return '<tr><td>' + esc(x.name) + '</td><td>' + GM.fmt(x.physical) + '</td><td>' + GM.fmt(x.moves) + '</td><td>' + (hpR ? '•••' : GM.fmt(x.value)) + '</td><td>' + (x.ok ? '<span class="pill ok">مطابق</span>' : '<span class="pill rev">فرق</span>') + '</td></tr>';
     }).join('');
     return pageHead('مراجعة الأرصدة', 'كل رقم في اللوحة بيتربط بمستنداته وحركاته') +
-      '<div class="card"><div class="card-h"><h3>الفحوصات</h3><div>' + (r.ok ? '<span class="pill ok">كله مطابق</span>' : '<span class="pill rev">فيه فروق</span>') + '</div></div>' +
+      '<div class="card"><div class="card-h"><h3>الفحوصات</h3><div>' + (okAll ? '<span class="pill ok">كله مطابق</span>' : '<span class="pill rev">فيه فروق</span>') + '</div></div>' +
       '<div class="tblwrap"><table class="tbl"><thead><tr><th>النتيجة</th><th>الفحص</th><th>التفاصيل</th></tr></thead><tbody>' + checkRow + '</tbody></table></div></div>' +
       '<div class="card"><div class="card-h"><h3>الخزائن والبنوك</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الحساب</th><th>افتتاحي</th><th>داخل</th><th>خارج</th><th>المحسوب</th><th>الرصيد المعروض</th><th>حركات</th><th></th></tr></thead><tbody>' + (accRows || '<tr><td colspan="8" class="muted">مفيش حسابات</td></tr>') + '</tbody></table></div></div>' +
       '<div class="card"><div class="card-h"><h3>العملاء والموردون</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الطرف</th><th>النوع</th><th>الرصيد المعروض</th><th>من مستنداته</th><th>مستندات</th><th></th></tr></thead><tbody>' + (partRows || '<tr><td colspan="6" class="muted">مفيش أطراف</td></tr>') + '</tbody></table></div></div>' +

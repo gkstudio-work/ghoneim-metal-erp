@@ -30,7 +30,9 @@ var PERM = (function () {
     collection: 'collection', supplierPayment: 'supplierPayment', item: 'item', partner: 'partner',
     stocktake: 'item', partnerShare: 'partnerShare', salesOrder: 'salesOrder', purchaseOrder: 'purchaseOrder',
     damage: 'damage', production: 'production', prodorder: 'production', transfer: 'transfer', cxout: 'transfer', cxin: 'transfer',
-    asset: 'asset', salary: 'expense', opening: 'expense'
+    asset: 'asset', salary: 'expense', opening: 'expense',
+    /* تحويل بين الحسابات كان مش موجود في الخريطة → الزر «عكس» كان بيختفي عن الكل */
+    acctransfer: 'collection'
   };
   /* أسماء المستندات (قيم المصفوفة) مقبولة زي الـkind بالظبط */
   var ENTITY_NAMES = {};

@@ -922,7 +922,7 @@ var GM = (function () {
     /* أنواع الحركة اللي كانت بتطلع إنجليزي على جدول الأرصدة والحركات */
     in: 'إدخال مخزن', out: 'إخراج مخزن', adjust: 'تسوية مخزون', waste: 'هالك', consume: 'استهلاك',
     damage: 'تالف', otherstock: 'مخزون آخر', reversal: 'عكس حركة', income: 'إيراد', cheque: 'شيك',
-    asset: 'أصل', salary: 'راتب', purchase_return: 'مرتجع مشتريات', sale_return: 'مرتجع مبيعات',
+    asset: 'أصل', salary: 'راتب', acctransfer: 'تحويل بين الحسابات', purchase_return: 'مرتجع مشتريات', sale_return: 'مرتجع مبيعات',
     'transfer-in': 'تحويل داخل', 'transfer-out': 'تحويل خارج',
     'return-in': 'مرتجع داخل', 'return-out': 'مرتجع خارج',
     'sale-return': 'مرتجع مبيعات', 'purchase-return': 'مرتجع مشتريات' };
