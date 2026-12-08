@@ -5888,7 +5888,8 @@ var GM_XLSX = (function () {
       if (!(db.items || []).length) return { t: 'ابدأ بتسجيل الأصناف اللي بتشتغل فيها', go: '#/items', btn: 'الأصناف' };
       if (!(db.accounts || []).length) return { t: 'ضيف الخزنة أو الحساب البنكي الأول', go: '#/accounts', btn: 'الحسابات' };
       if (!gdPartners('customer').length) return { t: 'ضيف أول عميل عشان تقدر تبيع وتحصّل', go: '#/customers', btn: 'العملاء' };
-      return { t: 'راجع التنبيهات قبل ما تبدأ يومك', go: '#/alerts', btn: 'التنبيهات' };
+      if (allowed('#/alerts')) return { t: 'راجع التنبيهات قبل ما تبدأ يومك', go: '#/alerts', btn: 'التنبيهات' };
+      return { t: 'مفيش خطوة مطلوبة منك دلوقتي — افتح الشاشة اللي محتاجها من القايمة' };
     },
     '#/items': function () {
       if (!(db.items || []).length) return { t: 'ضيف أول صنف بالتكلفة وسعر البيع', go: '#/items', btn: 'ضيف صنف' };
@@ -5952,6 +5953,8 @@ var GM_XLSX = (function () {
   function guideCard(h) {
     var next = null, f = GUIDE[h] || GUIDE[canonRoute(h)];
     if (f) { try { next = f(); } catch (e) { next = null; } }
+    /* الزرار مش بيتعرض غير لو الشاشة مفتوحة للدور ده — النص بيفضل، الزرار بيتشال */
+    if (next && next.go && !allowed(next.go)) next = { t: next.t };
     var miss = gdMissing();
     if (!next && !miss.length) return '';
     var html = '<div class="guide">';
