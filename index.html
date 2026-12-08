@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='0198605';</script>
+<script>window.GM_BUILD='9f2e51c';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -13800,7 +13800,7 @@ var GM_XLSX = (function () {
     if (a === 'receipt') collectForm(null);
     if (a === 'payment') payForm(null);
     if (a === 'expense') expenseForm();
-    if (a === 'newWh') { whForm(''); return; }
+    if (a === 'newWh') { if (!isOwner()) return toast('إضافة مخازن للمالك بس', true); whForm(''); return; }
     if (a === 'newOtherWh') { whForm('', true); return; }
     if (a === 'newStage') { formModal('مرحلة جديدة', [{ name: 'name', label: 'اسم المرحلة', value: '' }, { name: 'rate', label: 'سعر القطعة', type: 'number', step: '0.01', value: 15 }], 'حفظ', function (d) {
       if (!d.name.trim()) return toast('الاسم مطلوب', true);
@@ -14560,7 +14560,7 @@ var GM_XLSX = (function () {
       '<datalist id="itUnitsL">' + units.map(function (u) { return '<option value="' + esc(u) + '"></option>'; }).join('') + '</datalist>' +
       '<div class="lvl-box" style="margin-top:8px"><b>وحدات تانية لنفس الصنف (بتشتري بوحدة وبتيبيع بوحدة)</b>' +
       '<div class="muted" style="font-size:11px;margin:0 0 5px">الاسم — الواحدة = كام من الأساسية — شراء ولا بيع</div>' +
-      '<div id="itUnitsBox"></div><button class="btn ghost sm" id="itUnitAdd" style="margin-top:8px">+ وحدة</button>' +
+      '<div id="itUnitsBox"></div>' + (isOwner() ? '<button class="btn ghost sm" id="itUnitAdd" style="margin-top:8px">+ وحدة</button>' : '') +
       '<p class="muted" style="font-size:11px;margin:8px 0 0">المخزون بيفضل رقم واحد بالوحدة الأساسية. «الواحدة = كام» يعني الوحدة الواحدة بتساوي كام من الوحدة الأساسية.</p></div>' +
       '<label class="fld"><span>التصنيف</span><input id="itCat" list="itCatsL" value="' + esc(it.catName || '') + '"></label>' +
       '<datalist id="itCatsL">' + cats.map(function (c) { return '<option value="' + esc(c) + '"></option>'; }).join('') + '</datalist>' +
@@ -14605,7 +14605,10 @@ var GM_XLSX = (function () {
       box.querySelectorAll('[data-delu]').forEach(function (b) { b.onclick = function () { unitRows.splice(+b.dataset.delu, 1); drawUnits(); }; });
     }
     drawUnits();
-    if ($('#itUnitAdd')) $('#itUnitAdd').onclick = function () { unitRows.push({ name: '', per: 0, use: 'both' }); drawUnits(); };
+    if ($('#itUnitAdd')) $('#itUnitAdd').onclick = function () {
+      if (!isOwner()) return toast('إضافة وحدة جديدة للمالك بس', true);
+      unitRows.push({ name: '', per: 0, use: 'both' }); drawUnits();
+    };
     function drawCosts() {
       var box = $('#itCosts'); if (!box) return;
       box.innerHTML = '';
@@ -15083,6 +15086,7 @@ var GM_XLSX = (function () {
 
   /* مخزن جديد أو تعديل مخزن: الاسم، والنوع (مخزني / عند الغير)، واسم الجهة */
   function whForm(id, forceOther) {
+    if (!id && !isOwner()) return toast('إضافة مخازن للمالك بس', true);
     var w = id ? (db.whs || []).filter(function (x) { return x.id === id; })[0] : null;
     formModal(w ? 'تعديل مخزن' : 'مخزن جديد', [
       { name: 'name', label: 'اسم المخزن', value: w ? w.name : '' },
@@ -15148,7 +15152,7 @@ var GM_XLSX = (function () {
     });
     var tot = db.whs.reduce(function (s, w) { return s + GM.whValue(db, w.id); }, 0);
     var oth = otherStockValue();
-    return pageHead('المخازن', db.whs.length + ' مخزن', '<button class="btn primary" data-act="newWh">+ مخزن</button>') +
+    return pageHead('المخازن', db.whs.length + ' مخزن', (isOwner() ? '<button class="btn primary" data-act="newWh">+ مخزن</button>' : '')) +
       cardTable(['المخزن', 'أصناف فيها رصيد', 'قيمة المخزون', ''], rows, 'مفيش مخازن.') +
       (hp ? '' : '<p class="muted" style="font-size:12px;margin:10px 0 0;line-height:1.7">إجمالي قيمة المخزون ' + GM.fmt(tot) + ' ج.م — منها ' + GM.fmt(oth) + ' ج.م عند الغير، و' + GM.fmt(tot - oth) + ' ج.م في مخازنك.</p>');
   };
