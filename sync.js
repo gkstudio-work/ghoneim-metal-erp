@@ -399,11 +399,15 @@
       Object.keys(extra || {}).forEach(function (k) { h[k] = extra[k]; });
       return h;
     }
+    function _busy(on) { try { if (typeof window !== 'undefined' && window.gmBusy) window.gmBusy(on); } catch (e) {} }
     function call(path, opt) {
+      _busy(true);
+      var _done = function () { _busy(false); };
       return fetch(url.replace(/\/+$/, '') + '/rest/v1/' + path, opt).then(function (r) {
-        if (!r.ok) return r.text().then(function (t2) { throw new Error('supabase ' + r.status + ': ' + t2.slice(0, 200)); });
+        if (!r.ok) return r.text().then(function (t2) { _done(); throw new Error('supabase ' + r.status + ': ' + t2.slice(0, 200)); });
+        _done();
         return r.text();
-      });
+      }, function (e) { _done(); throw e; });
     }
     var PUSH_ORDER = ['warehouses', 'accounts', 'items', 'partners', 'expense_categories', 'partner_accounts',
       'documents', 'document_lines', 'doc_payments', 'stock_moves', 'gm_slices'];

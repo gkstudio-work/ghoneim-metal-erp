@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='746010e';</script>
+<script>window.GM_BUILD='6405b80';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -330,6 +330,12 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
 .gd-miss{flex:1 1 260px;min-width:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--note-bg-2);border:1px solid var(--note-bd);border-radius:var(--radius);padding:10px 14px}
 .gd-miss .gd-lb{color:var(--note-fg)}
 @media(max-width:520px){.gd-next,.gd-miss{padding:9px 11px}.gd-t{font-size:13px}}
+
+/* شريط تحميل رفيع تحت الهيدر — بيبان وقت أي عملية على النت */
+#loadbar{position:absolute;inset-inline:0;bottom:-1px;height:2px;overflow:hidden;pointer-events:none;opacity:0;transition:opacity var(--dur) var(--ease)}
+#loadbar.on{opacity:1}
+#loadbar.on::after{content:"";position:absolute;top:0;bottom:0;width:45%;background:linear-gradient(90deg,transparent,var(--accent),transparent);animation:gmLoad 1.1s linear infinite}
+@keyframes gmLoad{from{inset-inline-start:-45%}to{inset-inline-start:100%}}
 </style>
 </head>
 <body>
@@ -339,7 +345,7 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
     <div id="navSide"></div>
   </aside>
   <div class="main">
-    <header class="top"><button class="icon-btn" id="menuBtn">☰</button><div class="top-t"><h2 id="topTitle">لوحة التحكم</h2><button class="co-chip" id="coChip">الشركة</button></div><button class="icon-btn" id="outBtn" title="خروج" style="display:none">⏻</button></header>
+    <header class="top"><button class="icon-btn" id="menuBtn">☰</button><div class="top-t"><h2 id="topTitle">لوحة التحكم</h2><button class="co-chip" id="coChip">الشركة</button></div><button class="icon-btn" id="outBtn" title="خروج" style="display:none">⏻</button><div id="loadbar"></div></header>
     <main id="view"></main>
   </div>
   <nav class="bottom" id="navBottom"></nav>
@@ -3437,11 +3443,15 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
       Object.keys(extra || {}).forEach(function (k) { h[k] = extra[k]; });
       return h;
     }
+    function _busy(on) { try { if (typeof window !== 'undefined' && window.gmBusy) window.gmBusy(on); } catch (e) {} }
     function call(path, opt) {
+      _busy(true);
+      var _done = function () { _busy(false); };
       return fetch(url.replace(/\/+$/, '') + '/rest/v1/' + path, opt).then(function (r) {
-        if (!r.ok) return r.text().then(function (t2) { throw new Error('supabase ' + r.status + ': ' + t2.slice(0, 200)); });
+        if (!r.ok) return r.text().then(function (t2) { _done(); throw new Error('supabase ' + r.status + ': ' + t2.slice(0, 200)); });
+        _done();
         return r.text();
-      });
+      }, function (e) { _done(); throw e; });
     }
     var PUSH_ORDER = ['warehouses', 'accounts', 'items', 'partners', 'expense_categories', 'partner_accounts',
       'documents', 'document_lines', 'doc_payments', 'stock_moves', 'gm_slices'];
@@ -16212,6 +16222,14 @@ var GM_XLSX = (function () {
     users: usersEnsure, saveUsers: saveUsers, myCompanies: myCompanies, lvl: lvl, meUser: meUser, isOwner: isOwner,
     cloudSyncNow: cloudSyncNow, syncOn: syncOn };
 })();
+</script>
+
+<script>
+/* rel11: شريط التحميل — أي عملية على النت بتنادي gmBusy(true) وتقفله لما تخلص */
+window.gmBusy = function (on) {
+  var b = document.getElementById('loadbar');
+  if (b) b.classList.toggle('on', !!on);
+};
 </script>
 </body>
 </html>
