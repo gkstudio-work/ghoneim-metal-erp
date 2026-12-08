@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='4ad50bf';</script>
+<script>window.GM_BUILD='7a22fe5';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -9834,6 +9834,7 @@ var GM_XLSX = (function () {
     /* فورم «صنف جديد» جوه السطر نفسه: {idx, name, unit, buy, price} — القيم محفوظة هنا
        عشان لو الصفحة اتعادت رسمها ماتضيعش اللي اتكتب */
     var niDraft = null;
+    var pendP = null;   /* طرف جديد اتكتب بالإيد: بيتعمل وقت الحفظ بس */
     var unDraft = null;   /* وحدة جديدة للصنف: {idx, name} */
     var focusIdx = 0;          /* آخر سطر اتلمس — أزرار «آخر الأصناف» بتشتغل عليه */
     var lines = existing
@@ -10081,6 +10082,8 @@ var GM_XLSX = (function () {
         };
         var choosePartner = function (id) {
           var s = $('#dPartner'); if (!s) return;
+          pendP = null;
+          var tmp = s.querySelector('option[value="__new__"]'); if (tmp) tmp.parentNode.removeChild(tmp);
           var o = s.querySelector('option[value="' + id + '"]');
           if (!o) { o = document.createElement('option'); o.value = id; s.appendChild(o); }
           var p = db.partners.filter(function (x) { return x.id === id; })[0];
@@ -10093,13 +10096,19 @@ var GM_XLSX = (function () {
           }
           applyPrice();
         };
-        var makePartner = function (nm) {
-          var p = { id: GM.uid('p'), kind: partnerKind, name: nm, phone: '' };
-          db.partners.push(p);
-          GM.log(db, 'إضافة ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' من المستند', nm);
-          save();
-          choosePartner(p.id);
-          toast('اتضاف ' + (partnerKind === 'supplier' ? 'المورد' : 'العميل') + ' «' + nm + '» واتختار');
+        /* الاسم الجديد مابيتعملش هنا: بيتسجل مبدئيًا ويتعمل وقت الحفظ — لو المستند اتلغى مفيش طرف */
+        var queuePartner = function (nm) {
+          pendP = { kind: partnerKind, name: nm };
+          var s = $('#dPartner');
+          if (s) {
+            var o = s.querySelector('option[value="__new__"]');
+            if (!o) { o = document.createElement('option'); o.value = '__new__'; s.appendChild(o); }
+            o.textContent = nm + ' (جديد — هيتضاف عند الحفظ)';
+            s.value = '__new__';
+          }
+          pT.value = nm;
+          if (pSug) pSug.innerHTML = '';
+          toast('«' + nm + '» هيتضاف لما تحفظ المستند');
         };
         pT.onchange = function () {
           var nm = String(pT.value || '').trim();
@@ -10117,17 +10126,18 @@ var GM_XLSX = (function () {
               '<button type="button" class="btn sm primary" id="pUseNear">أيوه، اختار «' + esc(near.name) + '»</button>' +
               '<button type="button" class="btn sm ghost" id="pMakeNew">لأ، اعمل جديد «' + esc(nm) + '»</button></div></div>';
             var b1 = $('#pUseNear'); if (b1) b1.onclick = function () { choosePartner(nearP.id); };
-            var b2 = $('#pMakeNew'); if (b2) b2.onclick = function () { makePartner(nm); };
+            var b2 = $('#pMakeNew'); if (b2) b2.onclick = function () { queuePartner(nm); };
             pT.value = curName();
             return;
           }
-          makePartner(nm);
+          queuePartner(nm);
         };
       }
       var ps = $('#dPartner');
       if (ps && !ps.dataset.bound) {
         ps.dataset.bound = '1';
         ps.onchange = function () {
+          if (ps.value !== '__new__') pendP = null;   /* اختار طرف موجود = مفيش طرف جديد */
           if (hidePrices()) return;
           lines.forEach(function (l) { if (!l.manual) l.price = GM.priceFor(db, l.itemId, l.type, kind, ps.value) * (Number(l.factor) || 1); });
           draw();
@@ -10168,38 +10178,60 @@ var GM_XLSX = (function () {
       if (!keep.length) { toast('أضف كمية', true); return; }
       var data = { partnerId: $('#dPartner').value, date: $('#dDate').value || GM.today(), lines: keep };
       if ($('#dPay')) data.payMode = $('#dPay').value;
+      /* طرف جديد مكتوب بالإيد: بيتعمل دلوقتي بس — ولو المستند اتلغى أو فشل بيتشال */
+      var newP = null;
+      if (pendP && data.partnerId === '__new__') {
+        newP = { id: GM.uid('p'), kind: pendP.kind, name: pendP.name, phone: '' };
+        db.partners.push(newP);
+        data.partnerId = newP.id;
+      }
+      var dropNewP = function () {
+        if (!newP) return;
+        var ix = -1;
+        for (var iN = 0; iN < db.partners.length; iN++) { if (db.partners[iN].id === newP.id) { ix = iN; break; } }
+        if (ix >= 0) db.partners.splice(ix, 1);
+        newP = null;
+      };
+      var logNewP = function () {
+        if (!newP) return;
+        GM.log(db, 'إضافة ' + (partnerKind === 'supplier' ? 'مورد' : 'عميل') + ' من المستند', newP.name);
+      };
       var discVal = discNow();
       if (existing) {
         /* نفس فحص السطور على مسار التعديل — التعديل كان بيعدّي من غير أي فحص،
            فسعر سالب أو كمية سالبة كانوا بيتحفظوا على أمر قايم. */
         var badEdit = GM.checkLines(data.lines, kind === 'purchase' ? 'purchase' : (kind === 'ret' ? 'return' : 'sale'));
-        if (badEdit) { toast('مش هينفع نحفظ: ' + badEdit, true); return; }
+        if (badEdit) { dropNewP(); toast('مش هينفع نحفظ: ' + badEdit, true); return; }
         existing.partnerId = data.partnerId; existing.date = data.date; existing.lines = data.lines;
         if (data.payMode) existing.payMode = data.payMode;
         existing.extra = discVal > 0 ? -discVal : 0;
         existing.netAmt = GM.netTotal(existing);
         if (GM.docTotal(existing) <= 0 && !hidePrices()) {
           existing.extra = 0; existing.netAmt = GM.netTotal(existing);
+          dropNewP();
           toast('الإجمالي بعد الخصم صفر أو بالسالب — راجع الخصم والأسعار', true);
           return;
         }
+        logNewP();
         GM.log(db, 'تعديل مستند', existing.no);
         save(); closeModal(); render(); toast('تم تعديل ' + existing.no);
         return;
       }
       var d;
       if (kind === 'purchase') d = GM.createPO(db, data);
-      else if (kind === 'ret') { var rr = GM.createReturn(db, Object.assign({ dir: dir || 'in' }, data)); if (rr.error) { toast(rr.error, true); return; } d = rr.ok; }
+      else if (kind === 'ret') { var rr = GM.createReturn(db, Object.assign({ dir: dir || 'in' }, data)); if (rr.error) { dropNewP(); toast(rr.error, true); return; } d = rr.ok; }
       else d = GM.createSO(db, data);
-      if (d && d.error) { toast(d.error, true); return; }
+      if (d && d.error) { dropNewP(); toast(d.error, true); return; }
       /* الخصم بيتحفظ كـ extra سالب على المستند نفسه، مش موزّع على أسعار السطور —
          عشان سعر البيع المسجل في التقارير يفضل زي ما هو. */
       if (discVal > 0 && d) { d.extra = -discVal; d.netAmt = GM.netTotal(d); }
       if (d && GM.docTotal(d) <= 0 && !hidePrices()) {
         db.docs = db.docs.filter(function (x) { return x.id !== d.id; });
+        dropNewP();
         toast('الإجمالي بعد الخصم صفر أو بالسالب — راجع الخصم والأسعار', true);
         return;
       }
+      logNewP();
       save(); closeModal(); toast('تم حفظ ' + d.no);
       go(kind === 'purchase' ? '#/purchases' : (kind === 'quotation' ? '#/quotations' : (kind === 'ret' ? '#/returns' : '#/sales')));
     };
