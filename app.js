@@ -5871,6 +5871,99 @@ var GM_XLSX = (function () {
     var ks = root.querySelectorAll('.kpi b');
     for (var i = 0; i < ks.length && i < 12; i++) countUp(ks[i]);
   }
+  /* rel11: «الخطوة اللي بعدها» و«ناقص كذا» — من بيانات الكتاب الحقيقية بس، وبيحترم الصلاحيات */
+  function gdPartners(kind) { return (db.partners || []).filter(function (p) { return p.kind === kind; }); }
+  function gdNoSrc() {
+    return (db.docs || []).filter(function (d) {
+      if (['receipt', 'payment', 'income', 'acctransfer'].indexOf(d.kind) < 0) return false;
+      if (d.reversed) return false;
+      try { return moveSource(d).ok !== true; } catch (e) { return false; }
+    }).length;
+  }
+  function gdNoPrice() {
+    return (db.items || []).filter(function (i) { return !GM.isSet(i) && !(Number(i.price) > 0); }).length;
+  }
+  var GUIDE = {
+    '#/': function () {
+      if (!(db.items || []).length) return { t: 'ابدأ بتسجيل الأصناف اللي بتشتغل فيها', go: '#/items', btn: 'الأصناف' };
+      if (!(db.accounts || []).length) return { t: 'ضيف الخزنة أو الحساب البنكي الأول', go: '#/accounts', btn: 'الحسابات' };
+      if (!gdPartners('customer').length) return { t: 'ضيف أول عميل عشان تقدر تبيع وتحصّل', go: '#/customers', btn: 'العملاء' };
+      return { t: 'راجع التنبيهات قبل ما تبدأ يومك', go: '#/alerts', btn: 'التنبيهات' };
+    },
+    '#/items': function () {
+      if (!(db.items || []).length) return { t: 'ضيف أول صنف بالتكلفة وسعر البيع', go: '#/items', btn: 'ضيف صنف' };
+      if (gdNoPrice()) return { t: 'فيه ' + gdNoPrice() + ' صنف من غير سعر بيع — كمّل أسعارهم' };
+      return { t: 'راجع أرصدة المخزون والحركات', go: '#/movements', btn: 'الحركات' };
+    },
+    '#/customers': function () {
+      if (!gdPartners('customer').length) return { t: 'ضيف أول عميل بالاسم والتليفون' };
+      return { t: 'اعمل أمر بيع أو تحصيل من عميل', go: '#/collect', btn: 'تحصيل' };
+    },
+    '#/suppliers': function () {
+      if (!gdPartners('supplier').length) return { t: 'ضيف أول مورد أو مسبك' };
+      return { t: 'سجّل فاتورة شراء أو دفعة لمورد', go: '#/pay', btn: 'دفعة' };
+    },
+    '#/collect': function () {
+      if (!gdPartners('customer').length) return { t: 'محتاج عميل الأول — ضيفه من شاشة العملاء', go: '#/customers', btn: 'العملاء' };
+      if (!(db.accounts || []).length) return { t: 'محتاج خزنة أو حساب تستلم فيه', go: '#/accounts', btn: 'الحسابات' };
+      return { t: 'اختار العميل والمبلغ وحدد المستند اللي بتحصل عليه' };
+    },
+    '#/pay': function () {
+      if (!gdPartners('supplier').length) return { t: 'محتاج مورد الأول — ضيفه من شاشة الموردين', go: '#/suppliers', btn: 'الموردين' };
+      return { t: 'اختار المورد والمبلغ واكتب مصدر الدفعة' };
+    },
+    '#/moves': function () {
+      var ns = gdNoSrc();
+      if (ns) return { t: 'فيه ' + ns + ' حركة من غير مصدر — دوس عليها وشوف جت منين', btn: '' };
+      return { t: 'دوس على أي حركة تشوف مصدرها وتفتح المستند' };
+    },
+    '#/accounts': function () {
+      if (!(db.accounts || []).length) return { t: 'ضيف الخزنة والبنوك اللي بتتعامل بيها' };
+      return { t: 'طابق أرصدة الخزنة مع الواقع', go: '#/reconcile', btn: 'مراجعة الأرصدة' };
+    },
+    '#/expenses': function () { return { t: 'سجّل مصروف بقسمه وبيانه عشان يبقى ليه مصدر' }; },
+    '#/sales': function () {
+      if (!gdPartners('customer').length) return { t: 'ضيف عميل الأول عشان تعمل أمر بيع', go: '#/customers', btn: 'العملاء' };
+      if (!(db.items || []).length) return { t: 'ضيف أصناف الأول عشان تعمل أمر بيع', go: '#/items', btn: 'الأصناف' };
+      return { t: 'اعمل أمر بيع جديد', go: '#/sales/new', btn: '+ جديد' };
+    },
+    '#/purchases': function () {
+      if (!gdPartners('supplier').length) return { t: 'ضيف مورد الأول عشان تعمل أمر شراء', go: '#/suppliers', btn: 'الموردين' };
+      return { t: 'اعمل أمر شراء جديد', go: '#/purchases/new', btn: '+ جديد' };
+    },
+    '#/partnerCalc': function () { return { t: 'اكتب رأس مال الشريك وسعر القطعة عليّا وسعر البيع — والباقي بيتحسب لوحده' }; },
+    '#/ghoneimShare': function () { return { t: 'سجّل حصة الشركة كمستند توريد عشان يبقى ليها مصدر' }; },
+    '#/settings': function () { return { t: 'اعمل نسخة احتياطية قبل أي تغيير كبير' }; },
+    '#/users': function () { return { t: 'ضيف مستخدم للكاشير وحدد صلاحياته من شاشة الصلاحيات', go: '#/roles', btn: 'الصلاحيات' }; },
+    '#/alerts': function () { return { t: 'راجع كل تنبيه وقرر تعمل فيه إيه', go: '#/', btn: 'الرئيسية' }; },
+    '#/reconcile': function () { return { t: 'طابق كل حساب بالرصيد اللي في إيدك فعلاً' }; }
+  };
+  function gdMissing() {
+    var out = [];
+    if (!(db.items || []).length) out.push('مفيش أصناف');
+    if (!(db.accounts || []).length) out.push('مفيش خزنة أو حساب');
+    if (!(db.whs || []).length) out.push('مفيش مخزن');
+    if (!gdPartners('customer').length) out.push('مفيش عملاء');
+    if (!gdPartners('supplier').length) out.push('مفيش موردين');
+    var ns = gdNoSrc(); if (ns) out.push(ns + ' حركة من غير مصدر');
+    if (!hidePrices()) { var np = gdNoPrice(); if (np) out.push(np + ' صنف من غير سعر بيع'); }
+    return out.slice(0, 3);
+  }
+  function guideCard(h) {
+    var next = null, f = GUIDE[h] || GUIDE[canonRoute(h)];
+    if (f) { try { next = f(); } catch (e) { next = null; } }
+    var miss = gdMissing();
+    if (!next && !miss.length) return '';
+    var html = '<div class="guide">';
+    if (next) {
+      html += '<div class="gd-next"><span class="gd-lb">الخطوة اللي بعدها</span><span class="gd-t">' + esc(next.t) + '</span>' +
+        (next.go ? '<button class="btn sm primary" data-go="' + next.go + '">' + esc(next.btn || 'روح') + '</button>' : '') + '</div>';
+    }
+    if (miss.length) {
+      html += '<div class="gd-miss"><span class="gd-lb">ناقص كذا</span>' + miss.map(function (m) { return '<span class="pill warn">' + esc(m) + '</span>'; }).join('') + '</div>';
+    }
+    return html + '</div>';
+  }
   function render() {
     drawNav();
     if (handleNew()) return;
@@ -5885,6 +5978,11 @@ var GM_XLSX = (function () {
       return;
     }
     $('#view').innerHTML = v();
+    var gc = guideCard(canonRoute(hh));
+    if (gc) {
+      var ph = $('#view').querySelector('.page-head');
+      if (ph) ph.insertAdjacentHTML('afterend', gc); else $('#view').insertAdjacentHTML('afterbegin', gc);
+    }
     permBanner();
     wrapTables($('#view'));
     trimActions(lvl(hh));
