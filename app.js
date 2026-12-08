@@ -551,7 +551,12 @@ var GM_XLSX = (function () {
   /* اسم الجدول بالعربي — عشان الكارت يقول «فشل رفع: سطور المستندات» بدل رسالة عامة */
   var SYNC_TABLE_AR = { warehouses: 'المخازن', accounts: 'الحسابات', items: 'الأصناف', partners: 'العملاء والموردين',
     expense_categories: 'تصنيفات المصاريف', partner_accounts: 'حسابات الشركاء', documents: 'المستندات',
-    document_lines: 'سطور المستندات', doc_payments: 'المدفوعات', stock_moves: 'حركات المخزون' };
+    document_lines: 'سطور المستندات', doc_payments: 'المدفوعات', stock_moves: 'حركات المخزون',
+    /* الشرائح بتترفع على جدول gm_slices — ولو شريحة وقعت لوحدها اسمها بيوصل هنا */
+    gm_slices: 'الجرد والشيكات والأصول والمراحل',
+    'gm_slices:stocktakes': 'الجرد', 'gm_slices:cheques': 'الشيكات', 'gm_slices:assets': 'الأصول',
+    'gm_slices:stages': 'مراحل الإنتاج', 'gm_slices:fastPartners': 'حسابات الشركاء',
+    'gm_slices:fastDeals': 'اتفاقات الشركاء', 'gm_slices:fastMoves': 'حركات الشركاء' };
   function syncFailText(failed) {
     var ks = Object.keys(failed || {});
     if (!ks.length) { try { localStorage.removeItem('gm_sync_fail'); } catch (e0) { } return ''; }
@@ -1028,7 +1033,7 @@ var GM_XLSX = (function () {
     if (/code not found|P0001/i.test(m) || String(code) === 'P0001') return 'الكود مش موجود أو اتلغى — اطلب كود جديد من الجهاز الأساسي';
     if (/23505|duplicate key/i.test(m) || String(code) === '409') return 'فيه سجل بنفس الرقم على السيرفر — جرّب تاني وهيتولّد رقم جديد';
     if (/23502|null value in column/i.test(m)) return 'فيه سجل ناقصه رقم تعريف — التعديل اتحفظ على الجهاز وهنعيد المحاولة';
-    if (/PGRST205|42P01|does not exist|Could not find the table/i.test(m)) return 'المسار ده لسه مش متاح على السيرفر';
+    if (/PGRST205|42P01|does not exist|Could not find the table/i.test(m)) return 'الجدول ده لسه مش موجود على السيرفر — شغّل ملف setup/migration-slices.sql على مشروع Supabase مرة واحدة، والتعديلات محفوظة على الجهاز وهتترفع لوحدها';
     if (/jwt|token|expired/i.test(m)) return 'الجلسة انتهت — هنجددها لوحدنا، جرّب تاني';
     if (/Failed to fetch|NetworkError|network/i.test(m)) return 'النت واقف — جرّب تاني بعد ما يرجع';
     if (/permission|row-level security|42501|401|403/i.test(m)) return 'مش مسموح بالعملية دي على السيرفر';

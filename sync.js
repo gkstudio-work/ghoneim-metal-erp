@@ -132,7 +132,12 @@
         /* الطابور بيتفضّى للجداول اللي نجحت بس — الجدول اللي فشل بيفضل مستني، ومفيش حاجة بتضيع */
         var failed = res.failed || {};
         var done = {};
-        q.forEach(function (c) { if (!failed[c.table]) done[c.table + '|' + c.id] = true; });
+        q.forEach(function (c) {
+          /* شريحة فشلت لوحدها (gm_slices:<slice>) بتفضل في الطابور، والباقي بيفضى */
+          if (failed[c.table]) return;
+          if (c.table === 'gm_slices' && failed['gm_slices:' + String(c.id).split(SLICE_SEP)[0]]) return;
+          done[c.table + '|' + c.id] = true;
+        });
         var rest = queue().filter(function (c) { return !done[c.table + '|' + c.id]; });  /* اللي اتضاف أثناء الدفع يفضل */
         write(Q, rest);
         if (res.rev) setRev(Math.max(lastRev(), Number(res.rev) || 0));
@@ -330,11 +335,31 @@
             { method: 'DELETE', headers: hdr() });
         });
       }
-      if (ups.length) p = p.then(function () {
+      /* الشرائح (جرد/شيكات/أصول/مراحل...) بتترفع شريحة شريحة، مش دفعة واحدة:
+         لو شريحة واحدة وقعت (جدول مش موجود على السيرفر مثلًا) الباقي بيعدي،
+         واللي وقع بيفضل في الطابور ومابيضيعش. */
+      if (ups.length && table === 'gm_slices') {
+        var bySlice = {};
+        ups.forEach(function (r) { (bySlice[r.slice] = bySlice[r.slice] || []).push(r); });
+        var sliceFails = {};
+        p = p.then(function () {
+          return Object.keys(bySlice).reduce(function (chain, sl) {
+            return chain.then(function () {
+              return call('gm_slices?on_conflict=company_id,slice,id', { method: 'POST', headers: hdr({ Prefer: 'resolution=merge-duplicates,return=minimal' }), body: JSON.stringify(bySlice[sl]) })
+                .catch(function (e) { sliceFails[sl] = String((e && e.message) || e); });
+            });
+          }, Promise.resolve());
+        }).then(function () {
+          if (!Object.keys(sliceFails).length) return;
+          var err = new Error(Object.keys(sliceFails).map(function (sl) { return sl + ': ' + sliceFails[sl]; }).join(' · '));
+          err.failedSlices = sliceFails;
+          throw err;
+        });
+      }
+      if (ups.length && table !== 'gm_slices') p = p.then(function () {
         /* doc_payments مفيش عليه مفتاح مركّب في النسخة المنشورة، فبنكتبه إدخال عادي
            بعد ما مسحنا حركات المستند — مفيش تكرار ومفيش ON CONFLICT. */
-        var path = (table === 'doc_payments') ? table
-          : (table === 'gm_slices' ? 'gm_slices?on_conflict=company_id,slice,id' : (table + '?on_conflict=company_id,id'));
+        var path = (table === 'doc_payments') ? table : (table + '?on_conflict=company_id,id');
         var prefer = (table === 'doc_payments') ? 'return=minimal' : 'resolution=merge-duplicates,return=minimal';
         var one = function (row) { return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify([row]) }); };
         return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify(ups) }).catch(function (e) {
@@ -424,6 +449,11 @@
         return tables.reduce(function (chain, table) {
           return chain.then(function () {
             return pushTable(companyId, table, byTable[table], hooks).catch(function (e) {
+              /* شريحة وقعت لوحدها: بنسجلها بمفتاحها عشان طابور الشرايح التانية يفضى */
+              if (e && e.failedSlices) {
+                Object.keys(e.failedSlices).forEach(function (sl) { failed[table + ':' + sl] = e.failedSlices[sl]; });
+                return;
+              }
               failed[table] = String((e && e.message) || e);
             });
           });

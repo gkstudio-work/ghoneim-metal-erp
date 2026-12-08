@@ -2830,7 +2830,12 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
         /* الطابور بيتفضّى للجداول اللي نجحت بس — الجدول اللي فشل بيفضل مستني، ومفيش حاجة بتضيع */
         var failed = res.failed || {};
         var done = {};
-        q.forEach(function (c) { if (!failed[c.table]) done[c.table + '|' + c.id] = true; });
+        q.forEach(function (c) {
+          /* شريحة فشلت لوحدها (gm_slices:<slice>) بتفضل في الطابور، والباقي بيفضى */
+          if (failed[c.table]) return;
+          if (c.table === 'gm_slices' && failed['gm_slices:' + String(c.id).split(SLICE_SEP)[0]]) return;
+          done[c.table + '|' + c.id] = true;
+        });
         var rest = queue().filter(function (c) { return !done[c.table + '|' + c.id]; });  /* اللي اتضاف أثناء الدفع يفضل */
         write(Q, rest);
         if (res.rev) setRev(Math.max(lastRev(), Number(res.rev) || 0));
@@ -3028,11 +3033,31 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
             { method: 'DELETE', headers: hdr() });
         });
       }
-      if (ups.length) p = p.then(function () {
+      /* الشرائح (جرد/شيكات/أصول/مراحل...) بتترفع شريحة شريحة، مش دفعة واحدة:
+         لو شريحة واحدة وقعت (جدول مش موجود على السيرفر مثلًا) الباقي بيعدي،
+         واللي وقع بيفضل في الطابور ومابيضيعش. */
+      if (ups.length && table === 'gm_slices') {
+        var bySlice = {};
+        ups.forEach(function (r) { (bySlice[r.slice] = bySlice[r.slice] || []).push(r); });
+        var sliceFails = {};
+        p = p.then(function () {
+          return Object.keys(bySlice).reduce(function (chain, sl) {
+            return chain.then(function () {
+              return call('gm_slices?on_conflict=company_id,slice,id', { method: 'POST', headers: hdr({ Prefer: 'resolution=merge-duplicates,return=minimal' }), body: JSON.stringify(bySlice[sl]) })
+                .catch(function (e) { sliceFails[sl] = String((e && e.message) || e); });
+            });
+          }, Promise.resolve());
+        }).then(function () {
+          if (!Object.keys(sliceFails).length) return;
+          var err = new Error(Object.keys(sliceFails).map(function (sl) { return sl + ': ' + sliceFails[sl]; }).join(' · '));
+          err.failedSlices = sliceFails;
+          throw err;
+        });
+      }
+      if (ups.length && table !== 'gm_slices') p = p.then(function () {
         /* doc_payments مفيش عليه مفتاح مركّب في النسخة المنشورة، فبنكتبه إدخال عادي
            بعد ما مسحنا حركات المستند — مفيش تكرار ومفيش ON CONFLICT. */
-        var path = (table === 'doc_payments') ? table
-          : (table === 'gm_slices' ? 'gm_slices?on_conflict=company_id,slice,id' : (table + '?on_conflict=company_id,id'));
+        var path = (table === 'doc_payments') ? table : (table + '?on_conflict=company_id,id');
         var prefer = (table === 'doc_payments') ? 'return=minimal' : 'resolution=merge-duplicates,return=minimal';
         var one = function (row) { return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify([row]) }); };
         return call(path, { method: 'POST', headers: hdr({ Prefer: prefer }), body: JSON.stringify(ups) }).catch(function (e) {
@@ -3122,6 +3147,11 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
         return tables.reduce(function (chain, table) {
           return chain.then(function () {
             return pushTable(companyId, table, byTable[table], hooks).catch(function (e) {
+              /* شريحة وقعت لوحدها: بنسجلها بمفتاحها عشان طابور الشرايح التانية يفضى */
+              if (e && e.failedSlices) {
+                Object.keys(e.failedSlices).forEach(function (sl) { failed[table + ':' + sl] = e.failedSlices[sl]; });
+                return;
+              }
               failed[table] = String((e && e.message) || e);
             });
           });
@@ -7936,7 +7966,12 @@ var GM_XLSX = (function () {
   /* اسم الجدول بالعربي — عشان الكارت يقول «فشل رفع: سطور المستندات» بدل رسالة عامة */
   var SYNC_TABLE_AR = { warehouses: 'المخازن', accounts: 'الحسابات', items: 'الأصناف', partners: 'العملاء والموردين',
     expense_categories: 'تصنيفات المصاريف', partner_accounts: 'حسابات الشركاء', documents: 'المستندات',
-    document_lines: 'سطور المستندات', doc_payments: 'المدفوعات', stock_moves: 'حركات المخزون' };
+    document_lines: 'سطور المستندات', doc_payments: 'المدفوعات', stock_moves: 'حركات المخزون',
+    /* الشرائح بتترفع على جدول gm_slices — ولو شريحة وقعت لوحدها اسمها بيوصل هنا */
+    gm_slices: 'الجرد والشيكات والأصول والمراحل',
+    'gm_slices:stocktakes': 'الجرد', 'gm_slices:cheques': 'الشيكات', 'gm_slices:assets': 'الأصول',
+    'gm_slices:stages': 'مراحل الإنتاج', 'gm_slices:fastPartners': 'حسابات الشركاء',
+    'gm_slices:fastDeals': 'اتفاقات الشركاء', 'gm_slices:fastMoves': 'حركات الشركاء' };
   function syncFailText(failed) {
     var ks = Object.keys(failed || {});
     if (!ks.length) { try { localStorage.removeItem('gm_sync_fail'); } catch (e0) { } return ''; }
@@ -8413,7 +8448,7 @@ var GM_XLSX = (function () {
     if (/code not found|P0001/i.test(m) || String(code) === 'P0001') return 'الكود مش موجود أو اتلغى — اطلب كود جديد من الجهاز الأساسي';
     if (/23505|duplicate key/i.test(m) || String(code) === '409') return 'فيه سجل بنفس الرقم على السيرفر — جرّب تاني وهيتولّد رقم جديد';
     if (/23502|null value in column/i.test(m)) return 'فيه سجل ناقصه رقم تعريف — التعديل اتحفظ على الجهاز وهنعيد المحاولة';
-    if (/PGRST205|42P01|does not exist|Could not find the table/i.test(m)) return 'المسار ده لسه مش متاح على السيرفر';
+    if (/PGRST205|42P01|does not exist|Could not find the table/i.test(m)) return 'الجدول ده لسه مش موجود على السيرفر — شغّل ملف setup/migration-slices.sql على مشروع Supabase مرة واحدة، والتعديلات محفوظة على الجهاز وهتترفع لوحدها';
     if (/jwt|token|expired/i.test(m)) return 'الجلسة انتهت — هنجددها لوحدنا، جرّب تاني';
     if (/Failed to fetch|NetworkError|network/i.test(m)) return 'النت واقف — جرّب تاني بعد ما يرجع';
     if (/permission|row-level security|42501|401|403/i.test(m)) return 'مش مسموح بالعملية دي على السيرفر';
