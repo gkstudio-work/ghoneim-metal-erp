@@ -1672,6 +1672,8 @@ var GM = (function () {
     var d = { id: uid('d'), kind: 'income', no: nextNo(db, 'IN'), date: data.date || today(), note: data.note || '',
       source: data.source || '', ref: data.ref || '', status: 'posted',
       lines: [{ qty: 1, price: amt }], pay: [{ accountId: data.accountId, amount: amt }] };
+    /* مصدر التوريد بالتفصيل: مين جابه ومن أنهي صفقة وبنسبة كام — بيتحفظ على المستند نفسه */
+    if (data.src && typeof data.src === 'object') d.src = data.src;
     db.docs.push(d); log(db, 'إيراد', d.no + ' ' + money(amt));
     return d;
   }
