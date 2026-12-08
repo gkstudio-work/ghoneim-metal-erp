@@ -3014,6 +3014,8 @@ var GM_XLSX = (function () {
   function r2v(n) { return Math.round((Number(n) || 0) * 100) / 100; }
   /* نصيبي أنا: نفس رقم حصة الشركة تقريباً — بس بيتسجل في حساب شخصي لوحده، مش في الخزنة */
   function gsMineBlock() {
+    /* فلوسي أنا — المالك بس يشوفها. أي دور تاني مش بيشوف لا الزرار ولا الرصيد */
+    if (!isOwner()) return '';
     var sh = GM.ownerShare(db, pcState());
     var oa = GM.ownerAcc(db);
     var ob = GM.ownerBalances(oa);
@@ -3104,6 +3106,7 @@ var GM_XLSX = (function () {
       : '<p class="empty">مفيش حركات لسه. أول ما تسجل نصيبك من صفقة شريك هتلاقيه هنا.</p>';
   }
   R.ownerAcc = function () {
+    if (!isOwner()) return '<div class="page-head"><div><h1>حسابي الشخصي</h1></div></div><div class="card"><p class="empty">الشاشة دي مش ضمن صلاحيتك — للمالك بس.</p></div>';
     if (hidePrices()) return '<div class="page-head"><div><h1>حسابي الشخصي</h1></div></div><div class="card"><p class="empty">الشاشة دي فيها أرقام — للمالك أو المحاسب بس.</p></div>';
     var acc = GM.ownerAcc(db);
     var b = GM.ownerBalances(acc);
@@ -4554,7 +4557,7 @@ var GM_XLSX = (function () {
     '#/partnerCalc': ['admin', 'accountant'],
     '#/ghoneimShare': ['admin', 'accountant'],
     '#/partnerAcc': ['admin', 'accountant'],
-    '#/ownerAcc': ['admin', 'accountant'],
+    '#/ownerAcc': ['admin'],
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
@@ -4655,7 +4658,7 @@ var GM_XLSX = (function () {
     (c.screens || []).forEach(function (h) { m[h] = c.readOnly ? 1 : 2; });
     return m;
   }
-  var OWNER_ONLY = { '#/users': 1, '#/roles': 1 };
+  var OWNER_ONLY = { '#/users': 1, '#/roles': 1, '#/ownerAcc': 1 };
   function lvl(h) {
     h = canonRoute(h || location.hash || '#/');
     if (!SESSION) return 3;
@@ -4889,7 +4892,7 @@ var GM_XLSX = (function () {
     var cfg = ensureRoles(db);
     var LVL = [['0', 'مخفي'], ['1', 'عرض'], ['2', 'إضافة وتعديل'], ['3', 'كامل']];
     var groups = NAV.map(function (grp) {
-      var items = grp.items.filter(function (i) { return i.h !== '#/roles' && i.h !== '#/users' && i.h !== '#/companies'; });
+      var items = grp.items.filter(function (i) { return i.h !== '#/roles' && i.h !== '#/users' && i.h !== '#/companies' && i.h !== '#/ownerAcc'; });
       if (!items.length) return '';
       return '<div class="lvl-grp"><b>' + esc(grp.g) + '</b>' + items.map(function (i) { return { h: i.h, t: i.t }; })
         .concat([]).map(function (i) { return '<span class="lvl-name" data-lvlname="' + i.h + '">' + esc(i.t) + '</span>'; }).join('') + '</div>';
@@ -4899,7 +4902,7 @@ var GM_XLSX = (function () {
     var roleBody = function (k) {
       var c = cfg[k], lv = roleLevels(c);
       var rows = NAV.map(function (grp) {
-        var items = grp.items.filter(function (i) { return i.h !== '#/roles' && i.h !== '#/users' && i.h !== '#/companies'; });
+        var items = grp.items.filter(function (i) { return i.h !== '#/roles' && i.h !== '#/users' && i.h !== '#/companies' && i.h !== '#/ownerAcc'; });
         if (!items.length) return '';
         return '<div class="lvl-grp"><b>' + esc(grp.g) + '</b>' + items.map(function (i) {
           var v = String(lv[i.h] || 0);
@@ -6625,6 +6628,7 @@ var GM_XLSX = (function () {
       return;
     }
     if (e.target.closest('[data-act="gsPostMine"]') || e.target.closest('[data-act="oaPost"]')) {
+      if (!isOwner()) { toast('الحساب ده للمالك بس', true); return; }
       var mine = GM.ownerShare(db, pcState());
       if (!(mine.amount > 0)) { toast('مفيش نصيب شخصي يتسجل — راجع أرقام حاسبة الشريك', true); return; }
       var minePrev = GM.ownerShareToday(db);
@@ -6638,6 +6642,7 @@ var GM_XLSX = (function () {
     }
     var oaRev = e.target.closest('[data-oa-rev]');
     if (oaRev) {
+      if (!isOwner()) { toast('الحساب ده للمالك بس', true); return; }
       var oaId = oaRev.getAttribute('data-oa-rev');
       confirmBox('عكس حركة', 'الحركة هتتعكس بحركة عكسية والاتنين هيفضلوا في الكشف. متأكد؟', 'اعكس', function (reason) {
         var rOa = GM.reverseOwnerEntry(db, oaId, reason);
@@ -7833,6 +7838,12 @@ var GM_XLSX = (function () {
       });
     }
     var FULL_REST = FULL_ONLY.filter(function (q) { return q !== '[data-rev]' && q !== '[data-del-doc]'; });
+    /* حسابي الشخصي للمالك بس — مفيش دور تاني بيشوف الزرار ولا العكس */
+    if (!isOwner()) {
+      ['[data-act="gsPostMine"]', '[data-act="oaPost"]', '[data-oa-rev]'].forEach(function (q) {
+        v.querySelectorAll(q).forEach(function (b) { b.remove(); });
+      });
+    }
     if (lvNow < 3) FULL_REST.forEach(function (q) { v.querySelectorAll(q).forEach(function (b) { b.remove(); }); });
     if (lvNow < 2) EDIT_ONLY.forEach(function (q) {
       v.querySelectorAll(q).forEach(function (b) {
