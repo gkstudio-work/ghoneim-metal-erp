@@ -75,7 +75,7 @@ var PERM = (function () {
     return ROLES_.actionsFor(canon(roleKey), e);
   }
   /* الشاشات اللي بتعرض أرباح أو تكاليف */
-  var PROFIT_SCREENS = ['#/finance', '#/truecost', '#/ghoneimShare', '#/partnerCalc', '#/partnerAcc', '#/insights', '#/prodreports', '#/reports'];
+  var PROFIT_SCREENS = ['#/finance', '#/truecost', '#/ghoneimShare', '#/partnerCalc', '#/partnerAcc', '#/ownerAcc', '#/insights', '#/prodreports', '#/reports'];
   var ADMIN_SCREENS = ['#/users', '#/roles', '#/companies', '#/settings', '#/group'];
   /* كل شاشة مربوطة بالمستند اللي بتعرضه: لو الدور مابيشوفش المستند، الشاشة مقفولة.
      ده اللي بيمنع الموظف من سعر الشراء ومتوسط التكلفة وقيمة المخزون. */

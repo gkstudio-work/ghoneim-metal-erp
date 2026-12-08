@@ -3012,6 +3012,22 @@ var GM_XLSX = (function () {
   }
   /* تقريب لرقمين عشريين — الدالة اللي في logic.js جوّه الـclosure بتاعها ومش متاحة هنا */
   function r2v(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  /* نصيبي أنا: نفس رقم حصة الشركة تقريباً — بس بيتسجل في حساب شخصي لوحده، مش في الخزنة */
+  function gsMineBlock() {
+    var sh = GM.ownerShare(db, pcState());
+    var oa = GM.ownerAcc(db);
+    var ob = GM.ownerBalances(oa);
+    var posted = GM.ownerShareToday(db);
+    var act = posted
+      ? '<p style="font-size:12px;line-height:1.6;margin:0;background:#eefaf0;border:1px solid #b7e0c0;border-radius:10px;padding:8px 10px">نصيبي الشخصي مسجل النهارده: ' + GM.fmt(posted.amount) + ' في «حسابي الشخصي». لو عايز تغيّره، اعكسه من حسابي الشخصي الأول وبعدين سجّل تاني.</p>'
+      : (sh.amount > 0
+        ? '<button class="btn primary" data-act="gsPostMine">سجّل نصيبي الشخصي (' + GM.fmt(sh.amount) + ') في حسابي الشخصي</button>'
+        : '<button class="btn" disabled>مفيش نصيب شخصي يتسجل</button>');
+    return '<div class="card-h" style="border-top:1px solid hsl(214 18% 94%)"><h3>نصيبي أنا</h3></div>' +
+      '<div style="padding:12px 16px 0">' + act + '</div>' +
+      '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:0;padding:8px 16px 0">نصيبي الشخصي = ربح الصفقة × نسبة غنيم الشخصي (' + GM.fmt(sh.pct) + '%). بيتسجل في «حسابي الشخصي» — حساب لوحده بره خزنة الشركة وحساباتها وتقاريرها.</p>' +
+      '<div class="qa wrap" style="padding:12px 16px"><button class="btn" data-go="#/ownerAcc">حسابي الشخصي — الرصيد ' + GM.fmt(ob.balance) + ' ›</button></div>';
+  }
   function gsReport() {
     var r = GM.companyShare(db, gsArgs());
     var pcNow = GM.partnerSplit(db, pcState());
@@ -3048,6 +3064,7 @@ var GM_XLSX = (function () {
             ? '<button class="btn primary" data-act="gsPost">سجّل حصة الشركة (' + GM.fmt(r.amount) + ') في ' + esc(accName) + '</button>'
             : '<button class="btn" disabled>مفيش حصة تتسجل</button>')) +
       '</div>' +
+      gsMineBlock() +
       '<p class="muted" style="font-size:11px;line-height:1.6;margin:0;padding:10px 16px 0">حصة الشركة بتتسجل كإيراد عادي في الخزنة. رأس مال الشريك وتكلفته وإيراده مش داخلين في حسابات الشركة خالص.</p>' +
       '<div class="qa wrap" style="padding:12px 16px"><button class="btn primary" data-act="gsPrint">طباعة الحصة</button>' +
       '<button class="btn" data-go="#/partnerCalc">‹ حاسبة الشريك</button></div>';
@@ -3073,6 +3090,42 @@ var GM_XLSX = (function () {
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>التقرير</h3></div><div id="gsOut">' + gsReport() + '</div></div>';
   };
+  /* ---------- حسابي الشخصي: فلوس المالك بره حسابات الشركة ---------- */
+  function oaHistory(acc) {
+    var rows = (acc.entries || []).slice().reverse().map(function (e) {
+      return '<tr' + (e.reversed ? ' style="opacity:.55"' : '') + '><td class="mono" style="white-space:nowrap;font-size:10.5px">' + e.date + '</td>' +
+        '<td style="width:100%">' + esc(e.label) + (e.note ? '<div class="muted" style="font-size:10px">' + esc(e.note) + '</div>' : '') +
+        (e.reversed ? ' <span class="pill rev">معكوسة</span>' : '') + '</td>' +
+        '<td><b>' + GM.fmt(e.amount) + '</b></td>' +
+        '<td>' + GM.fmt(e.balanceAfter) + '</td>' +
+        '<td class="row-act">' + (e.reversed ? '' : '<button class="btn sm ghost" style="padding:6px 7px" data-oa-rev="' + e.id + '">عكس</button>') + '</td></tr>';
+    }).join('');
+    return rows ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>التاريخ</th><th style="width:100%">الحركة</th><th>المبلغ</th><th>الرصيد بعده</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<p class="empty">مفيش حركات لسه. أول ما تسجل نصيبك من صفقة شريك هتلاقيه هنا.</p>';
+  }
+  R.ownerAcc = function () {
+    if (hidePrices()) return '<div class="page-head"><div><h1>حسابي الشخصي</h1></div></div><div class="card"><p class="empty">الشاشة دي فيها أرقام — للمالك أو المحاسب بس.</p></div>';
+    var acc = GM.ownerAcc(db);
+    var b = GM.ownerBalances(acc);
+    var sh = GM.ownerShare(db, pcState());
+    var posted = GM.ownerShareToday(db);
+    var last = (acc.entries || [])[(acc.entries || []).length - 1];
+    return '<div class="page-head"><div><h1>حسابي الشخصي</h1><p class="muted">فلوسي أنا — بره حسابات الشركة والخزنة وتقاريرها خالص.</p></div>' +
+      '<div class="qa">' + (posted
+        ? '<button class="btn" data-go="#/ghoneimShare">مسجل النهارده — شوف الحصة ›</button>'
+        : '<button class="btn primary" data-act="oaPost">سجّل نصيبي (' + GM.fmt(sh.amount) + ')</button>') + '</div></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 0 10px">' +
+        '<div class="kpi"><span>رصيدي</span><b>' + GM.fmt(b.balance) + '</b></div>' +
+        '<div class="kpi"><span>اتسجل ليّ</span><b>' + GM.fmt(b.totalIn) + '</b></div>' +
+        '<div class="kpi"><span>اتعكس</span><b>' + GM.fmt(b.totalOut) + '</b></div>' +
+        '<div class="kpi"><span>آخر حركة</span><b style="font-size:13px">' + (last ? esc(last.date) : '—') + '</b></div>' +
+      '</div>' +
+      '<div class="card"><div class="card-h"><h3>الحركات — الأحدث الأول</h3></div>' + oaHistory(acc) +
+      '<p class="muted" style="font-size:11.5px;line-height:1.7;padding:10px 16px 0">الحساب ده دفتر شخصي: مابيدخلش الخزنة ولا الملخص المالي ولا تقارير الشركة، ومش مستند. نصيبي بيتحسب من حاسبة الشريك: ربح الصفقة × نسبة غنيم الشخصي (' + GM.fmt(sh.pct) + '%).</p>' +
+      '<div class="qa wrap" style="padding:12px 16px"><button class="btn" data-go="#/ghoneimShare">‹ حصة غنيم ميتل من الشريك</button>' +
+      '<button class="btn" data-go="#/partnerCalc">‹ حاسبة الشريك</button></div></div>';
+  };
+
   /* ---------- حساب الشريك ---------- */
   var PA = null;
   function paState() {
@@ -4501,10 +4554,11 @@ var GM_XLSX = (function () {
     '#/partnerCalc': ['admin', 'accountant'],
     '#/ghoneimShare': ['admin', 'accountant'],
     '#/partnerAcc': ['admin', 'accountant'],
+    '#/ownerAcc': ['admin', 'accountant'],
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock','#/crossco'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock','#/crossco'];
   var ROLES_KEY = 'gm_roles';
   var PARTNER_VIEW_ONLY = ['#/partners', '#/customers', '#/suppliers'];
   /* شاشات إدارة النظام: للمالك بس. المحاسب بيدخل كل شاشات الشغل ما عداها. */
@@ -4825,7 +4879,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -5619,7 +5673,7 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/auditcheck': R.auditCheck, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
+      '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/ownerAcc': R.ownerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -5633,7 +5687,7 @@ var GM_XLSX = (function () {
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/otherstock', t: 'مخزون عند الغير' }, { h: '#/crossco', t: 'نقل بين الشركات' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
-    { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }] },
+    { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }, { h: '#/ownerAcc', t: 'حسابي الشخصي' }] },
     { g: 'النظام', items: [{ h: '#/inbox', t: 'حركات جاية من واتساب' }, { h: '#/group', t: 'المجموعة' }, { h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }, { h: '#/auditcheck', t: 'فحص الحسابات' }] }
   ];
   function drawNav() {
@@ -6568,6 +6622,28 @@ var GM_XLSX = (function () {
       var pctU = pcU.profit > 0 ? Math.round(pcU.companyAmt / pcU.profit * 10000) / 100 : 0;
       gsState().pct = pctU; gsSave(); render();
       toast('اتاخدت نسبة الحاسبة: ' + GM.fmt(pctU) + '%');
+      return;
+    }
+    if (e.target.closest('[data-act="gsPostMine"]') || e.target.closest('[data-act="oaPost"]')) {
+      var mine = GM.ownerShare(db, pcState());
+      if (!(mine.amount > 0)) { toast('مفيش نصيب شخصي يتسجل — راجع أرقام حاسبة الشريك', true); return; }
+      var minePrev = GM.ownerShareToday(db);
+      if (minePrev) { toast('نصيبك الشخصي مسجل النهارده (' + GM.money(minePrev.amount) + ') — اعكسه الأول لو عايز تغيّره', true); return; }
+      confirmBox('تسجيل نصيبي الشخصي', 'هيتسجل ' + GM.money(mine.amount) + ' في «حسابي الشخصي» بتاريخ ' + GM.today() + ' — حساب لوحده، مش داخل خزنة الشركة ولا حساباتها. متأكد؟', 'تسجيل', function () {
+        var oaR = GM.recordOwnerShare(db, pcState());
+        if (oaR.error) { toast(oaR.error, true); return; }
+        save(); render(); toast('اتسجل في حسابي الشخصي: ' + GM.money(oaR.ok.amount) + ' — الرصيد بقى ' + GM.money(oaR.ok.balanceAfter));
+      });
+      return;
+    }
+    var oaRev = e.target.closest('[data-oa-rev]');
+    if (oaRev) {
+      var oaId = oaRev.getAttribute('data-oa-rev');
+      confirmBox('عكس حركة', 'الحركة هتتعكس بحركة عكسية والاتنين هيفضلوا في الكشف. متأكد؟', 'اعكس', function (reason) {
+        var rOa = GM.reverseOwnerEntry(db, oaId, reason);
+        if (rOa.error) { toast(rOa.error, true); return; }
+        save(); render(); toast('اتعكست');
+      }, true);
       return;
     }
     if (e.target.closest('[data-act="gsPost"]')) {
@@ -7712,7 +7788,7 @@ var GM_XLSX = (function () {
   }, 60000);
   /* نخفي الأزرار اللي الدور مابيسمحش بيها في الشاشة المفتوحة */
   var FULL_ONLY = ['[data-del-doc]', '[data-rev]', '[data-recv]', '[data-dlv]', '[data-inv]', '[data-finish]', '[data-conv]',
-    '[data-start-pr]', '[data-del-stage]', '[data-del-asset]', '[data-opening]', '[data-del-user]', '[data-del-role]', '[data-gsPost]', '[data-lvlall]'];
+    '[data-start-pr]', '[data-del-stage]', '[data-del-asset]', '[data-opening]', '[data-del-user]', '[data-del-role]', '[data-gsPost]', '[data-act="gsPostMine"]', '[data-act="oaPost"]', '[data-oa-rev]', '[data-lvlall]'];
   var EDIT_ONLY = ['[data-edit-item]', '[data-edit-doc]', '[data-act="newItem"]', '[data-act="newItemC"]', '[data-act="newSet"]',
     '[data-act="newPartner"]', '[data-edit-partner]', '[data-act="newAcc"]', '[data-act="newWh"]', '[data-act="newStage"]', '[data-act="newPR"]',
     '[data-act="newProdOrder"]', '[data-act="newQuote"]', '[data-act="newReturn"]', '[data-act="newDamage"]',

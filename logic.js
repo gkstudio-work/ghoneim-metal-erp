@@ -1512,6 +1512,67 @@ var GM = (function () {
       pct: pct, base: base, autoBase: autoBase, manual: manual, amount: amount, loss: d.gross < 0, steps: steps };
   }
 
+  /* ---------- حسابي الشخصي (المالك): فلوسي أنا — بره حسابات الشركة والخزنة خالص ----------
+     مابيلمسش docs ولا accounts ولا moves: مفيش مستند، مفيش خزنة، مفيش تقرير شركة.
+     عشان كده أي حد يفتح الخزنة أو الملخص المالي مش هيشوفه. */
+  function ownerAcc(db) {
+    if (!db.ownerAcc || typeof db.ownerAcc !== 'object' || db.ownerAcc instanceof Array) db.ownerAcc = { name: 'حسابي الشخصي', entries: [] };
+    if (!(db.ownerAcc.entries instanceof Array)) db.ownerAcc.entries = [];
+    return db.ownerAcc;
+  }
+  function ownerBalances(acc) {
+    var b = { totalIn: 0, totalOut: 0, balance: 0 };
+    ((acc && acc.entries) || []).forEach(function (e) {
+      var a = r2(Number(e.amount) || 0);
+      if (a >= 0) b.totalIn = r2(b.totalIn + a); else b.totalOut = r2(b.totalOut - a);
+      b.balance = r2(b.balance + a);
+    });
+    return b;
+  }
+  function ownerEntryAdd(acc, e) {
+    var b = ownerBalances(acc);
+    var amt = r2(Number(e.amount) || 0);
+    var entry = { id: uid('oa'), ts: new Date().toISOString(), date: e.date || today(), type: e.type,
+      label: e.label || '', amount: amt, balanceAfter: r2(b.balance + amt),
+      pct: (e.pct == null || e.pct === '') ? null : Number(e.pct),
+      base: (e.base == null || e.base === '') ? null : r2(Number(e.base) || 0),
+      dealNo: e.dealNo || '', note: e.note || '', reversed: false };
+    acc.entries.push(entry);
+    return entry;
+  }
+  /* نصيبي الشخصي من صفقة الشريك = ربح الصفقة × نسبة غنيم الشخصي (من حاسبة الشريك) */
+  function ownerShare(db, input) {
+    var sp = partnerSplit(db, input);
+    var amount = sp.profit > 0 ? r2(sp.captainShare) : 0;
+    return { amount: amount, pct: sp.captainPct, base: r2(sp.profit), profit: r2(sp.profit), loss: sp.profit < 0 };
+  }
+  function ownerShareToday(db) {
+    var d0 = today();
+    return (ownerAcc(db).entries || []).filter(function (e) { return e.type === 'deal-share' && e.date === d0 && !e.reversed; })[0] || null;
+  }
+  function recordOwnerShare(db, input) {
+    var acc = ownerAcc(db);
+    var sh = ownerShare(db, input);
+    if (!(sh.amount > 0)) return { error: sh.loss ? 'الصفقة خسرانة — مفيش نصيب شخصي يتسجل' : 'مفيش نصيب شخصي يتسجل — راجع أرقام حاسبة الشريك' };
+    var prev = ownerShareToday(db);
+    if (prev) return { error: 'نصيبك الشخصي مسجل النهارده (' + money(prev.amount) + ') — اعكسه الأول لو عايز تسجله تاني' };
+    var e = ownerEntryAdd(acc, { date: today(), type: 'deal-share', label: 'نصيبي من صفقة شريك', amount: sh.amount,
+      pct: sh.pct, base: sh.base, dealNo: (input && input.dealNo) || '', note: fmt(sh.base) + ' × ' + fmt(sh.pct) + '%' });
+    log(db, 'نصيبي الشخصي', money(sh.amount));
+    return { ok: e, share: sh };
+  }
+  function reverseOwnerEntry(db, entryId, reason) {
+    var acc = ownerAcc(db);
+    var e = (acc.entries || []).find(function (x) { return x.id === entryId; });
+    if (!e) return { error: 'الحركة مش موجودة' };
+    if (e.reversed) return { error: 'معكوسة بالفعل' };
+    e.reversed = true; e.reversedAt = new Date().toISOString();
+    var rev = ownerEntryAdd(acc, { date: today(), type: 'reversal', label: 'عكس: ' + e.label, amount: -e.amount,
+      dealNo: e.dealNo, note: reason || ('عكس حركة ' + e.date) });
+    log(db, 'عكس نصيبي الشخصي', money(e.amount));
+    return { ok: rev };
+  }
+
   /* ---------- حساب الشريك: رأس المال والربح المستحق والمسحوب — بره حسابات الشركة ---------- */
   function accBalances(acc) {
     var b = { capital: 0, profit: 0, withdrawn: 0 };
@@ -1670,6 +1731,7 @@ var GM = (function () {
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
     partnerDeal: partnerDeal, partnerSplit: partnerSplit, accBalances: accBalances, partnerAccCreate: partnerAccCreate, partnerAcc: partnerAcc, recordPartnerDeal: recordPartnerDeal, partnerWithdraw: partnerWithdraw, reverseAccEntry: reverseAccEntry, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
+    ownerAcc: ownerAcc, ownerBalances: ownerBalances, ownerShare: ownerShare, ownerShareToday: ownerShareToday, recordOwnerShare: recordOwnerShare, reverseOwnerEntry: reverseOwnerEntry,
     whLots: whLots, whValueFor: whValueFor, whValue: whValue, avgCostIn: avgCostIn,
     settingsOf: settingsOf, autoSettle: autoSettle, autoDocFor: autoDocFor, collectedFor: collectedFor
   };
