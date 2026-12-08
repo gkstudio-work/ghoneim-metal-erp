@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='8f3f935';</script>
+<script>window.GM_BUILD='02b35c2';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -10878,6 +10878,7 @@ var GM_XLSX = (function () {
   }
   /* مدخلات الحاسبة كاملة: أرقام الشريك + نسب الحاسبة */
   function pcCalcInput() { return Object.assign({}, pcState(), pcSplit()); }
+  function pcCoLine() { return 'نصيب الشركة: <b>' + GM.fmt(pcSplit().companyPct) + '%</b> (الباقي بعد الشريك ونصيبي)'; }
   function pcLabourFor(itemId) {
     var ds = db.docs.filter(function (d) { return d.kind === 'production' && d.itemId === itemId && d.status === 'done' && Number(d.qty) > 0; });
     var d = ds[ds.length - 1];
@@ -10983,7 +10984,7 @@ var GM_XLSX = (function () {
           '<label class="fld"><span>نصيب الشريك %</span><input data-pc="sharePct" type="number" inputmode="decimal" step="0.1" value="' + sp.sharePct + '" placeholder="50"></label>' +
           '<label class="fld"><span>نصيبي أنا %</span><input data-pc="captainPct" type="number" inputmode="decimal" step="0.1" value="' + sp.captainPct + '" placeholder="50"></label>' +
         '</div>' +
-        '<p class="muted" style="font-size:12px;margin:2px 0 0">نصيب الشركة: <b>' + GM.fmt(sp.companyPct) + '%</b> (الباقي بعد الشريك ونصيبي)</p>' +
+        '<p class="muted" id="pcCo" style="font-size:12px;margin:2px 0 0">' + pcCoLine() + '</p>' +
         '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:6px 0 0">افتراضي الحاسبة ٥٠ ليه و٥٠ ليّ و٠ للشركة. لو عدّلتهم هنا، التعديل بيمشي كمان على شاشة «حصة غنيم ميتل من الشريك» و«حسابي الشخصي» — وسايب افتراضيهم ٥٠/٢٥/٢٥ لحد ما تعدّل بنفسك.</p>' +
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>تفاصيل إضافية (اختياري)</h3></div><div style="padding:0 16px 14px">' +
@@ -14408,6 +14409,8 @@ var GM_XLSX = (function () {
     if (persist) pcSave();
     var out = $('#pcOut');
     if (out) out.innerHTML = pcReport();
+    var co = $('#pcCo');
+    if (co) co.innerHTML = pcCoLine();
   }
   function pcSetExtra(key, v, persist) {
     var parts = String(key).split('.'), idx = Number(parts[0]), fld = parts[1];
