@@ -124,12 +124,76 @@
     function pending() { return queue().length; }
     function stuckKey() { return 'gm_sync_stuck:' + companyId; }
     function stuckList() { var a = read(stuckKey(), []); return Array.isArray(a) ? a : []; }
+    function stuckSave(list) { write(stuckKey(), (Array.isArray(list) ? list : []).slice(-50)); }
     function stuckClear() { write(stuckKey(), []); }
+    /* صف «محتاج تصحيح»: بيتسجل بمحاولاته. tries = 0 يعني لسه ماتعادش تلقائي،
+       وtries = 1 يعني جربناه مرة بعد ما الجداول التانية طلعت — مابنعيدهوش لوحده تاني
+       عشان مايفضلش يعيد للأبد على نفس الخطأ. */
+    var okSeq = 0;   /* عدد الرفعات الناجحة من أول ما الجهاز اتفتح — بيه نعرف إن السيرفر بقى شغال */
+    /* الصف بيتسجل بنسخته عشان نقدر نعيد رفعه من غير ما نضيّع بياناته */
+    function stuckMark(table, id, error, tries, row) {
+      var l = stuckList(), prev = l.filter(function (x) { return x.table === table && x.id === id; })[0] || null;
+      var t = (tries == null) ? (prev ? (Number(prev.tries) || 0) : 0) : (Number(tries) || 0);
+      var rest = l.filter(function (x) { return !(x.table === table && x.id === id); });
+      rest.push({ table: table, id: id, error: String(error || '').slice(0, 200), at: new Date().toISOString(), tries: t,
+        op: (prev && prev.op) || 'upsert', seq: prev ? (Number(prev.seq) || 0) : okSeq,
+        row: row || (prev && prev.row) || null });
+      stuckSave(rest);
+    }
+    /* مدخل الطابور لصف واقف: بنجيب أحدث نسخة من الدفتر لو البرنامج بيدينا دالة تقراها،
+       وإلا بنستخدم النسخة اللي اتسجلت وقت الرفض. */
+    function reqEntry(x) {
+      if (x.op === 'delete') return { table: x.table, id: x.id, op: 'delete' };
+      var rw = null;
+      try { rw = (opts && opts.rowOf) ? opts.rowOf(x.table, x.id) : null; } catch (e) { rw = null; }
+      if (!rw) rw = x.row || null;
+      if (!rw) return null;   /* السطر بقى مش موجود في الدفتر — مفيش حاجة تترفع */
+      return { table: x.table, id: x.id, op: 'upsert', row: rw };
+    }
+    function stuckDrop(table, id) {
+      stuckSave(stuckList().filter(function (x) { return !(x.table === table && x.id === id); }));
+    }
+    /* رجوع تلقائي: صف «محتاج تصحيح» لسه ماتعادش، وعدّى عليه رفع ناجح واحد على الأقل
+       (يعني الاتصال بالسيرفر شغال) — بيرجع للطابور مرة واحدة بس. لو لسه مرفوض
+       بيرجع «محتاج تصحيح» بـ tries = 1 ومابيعيدش لوحده تاني. */
+    function autoRequeue() {
+      var pick = stuckList().filter(function (x) {
+        return (Number(x.tries) || 0) < 1 && okSeq > (Number(x.seq) || 0);
+      });
+      if (!pick.length) return 0;
+      var ents = [], n = 0;
+      pick.forEach(function (x) {
+        var e = reqEntry(x);
+        if (!e) { stuckDrop(x.table, x.id); return; }   /* السطر اتمسح: مفيش حاجة تترفع */
+        ents.push(e); stuckMark(x.table, x.id, x.error, 1); n++;
+      });
+      if (ents.length) enqueue(ents);
+      return n;
+    }
+    /* «حاول تاني»: بترجّع الصفوف للطابور. من غير arguments = كل الصفوف. بترجّع العدد. */
+    function stuckRetry(table, id) {
+      var l = stuckList();
+      var pick = l.filter(function (x) { return table ? (x.table === table && x.id === id) : true; });
+      if (!pick.length) return 0;
+      var ents = [];
+      pick.forEach(function (x) {
+        var e = reqEntry(x);
+        if (e) { ents.push(e); return; }
+        stuckDrop(x.table, x.id);   /* السطر اتمسح من الدفتر: مفيش حاجة تترفع */
+      });
+      if (!ents.length) return 0;
+      enqueue(ents);
+      var keys = {};
+      ents.forEach(function (e) { keys[e.table + '|' + e.id] = true; });
+      stuckSave(stuckList().filter(function (x) { return !keys[x.table + '|' + x.id]; }));
+      return ents.length;
+    }
     function lastRev() { return Number(read(R, 0)) || 0; }
     function setRev(n) { write(R, Number(n) || 0); }
 
     /* ---- الدفع ---- */
     function push() {
+      try { autoRequeue(); } catch (eAr) { }
       var q = queue();
       if (!q.length) return Promise.resolve({ ok: true, pushed: 0 });
       if (!transport) return Promise.resolve({ ok: false, offline: true, pushed: 0, pending: q.length });
@@ -142,26 +206,32 @@
         /* 400/409 ونوع بيانات غلط = خطأ ثابت. أما 404/جدول مش موجود فبيفضل في الطابور
            (زي الشرائح: الجدول ممكن يتعمل بعدين والصف مايضيعش). */
         var PERM = /supabase 4(00|09|22)|22P02|23502|23505|invalid input|violates/i;
-        var done = {}, stuck = [];
+        var failOf = function (c) {
+          return failed[c.table] || (c.table === 'gm_slices' ? failed['gm_slices:' + String(c.id).split(SLICE_SEP)[0]] : null);
+        };
+        var done = {};
         q.forEach(function (c) {
-          var fe = failed[c.table] || (c.table === 'gm_slices' ? failed['gm_slices:' + String(c.id).split(SLICE_SEP)[0]] : null);
+          var fe = failOf(c);
           if (fe) {
             if (PERM.test(String(fe))) {
-              stuck.push({ table: c.table, id: c.id, error: String(fe).slice(0, 200), at: new Date().toISOString() });
+              /* tries بتتحفظ زي ما هي: الصف اللي جربناه تلقائي مرة وفشل مابيرجعش لوحده تاني */
+              try { stuckMark(c.table, c.id, fe, null, c.row); } catch (eS) { }
               done[c.table + '|' + c.id] = true;
             }
             return;
           }
           done[c.table + '|' + c.id] = true;
         });
-        if (stuck.length) {
-          try {
-            var prev = read(stuckKey(), []);
-            write(stuckKey(), (Array.isArray(prev) ? prev : []).concat(stuck).slice(-50));
-          } catch (eS) { }
-        }
         var rest = queue().filter(function (c) { return !done[c.table + '|' + c.id]; });  /* اللي اتضاف أثناء الدفع يفضل */
         write(Q, rest);
+        /* رفع ناجح = السيرفر شغال. أي صف «محتاج تصحيح» عدّى في الرفعة دي بيتشال من القايمة،
+           وأي صف لسه واقف بياخد فرصته التلقائية الواحدة في الرفعة الجاية. */
+        okSeq++;
+        try {
+          stuckList().forEach(function (x) {
+            if (done[x.table + '|' + x.id] && !failOf({ table: x.table, id: x.id })) stuckDrop(x.table, x.id);
+          });
+        } catch (eD) { }
         if (res.rev) setRev(Math.max(lastRev(), Number(res.rev) || 0));
         return { ok: true, pushed: q.length - rest.length, pending: rest.length, rev: lastRev(), failed: failed };
       }, function (err) {
@@ -316,7 +386,7 @@
 
     return { rowsOf: rowsOf, diff: diff, capture: capture, enqueue: enqueue, queue: queue, pending: pending,
       push: push, pull: pull, applyRows: applyRows, lastRev: lastRev, setRev: setRev,
-      stuckList: stuckList, stuckClear: stuckClear,
+      stuckList: stuckList, stuckClear: stuckClear, stuckRetry: stuckRetry, stuckMark: stuckMark, stuckDrop: stuckDrop,
       setTransport: function (t) { transport = t; } };
   }
   /* ---- ناقل Supabase (PostgREST). مستخدمش لسه: المفاتيح لسه ماوصلتش ---- */
