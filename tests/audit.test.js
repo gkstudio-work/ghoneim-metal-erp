@@ -52,7 +52,7 @@ console.log('1) دفتر سليم');
 {
   const db = cleanBook();
   const r = AUDIT.run(db);
-  const EXPECTED = ['moves', 'stock', 'partners', 'accounts', 'profit', 'links', 'cashauto', 'zeroprice', 'saleprice', 'priceest'];
+  const EXPECTED = ['moves', 'stock', 'partners', 'accounts', 'profit', 'links', 'cashauto', 'zeroprice', 'saleprice', 'priceest', 'invslices'];
   ok(r.checks.map(c => c.id).join(',') === EXPECTED.join(','),
     'المدقق بيفحص الـ10 بنود دي بالظبط وبنفس الترتيب (لو بند اتشال أو اتضاف الاختبار بيفشل)',
     r.checks.map(c => c.id).join(','));
@@ -207,6 +207,19 @@ console.log('12) شغل موظف بره دفتر الشركة');
   ok(c.ok === false, 'المدقق لقط نسخة موظف فيها شغل بره الدفتر');
   ok(JSON.stringify(c.bad).includes('موظف المخزن'), 'الموظف مذكور', JSON.stringify(c.bad));
   ok(check(AUDIT.run(db, { np: [{ who: 'موظف', docs: 0, moves: 0 }] }), 'npbooks').ok === true, 'نسخة فاضية مابتتحسبش');
+}
+
+console.log('13) العكس اللي مابيرجّعش شرائح التسليم — المدقق لازم يمسكه');
+{
+  const db = cleanBook();
+  const so = db.docs.filter(d => d.kind === 'sale')[0];
+  /* محاكاة الباج اللي المحاسب بلّغ عنه: العكس نقّص «مفوتر» على سطر أمر البيع بس،
+     والشرائح فضلت مستهلكة — فإعادة الإصدار بتطلع بتكلفة صفر. */
+  so.lines[0].invoiced = 0;
+  const r = AUDIT.run(db);
+  const c = check(r, 'invslices');
+  ok(c.ok === false, 'المدقق لقط شرائح مستهلكة والسطر مش مفوتر', JSON.stringify(c.bad || []));
+  ok(r.failed > 0, 'الدفتر مابقاش «سليم» — المدقق مابقاش يعدّي دفتر بايظ');
 }
 
 console.log('\n' + pass + '/' + (pass + fail) + ' اختبار ناجح');

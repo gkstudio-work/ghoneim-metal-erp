@@ -860,7 +860,7 @@ var GM = (function () {
       var tr = lineTaxRate(db, l.itemId), netL = q * (Number(l.price) || 0);
       /* تكلفة الفاتورة = تكلفة الشرائح المسلَّمة اللي لسه مافوتورتش، بالترتيب (FIFO على التسليمات).
          لو مفيش شرائح (مستندات قديمة) بنرجع لمتوسط بند أمر البيع. */
-      var qLeft = q, costSum = 0;
+      var qLeft = q, costSum = 0, took = [];
       (l.delivs || []).forEach(function (dv) {
         if (qLeft <= 1e-9) return;
         var take = Math.min(Number(dv.qty) || 0, qLeft);
@@ -868,11 +868,13 @@ var GM = (function () {
         costSum += take * (Number(dv.cost) || 0);
         dv.qty = r2((Number(dv.qty) || 0) - take);
         dv.invoiced = r2((Number(dv.invoiced) || 0) + take);
+        /* بنسجّل كل شريحة اتاخدت بكميتها وتكلفتها — عكس الفاتورة بيرجّعها بالظبط */
+        took.push({ dnId: dv.dnId, qty: take, cost: Number(dv.cost) || 0 });
         qLeft = r2(qLeft - take);
       });
       var lineCost = (l.delivs && l.delivs.length) ? (q > 0 ? (costSum / q) : 0)
         : (l.cost != null ? Number(l.cost) : avgCost(db, l.itemId) * lineFactor(db, l));
-      lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0, unitName: l.unitName || '', factor: lineFactor(db, l), taxRate: tr, taxAmt: Math.round(netL * tr) / 100, cost: lineCost });
+      lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0, unitName: l.unitName || '', factor: lineFactor(db, l), taxRate: tr, taxAmt: Math.round(netL * tr) / 100, cost: lineCost, took: took });
     });
     if (badInv.length) return { error: 'كمية أكبر من المسلَّم — ' + badInv.join('، ') };
     if (!lines.length) {
@@ -982,6 +984,38 @@ var GM = (function () {
   }
 
   /* reversal: opposite entries, never deletion */
+  /* عكس فاتورة مبيع لازم يرجّع شرائح التسليم اللي الفاتورة استهلكتها.
+     من غير كده أمر البيع بيرجع «مسلَّم مش مفوتر» والشرائح فاضلة مستهلكة،
+     فأي إعادة إصدار بتطلع بتكلفة صفر وربح وهمي. */
+  function returnInvoiceSlices(sl, invLine) {
+    var left = Number(invLine.qty) || 0;
+    if (!(left > 0)) return 0;
+    var delivs = (sl && sl.delivs) || [];
+    if (!delivs.length) return 0;
+    var start = left;
+    /* فواتير جديدة: بنرجّع نفس الشرائح اللي اتاخدت بالظبط */
+    (invLine.took || []).forEach(function (t) {
+      if (left <= 1e-9) return;
+      var take = Math.min(Number(t.qty) || 0, left);
+      if (take <= 0) return;
+      var dv = delivs.filter(function (x) { return x.dnId === t.dnId && Math.abs((Number(x.cost) || 0) - (Number(t.cost) || 0)) < 1e-9; })[0]
+        || delivs.filter(function (x) { return x.dnId === t.dnId; })[0];
+      if (!dv) return;
+      dv.qty = r2((Number(dv.qty) || 0) + take);
+      dv.invoiced = Math.max(0, r2((Number(dv.invoiced) || 0) - take));
+      left = r2(left - take);
+    });
+    /* فواتير قديمة من غير took: بنرجّع من آخر شرائح اتفوترت (LIFO) لحد ما الكمية ترجع */
+    for (var i = delivs.length - 1; i >= 0 && left > 1e-9; i--) {
+      var dv2 = delivs[i];
+      var back = Math.min(Number(dv2.invoiced) || 0, left);
+      if (back <= 0) continue;
+      dv2.qty = r2((Number(dv2.qty) || 0) + back);
+      dv2.invoiced = Math.max(0, r2((Number(dv2.invoiced) || 0) - back));
+      left = r2(left - back);
+    }
+    return r2(start - left);
+  }
   function reverseDoc(db, docId, reason) {
     var d = db.docs.find(function (x) { return x.id === docId; });
     if (!d) return { error: 'المستند غير موجود' };
@@ -1045,7 +1079,11 @@ var GM = (function () {
       if (so0) {
         d.lines.forEach(function (l) {
           var sl = so0.lines.find(function (x) { return x.id === l.soLineId; });
-          if (sl) sl.invoiced = Math.max(0, (Number(sl.invoiced) || 0) - l.qty);
+          if (sl) {
+            sl.invoiced = Math.max(0, (Number(sl.invoiced) || 0) - l.qty);
+            /* رجّع الشرائح كمان — وإلا إعادة الإصدار بتطلع بتكلفة صفر */
+            returnInvoiceSlices(sl, l);
+          }
         });
         recomputeSO(so0);
       }

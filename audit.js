@@ -286,6 +286,33 @@
         openN ? (openN + ' سعر/تكلفة كتبها البرنامج تلقائيًا ولحد دلوقتي المالك ماأكدهاش') : (est.length ? 'كل الأسعار المُقدّرة اتأكدت' : 'مفيش أسعار مُقدّرة'), bad);
     })();
 
+    /* 11) شرائح التسليم في أوامر البيع لازم تطابق المسلَّم والمفوتر.
+       عكس فاتورة من غير ما يرجّع الشرائح بيسيب السطر «مسلَّم مش مفوتر» والشرائح مستهلكة،
+       فأي إعادة إصدار بتطلع بتكلفة صفر وربح وهمي — من غير ما أي ثابت تاني يمسكها. */
+    (function () {
+      var bad = [];
+      var nm = function (id) {
+        var it = (db.items || []).filter(function (x) { return x && x.id === id; })[0];
+        return (it && it.name) || id || '—';
+      };
+      (db.docs || []).forEach(function (d) {
+        if (!d || d.kind !== 'sale' || d.reversed) return;
+        (d.lines || []).forEach(function (l) {
+          var dv = l.delivs || [];
+          if (!dv.length) return;
+          var rest = 0, inv = 0;
+          dv.forEach(function (x) { rest += Number(x.qty) || 0; inv += Number(x.invoiced) || 0; });
+          var delivered = Number(l.delivered) || 0, invoiced = Number(l.invoiced) || 0;
+          if (Math.abs(rest + inv - delivered) > EPS || Math.abs(inv - invoiced) > EPS) {
+            bad.push({ doc: d.no || '', item: nm(l.itemId),
+              note: 'شرائح التسليم ' + GM.fmt(rest + inv) + ' (منها مفوتر ' + GM.fmt(inv) + ') — والسطر مسلَّم ' + GM.fmt(delivered) + ' ومفوتر ' + GM.fmt(invoiced) + ' — العكس مارجّعش الشرائح' });
+          }
+        });
+      });
+      add('invslices', 'شرائح التسليم متطابقة مع المسلَّم والمفوتر في أوامر البيع', bad.length === 0,
+        bad.length ? (bad.length + ' بند شرائحه مش متطابقة — إعادة إصدار الفاتورة هتطلع بتكلفة غلط') : 'شرائح التسليم متطابقة', bad.slice(0, 20));
+    })();
+
     var failed = checks.filter(function (c) { return !c.ok; }).length;
     return { ranAt: new Date().toISOString(), checks: checks, failed: failed, total: checks.length };
   }
