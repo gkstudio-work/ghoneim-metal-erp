@@ -64,7 +64,7 @@ test('شيك وارد بيتسجل في المحفظة بترقيم متسلسل
 test('إضافة شيك مابتعملش أي أثر على الدفتر الأصلي', function () {
   var b = baseBook();
   var before = snap(b);
-  var r = ok(Q.addCheque(b, { dir: 'in', partnerId: 'p2', number: '1', bank: 'بنك مصر', amount: 100, dueDate: '2026-12-10' }));
+  var r = ok(Q.addCheque(b, { dir: 'in', partnerId: 'p2', number: '1', bank: 'بنك مصر', amount: 100, issueDate: '2026-11-01', dueDate: '2026-12-10' }));
   eq(snap(b), before, 'الدفتر الأصلي اتغيّر');
   eq(r.book.cheques.length, 1, 'النسخة الجديدة فيها الشيك');
   eq(r.book.docs.length, b.docs.length, 'مفيش مستندات اتسجلت');
