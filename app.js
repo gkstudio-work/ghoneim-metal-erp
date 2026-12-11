@@ -250,7 +250,13 @@ var GM_XLSX = (function () {
     for (var i = 0; i < a.length; i++) if (a[i].id === SESSION.id) return a[i];
     return null;
   }
-  function isOwner() { if (!SESSION) return true; var u = meUser(); return !!(u && u.owner); }
+  function isOwner() {
+    /* جهاز انضم بكود دعوة: مالك بس لو الكود كان مدير — مش لأنه مفيش جلسة */
+    var dr0 = deviceRole();
+    if (dr0) return dr0 === 'admin';
+    if (!SESSION) return true;
+    var u = meUser(); return !!(u && u.owner);
+  }
   function myCompanies() {
     var cos = coList() || [];
     if (!SESSION) return cos;
@@ -259,11 +265,18 @@ var GM_XLSX = (function () {
     if (u.owner) return cos;
     return cos.filter(function (c) { return !!u.co[c.id]; });
   }
+  /* دور الجهاز اللي جه من كود الدعوة — بياخد الأولوية على الافتراضي «admin» */
+  var DEV_ROLE_KEY = 'gm_device_role';
+  function deviceRole() { try { var m = JSON.parse(localStorage.getItem(DEV_ROLE_KEY) || '{}'); return m[coActive()] || ''; } catch (e) { return ''; } }
+  function deviceRoleSet(r) { try { var m = JSON.parse(localStorage.getItem(DEV_ROLE_KEY) || '{}'); if (r) m[coActive()] = String(r); else delete m[coActive()]; localStorage.setItem(DEV_ROLE_KEY, JSON.stringify(m)); } catch (e) { } }
   function myRoleKey(coId) {
+    /* جهاز انضم بكود دعوة: الدور اللي في الكود هو الحاكم، مهما كان فيه مين في الدفتر */
+    var dr = deviceRole();
+    if (dr) return dr;
     var u = meUser();
-    if (!u) return 'admin';
-    if (u.owner) return 'admin';
-    return u.co[coId || coActive()] || '';
+    if (u && u.owner) return 'admin';
+    if (u) { var r = u.co[coId || coActive()] || ''; if (r) return r; }
+    return u ? '' : 'admin';
   }
   /* ---------- نسخة أمان قبل الترحيل ----------
      الترحيل بياخد شغل الموظف القديم (‎:np:‎) ويحطه في دفتر الشركة، وده مش رجوع فيه.
@@ -1656,7 +1669,16 @@ var GM_XLSX = (function () {
       (isOwner()
         ? '<div style="' + sep + '"><b>١) جهاز جديد — كود دعوة</b>' +
           '<p class="muted" style="line-height:1.85">اعمل كود دعوة هنا، وعلى الجهاز الجديد اكتبه في «انضمام بكود»، وبعدها الاسترجاع بينزل الدفتر كامل.</p>' +
-          '<div class="qa wrap"><button class="btn" data-act="inviteDevice">اعمل كود دعوة لجهاز جديد</button></div>' +
+          '<label class="fld" style="margin:8px 0 0"><span>الجهاز الجديد هيبقى بإيه؟ (الدور بييجي من الكود، مش من الجهاز)</span>' +
+            '<select id="invRole">' +
+              '<option value="viewer" selected>مشاهدة فقط — يشوف من غير ما يضيف أو يعدّل</option>' +
+              '<option value="store">مخزن — مخزون وجرد وتحميل، من غير أسعار</option>' +
+              '<option value="sales">مبيعات — أوامر بيع وتحصيل، من غير أسعار</option>' +
+              '<option value="accountant">محاسب — كل الشاشات والأسعار والفلوس</option>' +
+              '<option value="admin">مدير — كل حاجة وكمان الصلاحيات والمستخدمين</option>' +
+            '</select></label>' +
+            '<p class="muted" id="invHint" style="line-height:1.8;margin:4px 0 6px">الكود هيدّي «مشاهدة فقط»: يشوف الشاشات المسموحة له من غير أسعار ولا تعديل. الكود صالح ٧ أيام ولمرة واحدة، وتقدر تلغيه في أي وقت.</p>' +
+            '<div class="qa wrap"><button class="btn" data-act="inviteDevice">اعمل كود دعوة لجهاز جديد</button></div>' +
           '<div id="invBox"></div>' +
           '<label class="fld" style="margin-top:8px"><span>انضمام بكود الدعوة (على الجهاز الجديد)</span><input id="joinCodeNew" placeholder="كود الدعوة" dir="ltr"></label>' +
           '<div class="qa wrap"><button class="btn" data-act="join">انضمام بكود</button></div></div>' +
@@ -4750,7 +4772,7 @@ var GM_XLSX = (function () {
     if (d) d.rolesCfg = _rolesCache;
     return _rolesCache;
   }
-  function role() { if (!SESSION) return 'admin'; var k = myRoleKey(); return k || 'viewer'; }
+  function role() { var dr = deviceRole(); if (dr) return dr; if (!SESSION) return 'admin'; var k = myRoleKey(); return k || 'viewer'; }
   function roleCfg() {
     var k = role(), all = ensureRoles(db);
     if (all[k]) return all[k];
@@ -4771,8 +4793,9 @@ var GM_XLSX = (function () {
   var OWNER_ONLY = { '#/users': 1, '#/roles': 1, '#/ownerAcc': 1 };
   function lvl(h) {
     h = canonRoute(h || location.hash || '#/');
-    if (!SESSION) return 3;
     if (isOwner()) return 3;
+    /* جهاز جديد لسه مامضاش بكود دعوة: سلوكه القديم زي ما هو */
+    if (!SESSION && !deviceRole()) return 3;
     if (OWNER_ONLY[h]) return 0;
     if (h === '#/companies') return myCompanies().length > 1 ? 1 : 0;
     if (h === '#/group') return myCompanies().length > 1 ? 1 : 0;
@@ -5967,6 +5990,13 @@ var GM_XLSX = (function () {
     }
     return html + '</div>';
   }
+  /* اسم الدور اللي الكود هيدّيه — بالعربي وواضح قبل ما المالك يشاركه */
+  function invRoleLabel(r) {
+    var m = { viewer: 'مشاهدة فقط (من غير أسعار ومن غير أي تعديل)', store: 'مخزن (مخزون وجرد، من غير أسعار)',
+      sales: 'مبيعات (أوامر بيع وتحصيل، من غير أسعار)', accountant: 'محاسب (كل الشاشات والأسعار والفلوس)',
+      admin: 'مدير (كل حاجة، وكمان الصلاحيات والمستخدمين)' };
+    return m[String(r || '').toLowerCase()] || m.viewer;
+  }
   function render() {
     drawNav();
     if (handleNew()) return;
@@ -6384,14 +6414,35 @@ var GM_XLSX = (function () {
       if (!isOwner()) return toast('كود الدعوة للمالك بس', true);
       withTeam(function (tc) {
         if (tc.error) return toast(tc.error, true);
-        tc.tr.rpc('make_invite', { cid: tc.cid, p_role: 'accountant', p_label: 'جهاز جديد' }).then(function (code) {
+        var roleEl = $('#invRole');
+        var role = String((roleEl && roleEl.value) || 'viewer').toLowerCase();
+        var allowed = ['viewer', 'store', 'sales', 'accountant', 'admin'];
+        if (allowed.indexOf(role) < 0) role = 'viewer';
+        tc.tr.rpc('make_invite', { cid: tc.cid, p_role: role, p_label: 'جهاز جديد' }).then(function (code) {
           if (typeof code !== 'string' || !code) return toast('مش هينفع نعمل كود دعوة دلوقتي', true);
           var b = $('#invBox');
           if (b) b.innerHTML = '<div style="margin:10px 0;padding:12px 16px;border:1px dashed var(--hint-bd);border-radius:10px;text-align:center">' +
             '<p style="margin:0 0 6px">كود الدعوة</p><p style="margin:0;font-size:20px;letter-spacing:2px" dir="ltr"><b>' + esc(code) + '</b></p>' +
-            '<p class="muted" style="margin:6px 0 0">صالح ٧ أيام ولمرة واحدة. اكتبه على الجهاز الجديد في «انضمام بكود».</p></div>';
-          toast('اتعمل كود الدعوة');
+            '<p style="margin:6px 0 0;font-weight:700">الكود ده هيدّي: ' + esc(invRoleLabel(role)) + '</p>' +
+            '<p class="muted" style="margin:6px 0 0">صالح ٧ أيام ولمرة واحدة. اكتبه على الجهاز الجديد في «انضمام بكود».</p>' +
+            '<div class="qa wrap" style="justify-content:center;padding:8px 0 0"><button class="btn sm danger" data-act="inviteRevoke" data-code="' + esc(code) + '">إلغاء الكود</button></div></div>';
+          toast('اتعمل كود الدعوة — ' + invRoleLabel(role));
         }, function (e) { toast(cloudErrMsg(e), true); });
+      });
+      return;
+    }
+    if (a === 'inviteRevoke') {
+      if (!isOwner()) return toast('إلغاء الكود للمالك بس', true);
+      var rc = String(t.getAttribute('data-code') || '').trim();
+      if (!rc) return;
+      withTeam(function (tc) {
+        if (tc.error) return toast(tc.error, true);
+        tc.tr.rpc('revoke_invite', { p_code: rc }).then(function (ok2) {
+          if (ok2 === true) {
+            var b2 = $('#invBox'); if (b2) b2.innerHTML = '<p class="muted" style="margin:8px 0">الكود اتلغى — مابقاش ينفع حد يدخل بيه.</p>';
+            toast('الكود اتلغى');
+          } else toast('الكود مش موجود أو مستخدم خلاص', true);
+        }, function (e2) { toast(cloudErrMsg(e2), true); });
       });
       return;
     }
@@ -6543,6 +6594,12 @@ var GM_XLSX = (function () {
           map[coActive()] = uuid;
           try { localStorage.setItem('gm_sync_co_map', JSON.stringify(map)); } catch (e) { }
           SYNC_STATE.companyId = uuid;
+          /* دور الجهاز بييجي من الكود نفسه — مش admin افتراضي */
+          tr.rpc('my_membership_role', { cid: uuid }).then(function (rl) {
+            var r2 = String(rl || '').toLowerCase();
+            if (r2) { deviceRoleSet(r2); toast('الجهاز ده بقى: ' + invRoleLabel(r2)); }
+            render();
+          }, function () { });
           tr.get('companies?id=eq.' + encodeURIComponent(uuid) + '&select=name').then(function (rows) {
             if (Array.isArray(rows) && rows[0] && rows[0].name) coRename(coActive(), rows[0].name);
             toast('اتضفت للشركة — بننزّل الدفتر دلوقتي');
@@ -6777,6 +6834,11 @@ var GM_XLSX = (function () {
         }, true);
       };
       rd.readAsText(f);
+    }
+    if (e.target.id === 'invRole') {
+      var h2 = $('#invHint');
+      if (h2) h2.textContent = 'الكود هيدّي «' + invRoleLabel(e.target.value) + '». صالح ٧ أيام ولمرة واحدة، وتقدر تلغيه في أي وقت.';
+      return;
     }
     if (e.target.id === 'empFile' && e.target.files[0]) {
       if (!isOwner()) { e.target.value = ''; return toast('استيراد شغل موظف للمالك بس', true); }

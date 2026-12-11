@@ -1,63 +1,127 @@
--- GHONEIM METAL ERP — كود دعوة ٦ حروف للانضمام لشركة موجودة
--- يتشغّل مرة واحدة على مشروع Supabase (SQL editor أو service_role).
--- من غيره الجهاز التاني مابيقدرش يلاقي شركة الجهاز الأول: RLS مابيسمحش
--- لأي مستخدم يقرا شركة مش عضو فيها، وجدول companies مفيهوش عمود كود.
+-- GHONEIM METAL ERP — أكواد دعوة الأجهزة (كود ٦ حروف بيحمل الدور)
+-- يتشغّل على مشروع Supabase. آمن لو اتشغّل أكتر من مرة.
+-- القاعدة: الدور بييجي من الدعوة مش من اللي بينضم. صاحب الشغل هو اللي بيختار
+-- الدور وقت عمل الكود، والكود بيتقفل بعد أول استخدام أو بعد ٧ أيام أو لما يتلغي.
 
--- 1) عمود الكود على الشركة
-alter table public.companies add column if not exists code text;
-create unique index if not exists companies_code_uniq on public.companies (upper(code)) where code is not null;
+create table if not exists public.company_invites (
+  code       text primary key,
+  company_id uuid not null references public.companies(id) on delete cascade,
+  role       text not null check (role in ('admin','accountant','store','sales','dataentry','viewer')),
+  label      text,
+  created_by uuid,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default (now() + interval '7 days'),
+  used_at    timestamptz,
+  used_by    uuid,
+  revoked_at timestamptz
+);
+-- الجدول موجود من قبل بشكل ناقص: بنضيف اللي ناقص بدل ما نفترض شكله
+alter table public.company_invites add column if not exists revoked_at timestamptz;
+alter table public.company_invites add column if not exists label text;
+alter table public.company_invites add column if not exists created_by uuid;
+alter table public.company_invites add column if not exists expires_at timestamptz default (now() + interval '7 days');
+alter table public.company_invites add column if not exists used_by uuid;
+alter table public.company_invites add column if not exists used_at timestamptz;
+-- الافتراضي القديم كان 'accountant' — بنخليه أقل صلاحية (مشاهدة) لحد ما المالك يختار
+alter table public.company_invites alter column role set default 'viewer';
+create index if not exists company_invites_company on public.company_invites (company_id);
+alter table public.company_invites enable row level security;
+-- مفيش أي سياسة قراءة/كتابة مباشرة: كل حاجة بتعدي من الدوال تحت (security definer)
 
--- 2) توليد كود من غير حروف بتتلخبط في الكلام (بدون O/0 وI/1)
-create or replace function public.gm_new_code() returns text
-language sql volatile as $$
-  select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', (random() * 31)::int + 1, 1), '')
-  from generate_series(1, 6);
-$$;
+-- ٠) النسخ القديمة من الدوال لازم تتشال الأول (توقيع مختلف/قيم افتراضية مختلفة)
+drop function if exists public.make_invite(uuid, text, text);
+drop function if exists public.join_company(text, text);
+drop function if exists public.revoke_invite(text);
 
--- 3) كل شركة موجودة بتاخد كود
-update public.companies set code = public.gm_new_code() where code is null or code = '';
-
--- 4) كود شركتي (للعرض على الجهاز الأول) — بترجع بس لو المستخدم عضو فيها
-create or replace function public.gm_my_code(p_company uuid)
-returns text language sql security definer set search_path = public stable as $$
-  select c.code from public.companies c
-  where c.id = p_company
-    and exists (select 1 from public.company_members m where m.company_id = p_company and m.user_id = auth.uid());
-$$;
-revoke all on function public.gm_my_code(uuid) from public;
-grant execute on function public.gm_my_code(uuid) to authenticated;
-
--- 5) الانضمام بالكود: بترجع معرّف الشركة وتضيف العضوية للمستخدم الحالي
-create or replace function public.gm_join_company(p_code text)
-returns uuid language plpgsql security definer set search_path = public as $$
-declare
-  cid uuid;
-  nm  text;
+-- ١) عمل كود دعوة بدور محدد — للمدير في الشركة بس
+create or replace function public.make_invite(cid uuid, p_role text, p_label text default null)
+returns text language plpgsql security definer set search_path = public as $$
+declare v_code text; v_role text;
 begin
-  if auth.uid() is null then
-    raise exception 'لازم تسجيل دخول';
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  v_role := lower(btrim(coalesce(p_role, '')));
+  if v_role not in ('admin','accountant','store','sales','dataentry','viewer') then
+    raise exception 'role not allowed';
   end if;
-  select id, name into cid, nm from public.companies
-   where upper(code) = upper(trim(p_code)) limit 1;
-  if cid is null then
-    return null;                     -- كود غلط: مفيش أي شركة
+  if not exists (select 1 from public.company_members m
+                  where m.company_id = cid and m.user_id = auth.uid() and m.role = 'admin') then
+    raise exception 'not allowed';
   end if;
-  /* لازم صف في app_users الأول: company_members.user_id مفتاح خارجي عليه */
-  insert into public.app_users (id, name) values (auth.uid(), 'جهاز')
-  on conflict (id) do nothing;
-  /* الدور المسموح في القيد company_members_role_check:
-     admin / accountant / store / sales / dataentry / viewer — بنستخدم admin
-     زي ما التطبيق بيعمل مع الجهاز اللي بينشئ الشركة */
-  insert into public.company_members (company_id, user_id, role, device_label)
-  select cid, auth.uid(), 'admin', 'جهاز'
-  where not exists (
-    select 1 from public.company_members m
-     where m.company_id = cid and m.user_id = auth.uid()
-  );
-  return cid;
+  loop
+    v_code := (select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', (random() * 31)::int + 1, 1), '')
+                 from generate_series(1, 6));
+    exit when not exists (select 1 from public.company_invites i where i.code = v_code);
+  end loop;
+  insert into public.company_invites (code, company_id, role, label, created_by)
+  values (v_code, cid, v_role, p_label, auth.uid());
+  return v_code;
 end $$;
-revoke all on function public.gm_join_company(text) from public;
-grant execute on function public.gm_join_company(text) to authenticated;
+revoke all on function public.make_invite(uuid, text, text) from public;
+grant execute on function public.make_invite(uuid, text, text) to authenticated;
 
--- ملاحظة: مفيش أي قراءة عامة للشركات. الكود بيدخل على الدالة بس،
--- والدالة بترجّع معرّف الشركة من غير ما تكشف أي شركة تانية.
+-- ٢) الانضمام بالكود: الدور بيتقرا من الدعوة، والكود بيتقفل بعد الاستخدام
+create or replace function public.join_company(p_code text, p_device text default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare inv public.company_invites;
+begin
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  select * into inv from public.company_invites
+   where upper(code) = upper(btrim(coalesce(p_code, '')))
+     and revoked_at is null and used_at is null and expires_at > now()
+   limit 1;
+  if inv.code is null then return null; end if;          -- كود غلط/مستخدم/منتهي/ملغي
+  insert into public.app_users (id, name)
+  values (auth.uid(), coalesce(nullif(btrim(coalesce(p_device, '')), ''), 'جهاز'))
+  on conflict (id) do nothing;
+  insert into public.company_members (company_id, user_id, role, device_label)
+  select inv.company_id, auth.uid(), inv.role, p_device
+  where not exists (select 1 from public.company_members m
+                     where m.company_id = inv.company_id and m.user_id = auth.uid());
+  update public.company_invites set used_at = now(), used_by = auth.uid() where code = inv.code;
+  return inv.company_id;
+end $$;
+revoke all on function public.join_company(text, text) from public;
+grant execute on function public.join_company(text, text) to authenticated;
+
+-- ٣) إلغاء كود دعوة — للمدير في نفس الشركة بس
+create or replace function public.revoke_invite(p_code text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  update public.company_invites i
+     set revoked_at = now()
+   where upper(i.code) = upper(btrim(coalesce(p_code, '')))
+     and i.revoked_at is null and i.used_at is null
+     and exists (select 1 from public.company_members m
+                  where m.company_id = i.company_id and m.user_id = auth.uid() and m.role = 'admin');
+  get diagnostics n = row_count;
+  return n > 0;
+end $$;
+revoke all on function public.revoke_invite(text) from public;
+grant execute on function public.revoke_invite(text) to authenticated;
+
+-- ٤) دور الجهاز في الشركة (بعد الانضمام، التطبيق بيستخدمه يظبط دور الجهاز محليًا)
+create or replace function public.my_membership_role(cid uuid)
+returns text language sql security definer set search_path = public stable as $$
+  select m.role from public.company_members m
+   where m.company_id = cid and m.user_id = auth.uid()
+   limit 1;
+$$;
+revoke all on function public.my_membership_role(uuid) from public;
+grant execute on function public.my_membership_role(uuid) to authenticated;
+
+-- ٥) أكواد الشركة الشغالة (للعرض للمدير)
+create or replace function public.list_invites(cid uuid)
+returns table (code text, role text, label text, created_at timestamptz, expires_at timestamptz, used_at timestamptz, revoked_at timestamptz)
+language sql security definer set search_path = public stable as $$
+  select i.code, i.role, i.label, i.created_at, i.expires_at, i.used_at, i.revoked_at
+    from public.company_invites i
+   where i.company_id = cid
+     and exists (select 1 from public.company_members m
+                  where m.company_id = cid and m.user_id = auth.uid() and m.role = 'admin')
+   order by i.created_at desc
+   limit 50;
+$$;
+revoke all on function public.list_invites(uuid) from public;
+grant execute on function public.list_invites(uuid) to authenticated;
