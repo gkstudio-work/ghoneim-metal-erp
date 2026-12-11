@@ -42,6 +42,9 @@ begin
   if cid is null then
     return null;                     -- كود غلط: مفيش أي شركة
   end if;
+  /* لازم صف في app_users الأول: company_members.user_id مفتاح خارجي عليه */
+  insert into public.app_users (id, name) values (auth.uid(), 'جهاز')
+  on conflict (id) do nothing;
   /* الدور المسموح في القيد company_members_role_check:
      admin / accountant / store / sales / dataentry / viewer — بنستخدم admin
      زي ما التطبيق بيعمل مع الجهاز اللي بينشئ الشركة */
