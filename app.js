@@ -5988,6 +5988,23 @@ var GM_XLSX = (function () {
   function prefersReduced() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
   function vtOK() { return !prefersReduced() && typeof document.startViewTransition === 'function'; }
   try { if (vtOK()) document.documentElement.classList.add('gm-vt'); } catch (e) { }
+  /* كارت التصدير على اللوحة: نسخة على الجهاز في ضغطة، وتنبيه أقوى لو عدّى أسبوع */
+  var BACKUP_NUDGE_DAYS = 7;
+  function backupLastAt() { try { var b = backupLast(); return (b && b.at) ? (Date.parse(b.at) || 0) : 0; } catch (e) { return 0; } }
+  function backupCard() {
+    if (!isOwner() || hidePrices()) return '';
+    var at = backupLastAt();
+    var days = at ? Math.floor((Date.now() - at) / 86400000) : -1;
+    var stale = !at || days >= BACKUP_NUDGE_DAYS;
+    var txt = !at ? 'لسه مانزّلتش نسخة احتياطية — النسخة الوحيدة على الجهاز'
+      : (days <= 0 ? 'نزّلت نسخة احتياطية النهارده' : ('آخر نسخة احتياطية من ' + days + ' يوم'));
+    if (stale && at) txt += ' — عدّى أسبوع، خد نسخة جديدة';
+    return '<div class="guide" style="margin-bottom:14px"><div class="gd-next" style="background:var(--note-bg-2);border-color:var(--note-bd)">' +
+      '<span class="gd-lb" style="color:var(--note-fg)">نسخة احتياطية</span>' +
+      '<span class="gd-t">' + esc(txt) + '</span>' +
+      '<button class="btn sm primary" data-act="backup">نزّل نسخة احتياطية</button>' +
+      '</div></div>';
+  }
   function render() {
     drawNav();
     if (handleNew()) return;
@@ -6024,6 +6041,13 @@ var GM_XLSX = (function () {
     if (gc) {
       var ph = $('#view').querySelector('.page-head');
       if (ph) ph.insertAdjacentHTML('afterend', gc); else $('#view').insertAdjacentHTML('afterbegin', gc);
+    }
+    if (canonRoute(hh) === '#/') {
+      var bc = backupCard();
+      if (bc) {
+        var anchorEl = $('#view').querySelector('.guide') || $('#view').querySelector('.page-head');
+        if (anchorEl) anchorEl.insertAdjacentHTML('afterend', bc); else $('#view').insertAdjacentHTML('afterbegin', bc);
+      }
     }
     permBanner();
     wrapTables($('#view'));
