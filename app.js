@@ -1724,7 +1724,19 @@ var GM_XLSX = (function () {
   }
 
   /* ---------- modal ---------- */
-  function closeModal() { var m = $('#modal'); m.classList.remove('open'); m.innerHTML = ''; }
+  var MODAL_TIMER = null;
+  /* rel12: المودال بيقفل بنفس النعومة اللي فتح بيها — ومحتوى المودال بيتفضّى بعد الحركة بس */
+  function closeModal(now) {
+    var m = $('#modal'); if (!m) return;
+    document.body.classList.remove('modal-open');
+    if (MODAL_TIMER) { clearTimeout(MODAL_TIMER); MODAL_TIMER = null; }
+    if (now || !m.classList.contains('open')) { m.classList.remove('open'); m.classList.remove('closing'); m.innerHTML = ''; return; }
+    m.classList.remove('open'); m.classList.add('closing');
+    MODAL_TIMER = setTimeout(function () {
+      MODAL_TIMER = null;
+      if (!m.classList.contains('open')) { m.classList.remove('closing'); m.innerHTML = ''; }
+    }, 170);
+  }
   var LOCKS = {};
   function lockNow(k) { var t = Date.now(); if (LOCKS[k] && t - LOCKS[k] < 1500) return true; LOCKS[k] = t; return false; }
   function wrapTables(root) {
@@ -1737,6 +1749,9 @@ var GM_XLSX = (function () {
   }
   function openModal(title, bodyHTML, footHTML, wide) {
     var m = $('#modal');
+    if (MODAL_TIMER) { clearTimeout(MODAL_TIMER); MODAL_TIMER = null; }
+    m.classList.remove('closing');
+    document.body.classList.add('modal-open');
     m.innerHTML = '<div class="sheet' + (wide ? ' wide' : '') + '"><div class="sheet-head"><h3>' + esc(title) + '</h3><button class="icon-btn" data-close>&#10005;</button></div><div class="sheet-body">' + bodyHTML + '</div>' + (footHTML ? '<div class="sheet-foot">' + footHTML + '</div>' : '') + '</div>';
     m.classList.add('open');
     LOCKS = {}; // كل مودال جديد بيبدأ من غير قفل، والقفل بيمنع الدبل كليك جوه نفس المودال
@@ -2680,7 +2695,7 @@ var GM_XLSX = (function () {
     if (!list.length) return '';
     return '<div class="quick6">' + list.map(function (x) {
       return '<button class="q6" data-go="' + x[0] + '"><span class="q6i">' + x[2] + '</span><b>' + x[1] + '</b></button>';
-    }).join('') + '<button class="q6" data-go="#/modules"><span class="q6i">⋯</span><b>كل الشاشات</b></button></div>';
+    }).join('') + '<button class="q6 all" data-go="#/modules"><span class="q6i">⋯</span><b>كل الشاشات</b></button></div>';
   }
   R.dashboard = function () {
     var k = GM.kpis(db, db.meta.startDate, '9999-12-31');
@@ -5967,11 +5982,35 @@ var GM_XLSX = (function () {
     }
     return html + '</div>';
   }
+  /* rel12: حركة التنقل بين الشاشات — View Transitions لو المتصفح بيدعمها،
+     وإلا نفس الحركة الخفيفة القديمة. مفيش أي لمسة على المنطق أو الأرقام. */
+  var LAST_ROUTE = null, VT_RUNNING = false;
+  function prefersReduced() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
+  function vtOK() { return !prefersReduced() && typeof document.startViewTransition === 'function'; }
+  try { if (vtOK()) document.documentElement.classList.add('gm-vt'); } catch (e) { }
   function render() {
     drawNav();
     if (handleNew()) return;
-    var v = route();
     var hh = location.hash || '#/';
+    var changed = LAST_ROUTE !== null && LAST_ROUTE !== hh;
+    LAST_ROUTE = hh;
+    if (changed) closeModal(true);
+    var paint = function () { paintView(hh, changed); };
+    if (changed && vtOK() && !VT_RUNNING) {
+      try {
+        VT_RUNNING = true;
+        var tr = document.startViewTransition(paint);
+        var done = function () { VT_RUNNING = false; };
+        if (tr && tr.finished && tr.finished.then) tr.finished.then(done, done); else done();
+        return;
+      } catch (e) { VT_RUNNING = false; }
+    }
+    paint();
+    if (changed && !vtOK()) { var vv = $('#view'); vv.classList.remove('gm-enter'); void vv.offsetWidth; vv.classList.add('gm-enter'); }
+  }
+  function paintView(hh, changed) {
+    if (changed) { try { window.scrollTo(0, 0); } catch (e) { } }
+    var v = route();
     if (!allowed(hh)) {
       $('#view').innerHTML = '<div class="card" style="max-width:520px;margin:26px auto;padding:20px;text-align:center">' +
         '<h3 style="margin:0 0 8px">الشاشة دي مش ضمن صلاحيتك</h3>' +
@@ -8120,6 +8159,8 @@ var GM_XLSX = (function () {
 
   /* ---------- boot ---------- */
   window.addEventListener('hashchange', function () { document.body.classList.remove('nav-open'); render(); });
+  /* ESC بيقفل أي مودال مفتوح */
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && $('#modal').classList.contains('open')) closeModal(); });
   $('#menuBtn').onclick = function () { document.body.classList.toggle('nav-open'); };
   var chipBtn = $('#coChip');
   if (chipBtn) chipBtn.onclick = function () {
