@@ -42,8 +42,11 @@ begin
   if cid is null then
     return null;                     -- كود غلط: مفيش أي شركة
   end if;
+  /* الدور المسموح في القيد company_members_role_check:
+     admin / accountant / store / sales / dataentry / viewer — بنستخدم admin
+     زي ما التطبيق بيعمل مع الجهاز اللي بينشئ الشركة */
   insert into public.company_members (company_id, user_id, role, device_label)
-  select cid, auth.uid(), 'member', 'جهاز'
+  select cid, auth.uid(), 'admin', 'جهاز'
   where not exists (
     select 1 from public.company_members m
      where m.company_id = cid and m.user_id = auth.uid()
