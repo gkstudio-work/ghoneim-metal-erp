@@ -115,18 +115,29 @@ var GM_TEAM = (function () {
     }
   ];
 
-  /* ---------- الحالة: من بيانات البرنامج بس ---------- */
+  /* ---------- الحالة: من بيانات البرنامج بس ----------
+     القاعدة: أي موظف عنده حركة مسجلة في دفاتره، أو عنده تقرير متسجل، بيبقى «شغال».
+     «مستني بيانات» بس لما كل أبواب شغله فاضية خلاص. مفيش حالة متألّفة. */
   function stateOf(emp, H) {
     if (emp.off) return { s: 'idle', why: 'متوقف بأمر من الكابتن' };
-    if (H.hidePrices() && (emp.reads.indexOf('items') >= 0 || emp.reads.indexOf('invoices') >= 0 || emp.reads.indexOf('money') >= 0))
-      return { s: 'wait', why: 'دورك الحالي مش شايف أسعار — الموظف ده مستني بيانات' };
-    var db = H.db();
-    for (var i = 0; i < emp.reads.length; i++) {
-      var p = PROBES[emp.reads[i]];
-      if (!p) continue;
-      if (!p.count(db)) return { s: 'wait', why: p.missing };
+    var db = H.db(), any = false, missing = [];
+    (emp.reads || []).forEach(function (k) {
+      var p = PROBES[k]; if (!p) return;
+      var n = 0;
+      try { n = p.count(db) || 0; } catch (e) { n = 0; }
+      if (n > 0) any = true; else missing.push(p.missing);
+    });
+    var rep = null;
+    try { rep = emp.report ? emp.report() : null; } catch (e) { rep = null; }
+    if (any || rep) {
+      var why = '';
+      try {
+        if (H.hidePrices() && (emp.reads || []).some(function (k) { return k === 'items' || k === 'invoices' || k === 'money'; }))
+          why = 'شغال على دفاتره — دورك الحالي مش بيوريك الأسعار';
+      } catch (e) { }
+      return { s: 'work', why: why };
     }
-    return { s: 'work', why: '' };
+    return { s: 'wait', why: missing[0] || 'مفيش بيانات في شغله لسه' };
   }
 
   var STATE_AR = { work: 'شغال', wait: 'مستني بيانات', idle: 'متوقف' };

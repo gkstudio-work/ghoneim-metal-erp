@@ -29,7 +29,14 @@ var GM_TEAM_SCREEN = (function () {
 
   function create(H) {
     var T = GM_TEAM;
-    var engine = null, tickT = null, clockT = null, zone = 'all';
+    var engine = null, tickT = null, clockT = null, zone = 'all', errCount = 0, errMsg = '';
+    try {
+      window.addEventListener('error', function (ev) {
+        errCount++; errMsg = (ev && ev.message) ? String(ev.message).slice(0, 60) : 'خطأ';
+        var el = document.getElementById('tmStatus');
+        if (el) { el.hidden = false; el.querySelector('b').textContent = errMsg; }
+      });
+    } catch (e) { }
 
     function roster() { return T.ROSTER; }
     function states() {
@@ -60,24 +67,27 @@ var GM_TEAM_SCREEN = (function () {
       }).join('');
     }
 
-    /* ---------- الشاشة ---------- */
+    /* ---------- الشاشة: هيدر نضيف، تابس الزون، وبعدين المشهد ---------- */
     function screen() {
-      var st = states(), c = counts();
-      var chips = chipsHTML();
-      return '<div class="page-head tm-page"><div><h1>التيم</h1>' +
-        '<p class="muted">الشركة الافتراضية — كل موظف على مكتبه، وشغله من دفاتر البرنامج نفسه</p></div>' +
-        '<div class="qa"><button class="btn primary" data-team-meet>اجتماع سريع</button></div></div>' +
-        '<div class="tm-head">' +
-          '<div class="tm-hl"><span class="tm-eye">الشركة الافتراضية</span><b>' + roster().length + ' موظف</b></div>' +
-          '<div class="tm-clock"><span>بتوقيت القاهرة</span><b id="tmClock">' + cairoTime() + '</b></div>' +
-          '<div class="tm-chips">' + chips + '</div>' +
+      var c = counts();
+      return '<div class="tm-page2">' +
+        '<div class="tm-bar">' +
+          '<div class="tm-co"><b>غنيم ميتل</b><span>الشركة الافتراضية · ' + roster().length + ' موظفين</span></div>' +
+          '<div class="tm-clk"><b id="tmClock">' + cairoTime() + '</b><span>بتوقيت القاهرة</span></div>' +
+          '<div class="tm-chips">' + chipsHTML() + '</div>' +
+          '<span class="tm-status" id="tmStatus" hidden><i></i><b>خطأ</b></span>' +
         '</div>' +
-        '<div class="tm-card">' + tabsHTML() + '<div class="tm-host" id="tmHost">' + shell() + '</div>' +
-        '<div class="tm-legend">' +
-          '<span><i class="tm-dot s-work"></i>شغال</span><span><i class="tm-dot s-wait"></i>مستني بيانات</span><span><i class="tm-dot s-idle"></i>متوقف</span>' +
-          '<span class="tm-hint">دوس على أي موظف تشوف شغله</span>' +
-        '</div></div>' +
-        '<p class="muted tm-note">الموظف اللي مالوش بيانات في البرنامج بيقف «مستني بيانات» — مفيش أرقام ولا تقارير متألّفة.</p>';
+        '<div class="tm-tabs">' + ZT.map(function (z) {
+          return '<button type="button" class="tm-tab' + (z[0] === zone ? ' on' : '') + '" data-tm-zone="' + z[0] + '">' + z[1] + '</button>';
+        }).join('') + '<button type="button" class="tm-meet" data-team-meet>اجتماع سريع</button></div>' +
+        '<div class="tm-stage"><iframe id="tm3f" class="tm3f" src="team-scene.html?embed=1" title="مكتب الشركة" allow="fullscreen"></iframe></div>' +
+        '<div class="tm-ctrl">' +
+          '<button type="button" class="tm-zoom" data-tm-zoom="in" aria-label="تكبير">+</button>' +
+          '<button type="button" class="tm-zoom" data-tm-zoom="out" aria-label="تصغير">−</button>' +
+          '<button type="button" class="tm-zoom tm-wide" data-tm-zoom="reset">الأوضة كلها</button>' +
+          '<span class="tm-hint2">اسحب بصباعك تلف حوالين المشهد، وقرصة بإصبعين تقرّب</span>' +
+        '</div>' +
+      '</div>';
     }
 
     /* ---------- لوحة الموظف ---------- */
@@ -112,19 +122,48 @@ var GM_TEAM_SCREEN = (function () {
 
     /* ---------- التركيب بعد الرسم ---------- */
     function mount() {
-      var host = document.getElementById('tm3');
+      var host = document.getElementById('tm3f');
       if (!host) return;
-      if (engine) engine.destroy();
-      engine = GM_TEAM_3D.create({
-        host: host, roster: roster(),
-        stateOf: function (id) { var e = roster().filter(function (x) { return x.id === id; })[0]; return e ? T.stateOf(e, H).s : 'work'; },
-        onPick: function (id) { panel(id); }
-      });
-      if (!engine.init()) {
-        host.innerHTML = '<p class="tm-fail">متصفحك مش بيدعم WebGL — الشاشة محتاجة متصفح حديث.</p>';
-        return;
-      }
+      var readyFlag = false;
+      var push = function () {
+        try {
+          host.contentWindow.postMessage({ type: 'roster', list: roster().slice(0, 5).map(function (e) {
+            return { id: e.id, name: e.name, role: e.title, kind: (e.sex === 'f' ? 'w' : 'm'), status: T.stateOf(e, H).s };
+          }) }, '*');
+        } catch (x) { }
+      };
+      host.addEventListener('load', function () { readyFlag = true; setTimeout(push, 900); setTimeout(push, 2600); });
+      engine = {
+        init: function () { return true; },
+        destroy: function () { readyFlag = false; },
+        isReady: function () { return readyFlag; },
+        placeOf: function () { return 'desk'; },
+        zoom: function (d) { try { host.contentWindow.postMessage({ type: 'zoom', dir: d < 0 ? 'in' : 'out' }, '*'); } catch (x) { } },
+        resetView: function () { try { host.contentWindow.postMessage({ type: 'zoom', dir: 'reset' }, '*'); } catch (x) { } },
+        setZone: function () { push(); },
+        callMeeting: function () { return 0; },
+        sendTo: function () { return false; }
+      };
       engine.setZone(zone);
+      var stEl = document.getElementById('tmStatus');
+      if (stEl && errCount) { stEl.hidden = false; stEl.querySelector('b').textContent = errMsg; }
+      setTimeout(function () {
+        var e2 = document.getElementById('tmStatus');
+        if (e2 && !engine.isReady()) { e2.hidden = false; e2.querySelector('b').textContent = 'المشهد بيحمّل'; }
+        else if (e2 && engine.isReady() && !errCount) e2.hidden = true;
+      }, 2500);
+      var ctrl = document.querySelector('.tm-ctrl');
+      if (ctrl && !ctrl.dataset.wired) {
+        ctrl.dataset.wired = '1';
+        ctrl.addEventListener('click', function (ev) {
+          var b = ev.target.closest ? ev.target.closest('[data-tm-zoom]') : null;
+          if (!b || !engine) return;
+          var a = b.getAttribute('data-tm-zoom');
+          if (a === 'in') engine.zoom(-1.1);
+          else if (a === 'out') engine.zoom(1.1);
+          else engine.resetView();
+        });
+      }
       setHands();
       if (clockT) clearInterval(clockT);
       clockT = setInterval(function () {
