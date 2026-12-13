@@ -130,7 +130,7 @@ var GM_TEAM_SCREEN = (function () {
       var push = function () {
         try {
           host.contentWindow.postMessage({ type: 'roster', list: roster().slice(0, 5).map(function (e) {
-            return { id: e.id, name: e.name, role: e.title, kind: (e.sex === 'f' ? 'w' : 'm'), status: T.stateOf(e, H).s };
+            return { id: e.id, name: e.name, role: e.title, kind: (e.sex === 'f' ? 'w' : (e.sex === 'm' ? 'm' : ''))   /* مفيش sex في الدفتر: نسيبها فاضية عشان المشهد يستنتج من الاسم */, status: T.stateOf(e, H).s };
           }) }, '*');
         } catch (x) { }
       };
