@@ -40,8 +40,14 @@ const scene=new THREE.Scene();
 scene.background=new THREE.Color(0xe8eef4);
 const cam=new THREE.PerspectiveCamera(45,W/H,0.05,200);
 const pmrem=new THREE.PMREMGenerator(renderer);
+let __readySent=0;
+function signalReady(){
+  document.documentElement.setAttribute('data-ready','1');
+  try{ if(window.parent&&window.parent!==window) window.parent.postMessage({type:'ready'},'*'); }catch(e){}
+}
 new RGBELoader().load(A+'assets/studio.hdr',t=>{t.mapping=THREE.EquirectangularReflectionMapping;
-  scene.environment=pmrem.fromEquirectangular(t).texture;});
+  scene.environment=pmrem.fromEquirectangular(t).texture;
+  if(__readySent) signalReady();});
 
 const tex=new THREE.TextureLoader();
 function wood(){
@@ -421,6 +427,7 @@ const v=new THREE.Vector3();
 function animate(now){const t=now/1000;people.forEach(function(o){if(o.tick)o.tick(t);});}
 function tick(now){
   animate(now);renderer.render(scene,icam);
+  if(!__readySent){__readySent=1;signalReady();}
   const placed=[];
   people.forEach(function(o){
     const p=o.p;if(o.anchor)v.copy(o.anchor);else v.set(p.position.x,p.position.y+(o.labelY||1.34),p.position.z);v.project(icam);
