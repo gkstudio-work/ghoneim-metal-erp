@@ -6073,6 +6073,12 @@ var GM_XLSX = (function () {
   document.addEventListener('click', function (e) {
     var el = e.target && e.target.closest ? e.target.closest('.tm-char') : null;
     if (el && el.dataset.emp) { e.preventDefault(); try { TEAM.panel(el.dataset.emp); } catch (e1) { } return; }
+    var tz = e.target && e.target.closest ? e.target.closest('[data-tm-zone]') : null;
+    if (tz) {
+      try { TEAM.setZone(tz.getAttribute('data-tm-zone')); } catch (e3) { }
+      Array.prototype.forEach.call(document.querySelectorAll('.tm-tab'), function (b) { b.classList.toggle('on', b === tz); });
+      return;
+    }
     var mt = e.target && e.target.closest ? e.target.closest('[data-team-meet]') : null;
     if (mt) {
       var n = 0; try { n = TEAM.callMeeting(); } catch (e2) { n = 0; }

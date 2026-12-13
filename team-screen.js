@@ -28,8 +28,8 @@ var GM_TEAM_SCREEN = (function () {
   }
 
   function create(H) {
-    var T = GM_TEAM, F = GM_TEAM_FLOOR;
-    var engine = null, tickT = null, clockT = null;
+    var T = GM_TEAM;
+    var engine = null, tickT = null, clockT = null, zone = 'all';
 
     function roster() { return T.ROSTER; }
     function states() {
@@ -44,8 +44,13 @@ var GM_TEAM_SCREEN = (function () {
     }
 
     function shell() {
-      var m = F.map();
-      return F.stageHTML(m, roster().length);
+      return '<div class="tm3" id="tm3"></div>';
+    }
+    var ZT = [['all', 'الكل'], ['desks', 'مكاتب'], ['meet', 'اجتماعات'], ['brk', 'بريك'], ['wc', 'حمام']];
+    function tabsHTML() {
+      return '<div class="tm-tabs">' + ZT.map(function (z) {
+        return '<button type="button" class="tm-tab' + (z[0] === zone ? ' on' : '') + '" data-tm-zone="' + z[0] + '">' + z[1] + '</button>';
+      }).join('') + '</div>';
     }
 
     function chipsHTML() {
@@ -67,7 +72,7 @@ var GM_TEAM_SCREEN = (function () {
           '<div class="tm-clock"><span>بتوقيت القاهرة</span><b id="tmClock">' + cairoTime() + '</b></div>' +
           '<div class="tm-chips">' + chips + '</div>' +
         '</div>' +
-        '<div class="tm-card"><div class="tm-host" id="tmHost">' + shell() + '</div>' +
+        '<div class="tm-card">' + tabsHTML() + '<div class="tm-host" id="tmHost">' + shell() + '</div>' +
         '<div class="tm-legend">' +
           '<span><i class="tm-dot s-work"></i>شغال</span><span><i class="tm-dot s-wait"></i>مستني بيانات</span><span><i class="tm-dot s-idle"></i>متوقف</span>' +
           '<span class="tm-hint">دوس على أي موظف تشوف شغله</span>' +
@@ -87,7 +92,7 @@ var GM_TEAM_SCREEN = (function () {
       var body =
         '<div class="tm-panel">' +
         '<div class="tm-p-h">' +
-          '<div class="tm-p-av">' + F.charSVG(e) + '</div>' +
+          '<div class="tm-p-av"><svg viewBox="0 0 56 84" aria-hidden="true"><circle cx="28" cy="20" r="12" fill="#e9c49f"/><rect x="14" y="35" width="28" height="42" rx="11" fill="' + (e.shirt || '#7dd3fc') + '"/></svg></div>' +
           '<div><b class="tm-p-n">' + H.esc(e.name) + '</b>' +
           '<span class="tm-p-t">' + H.esc(e.title) + '</span>' +
           '<span class="tm-pill s-' + s.s + '"><i class="tm-dot s-' + s.s + '"></i>' + T.STATE_AR[s.s] + '</span></div>' +
@@ -107,24 +112,19 @@ var GM_TEAM_SCREEN = (function () {
 
     /* ---------- التركيب بعد الرسم ---------- */
     function mount() {
-      var stage = document.getElementById('tmStage'), layer = document.getElementById('tmChars');
-      if (!stage || !layer) return;
-      if (engine) engine.stop();
-      engine = GM_TEAM_MOTION.create({
-        stage: stage, layer: layer, roster: roster(),
+      var host = document.getElementById('tm3');
+      if (!host) return;
+      if (engine) engine.destroy();
+      engine = GM_TEAM_3D.create({
+        host: host, roster: roster(),
         stateOf: function (id) { var e = roster().filter(function (x) { return x.id === id; })[0]; return e ? T.stateOf(e, H).s : 'work'; },
-        placeLabel: function (p) { return T.PLACE_AR[p] || ''; },
-        esc: H.esc,
-        host: function () { return document.getElementById('tmHost'); },
-        shell: shell,
-        after: function () { },
-        onChange: function () { },
-        onStates: function () {
-          var box = document.querySelector('.tm-chips');
-          if (box) box.innerHTML = chipsHTML();
-        }
+        onPick: function (id) { panel(id); }
       });
-      engine.init();
+      if (!engine.init()) {
+        host.innerHTML = '<p class="tm-fail">متصفحك مش بيدعم WebGL — الشاشة محتاجة متصفح حديث.</p>';
+        return;
+      }
+      engine.setZone(zone);
       setHands();
       if (clockT) clearInterval(clockT);
       clockT = setInterval(function () {
@@ -152,11 +152,12 @@ var GM_TEAM_SCREEN = (function () {
       el.title = 'الشركة الافتراضية — افتح التيم';
     }
 
-    function stop() { if (engine) engine.stop(); if (clockT) { clearInterval(clockT); clockT = null; } }
+    function stop() { if (engine) { engine.destroy(); engine = null; } if (clockT) { clearInterval(clockT); clockT = null; } }
 
     return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, counts: counts, cairoTime: cairoTime,
       callMeeting: function () { return engine ? engine.callMeeting() : 0; },
-      sendTo: function (id, place, dwell) { return engine ? engine.sendTo(id, place, dwell) : false; } };
+      sendTo: function (id, place, dwell) { return engine ? engine.sendTo(id, place, dwell) : false; },
+      setZone: function (z) { zone = z; if (engine) engine.setZone(z); } };
   }
 
   return { create: create };

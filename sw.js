@@ -7,7 +7,7 @@ var TIMEOUT = 4000;   /* لو الشبكة علّقت أكتر من كده، ب�
 self.addEventListener('install', function (e) {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(function (c) {
-    return c.addAll(['./', './index.html', './sw.js']).catch(function () { });
+    return c.addAll(['./', './index.html', './sw.js', './three.min.js']).catch(function () { });
   }));
 });
 

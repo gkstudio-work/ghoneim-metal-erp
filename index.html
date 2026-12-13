@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='0565ba0';</script>
+<script>window.GM_BUILD='7027ef0';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -41,6 +41,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="three.min.js"></script>
 <style>
 :root{
   --primary:hsl(213 55% 17%); --primary-fg:#fff; --accent:hsl(213 78% 44%);
@@ -539,6 +540,26 @@ html.gm-vt #view>.page-head,html.gm-vt #view>.kpis,html.gm-vt #view>.kpis.small,
   .tm-char{transition:none!important}
   .tm-dot.s-work{animation:none}
 }
+
+/* ---------- التيم 3D ---------- */
+.tm3{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#e9eff6}
+.tm3 canvas{display:block;width:100%!important;height:100%!important}
+.tm-fail{padding:24px;text-align:center;color:var(--muted)}
+.tm-panel{grid-column:1/-1;width:100%}
+.tm-tabs{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid var(--border);overflow-x:auto}
+.tm-tab{font-family:inherit;font-size:12px;font-weight:600;color:var(--muted);background:var(--surface-2);border:1px solid var(--border);border-radius:999px;padding:5px 12px;cursor:pointer;white-space:nowrap}
+.tm-tab.on{background:var(--primary);border-color:var(--primary);color:#fff}
+.tm-head{background:#fff;border:1px solid var(--border);color:var(--fg)}
+.tm-eye{color:var(--accent)}
+.tm-hl b{color:var(--fg)}
+.tm-clock{background:var(--surface-2);border-color:var(--border)}
+.tm-clock span{color:var(--muted)}
+.tm-clock b{color:var(--fg)}
+.tm-chip{background:var(--surface-2);border-color:var(--border);color:var(--muted)}
+.tm-chip b{color:var(--fg)}
+.tm-card{background:#fff;border:1px solid var(--border)}
+.tm-legend{background:var(--surface-2);border-top:1px solid var(--border);color:var(--muted)}
+@media(max-width:767px){.tm3{aspect-ratio:1/1}}
 </style>
 </head>
 <body>
@@ -8374,385 +8395,328 @@ var GM_TEAM = (function () {
     stateOf: stateOf, auditRuns: auditRuns
   };
 })();
-/* GHONEIM METAL — أرضية «الشركة الافتراضية»: خريطة الدور، مواقع المكاتب، الأثاث، ورسم الشخص.
-   الموديول ده مسؤول عن الرسم بس: مكاتب، قاعة اجتماعات، بريك، حمام، وكوريدور بينهم.
-   كل المقاسات بوحدات أرضية (1000 × ارتفاع الدور) وبتتحوّل لنسب مئوية، فالخريطة بتتكيّف لوحدها.
-   مفيش أي صورة من برة ولا أصل محمي — الأوض HTML/CSS والشخص SVG مرسوم هنا. */
+/* GHONEIM METAL — التيم 3D: مكتب حقيقي بكاميرا منظور، مبني بـthree.js محمّل من الريبو (مفيش CDN).
+   القواعد: مباني low-poly، ظل واحد بسيط تحت كل شخص، بيكسل ريشيو متحدد، ومفيش أي حركة
+   لما الجهاز يطلب تقليل الحركة. الحالة بتيجي من الدفتر (team.js) — مفيش حالة متألّفة. */
 
-var GM_TEAM_FLOOR = (function () {
+var GM_TEAM_3D = (function () {
+  var W = { floor: 0xd9c9b0, wall: 0xfbfaf7, desk: 0xd9cfc0, deskTop: 0xd8d0c2, metal: 0x9aa4b2,
+    glass: 0xbfe0f5, chair: 0x59677a, plant: 0x5f9e70, pot: 0xb9a794, rug: 0xdbe6f3 };
 
-  /* خريطتين: واحدة للاب توب (أفقي) وواحدة للموبايل (طولي).
-     cs = معامل حجم الشخص — على الموبايل أكبر شوية عشان يبان وهو بيتحرك. */
-  var MAPS = {
-    wide: {
-      w: 1000, h: 560, cs: 1,
-      zones: {
-        desks: { x: 492, y: 12, w: 496, h: 536, cols: 2, pad: 12, pt: 74 },
-        meet:  { x: 12,  y: 12,  w: 410, h: 242 },
-        brk:   { x: 12,  y: 264, w: 410, h: 140 },
-        wc:    { x: 12,  y: 414, w: 410, h: 134 }
-      },
-      corridor: { x: 422, y: 12, w: 70, h: 536 }
-    },
-    tall: {
-      w: 1000, h: 1300, cs: 1.3,
-      zones: {
-        desks: { x: 12, y: 12,  w: 976, h: 700, cols: 2, pad: 18, pt: 74 },
-        meet:  { x: 12, y: 818, w: 976, h: 200 },
-        brk:   { x: 12, y: 1030, w: 560, h: 258 },
-        wc:    { x: 586, y: 1030, w: 402, h: 258 }
-      },
-      corridor: { x: 12, y: 720, w: 976, h: 90 }
-    }
-  };
+  function mat(c, o) {
+    var m = new THREE.MeshLambertMaterial({ color: c });
+    if (o && o.emissive) { m.emissive = new THREE.Color(o.emissive); m.emissiveIntensity = o.ei || 1; }
+    if (o && o.transparent) { m.transparent = true; m.opacity = o.opacity == null ? .5 : o.opacity; }
+    return m;
+  }
+  function box(w, h, d, c, o) {
+    var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c, o));
+    m.castShadow = false; m.receiveShadow = false;
+    return m;
+  }
+  function cyl(rt, rb, h, c, seg) { return new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg || 10), mat(c)); }
 
-  var ZONE_NAMES = { desks: 'المكاتب', meet: 'قاعة الاجتماعات', brk: 'منطقة البريك', wc: 'الحمام' };
-
-  function mapName() {
-    try { return (window.matchMedia && window.matchMedia('(max-width: 767px)').matches) ? 'tall' : 'wide'; }
-    catch (e) { return 'wide'; }
-  }
-  function map(n) { return MAPS[n || mapName()]; }
-
-  /* كراسي غرفة المكاتب: شبكة بتتظبط لوحدها على عدد الموظفين.
-     موظف جديد = كرسي جديد في الشبكة، مفيش أي إحداثيات مكتوبة لحد بعينه. */
-  function deskSlots(m, count) {
-    var z = m.zones.desks, cols = z.cols || 3;
-    var rows = Math.max(1, Math.ceil(count / cols));
-    var pt = z.pt || z.pad;
-    var cw = (z.w - z.pad * 2) / cols, ch = (z.h - pt - z.pad) / rows;
-    var out = [];
-    for (var i = 0; i < count; i++) {
-      var col = i % cols, row = Math.floor(i / cols);
-      var inRow = Math.min(cols, count - row * cols);
-      var shift = (cols - inRow) * cw / 2;          /* آخر سطر ناقص بيتوسّط */
-      out.push({
-        cx: z.x + z.pad + shift + col * cw + cw / 2,
-        cy: z.y + pt + row * ch + ch * 0.58,
-        dw: Math.min(cw * 0.8, 200 * m.cs)
-      });
-    }
-    return out;
-  }
-
-  /* مواقع الوقوف في باقي الأوض — نسب من مساحة الأوضة */
-  function roomSlots(m) {
-    var z = m.zones;
-    function p(k, fx, fy) { var r = z[k]; return { x: r.x + r.w * fx, y: r.y + r.h * fy }; }
-    return {
-      meet: [p('meet', .28, .74), p('meet', .50, .74), p('meet', .72, .74)],
-      brk:  [p('brk', .30, .80), p('brk', .52, .80), p('brk', .72, .80)],
-      wc:   [p('wc', .52, .80)]
-    };
-  }
-
-  /* المشي في الممر: من مكانه للكوريدور، جوه الكوريدور، وبعدين للمكان الجديد.
-     كده الحركة بتبان ماشية في ممر مش طايرة في الهوا. */
-  function route(m, from, to) {
-    var c = m.corridor, pts = [from];
-    if (m.h > m.w) {
-      var cy = c.y + c.h / 2;
-      pts.push({ x: from.x, y: cy });
-      pts.push({ x: to.x, y: cy });
-    } else {
-      var cx = c.x + c.w / 2;
-      pts.push({ x: cx, y: from.y });
-      pts.push({ x: cx, y: to.y });
-    }
-    pts.push(to);
-    return pts.filter(function (p, i) {
-      if (!i) return true;
-      var q = pts[i - 1];
-      return Math.abs(p.x - q.x) > 6 || Math.abs(p.y - q.y) > 6;
-    });
-  }
-
-  function pc(v, total) { return (v / total * 100).toFixed(3) + '%'; }
-
-  /* ---------- الشخص ----------
-     رسم بسيط زي الكونسيبت: راس، جسم، إيدين، رجلين — من غير وش ولا تفاصيل.
-     اللي بيتغيّر لكل موظف: لون القميص. الحركة CSS على مجموعات جوّه الـSVG. */
-  function charSVG(e) {
-    var shirt = e.shirt || '#7dd3fc', skin = e.skin || '#e9c49f', pants = e.pants || '#31415a';
-    return '<svg class="tm-svg" viewBox="0 0 56 84" aria-hidden="true">' +
-      '<ellipse class="c-shadow" cx="28" cy="81.5" rx="11" ry="2.4"/>' +
-      '<g class="c-legs">' +
-        '<rect class="c-leg c-leg-l" x="20" y="56" width="7" height="25" rx="3.5" fill="' + pants + '"/>' +
-        '<rect class="c-leg c-leg-r" x="29" y="56" width="7" height="25" rx="3.5" fill="' + pants + '"/>' +
-      '</g>' +
-      '<rect class="c-body" x="15.5" y="29" width="25" height="34" rx="9" fill="' + shirt + '"/>' +
-      '<g class="c-arm c-arm-l"><rect x="10.5" y="33" width="6.5" height="24" rx="3.2" fill="' + shirt + '"/><circle cx="13.7" cy="58.5" r="3.4" fill="' + skin + '"/></g>' +
-      '<g class="c-arm c-arm-r"><rect x="39" y="33" width="6.5" height="24" rx="3.2" fill="' + shirt + '"/><circle cx="42.3" cy="58.5" r="3.4" fill="' + skin + '"/></g>' +
-      '<circle class="c-head" cx="28" cy="18" r="10.5" fill="' + skin + '"/>' +
-      '</svg>';
-  }
-
-  /* ---------- الأوض ---------- */
-  function roomStyle(m, k) {
-    var z = m.zones[k];
-    return 'left:' + pc(z.x, m.w) + ';top:' + pc(z.y, m.h) + ';width:' + pc(z.w, m.w) + ';height:' + pc(z.h, m.h);
-  }
-  /* المكاتب: مكتب لكل موظف + ساعة حيطة بتوقيت القاهرة */
-  function furnDesks(m, slots) {
-    var z = m.zones.desks, out = '<div class="tm-wallclock" title="توقيت القاهرة"><i class="h"></i><i class="m"></i><b></b></div>';
-    slots.forEach(function (p, i) {
-      var dw = p.dw, cs = m.cs;
-      var left = (p.cx - dw / 2 - z.x) / z.w * 100, top = (p.cy - 30 * cs - z.y) / z.h * 100;
-      var w = dw / z.w * 100;
-      out += '<div class="tm-desk" data-desk="' + i + '" style="left:' + left.toFixed(2) + '%;top:' + top.toFixed(2) + '%;width:' + w.toFixed(2) + '%">' +
-        '<div class="tm-mon"><i class="tm-scr"></i><b class="tm-mst"></b></div>' +
-        '<div class="tm-dtop"></div><div class="tm-dleg"></div></div>';
-    });
-    return out;
-  }
-  function furnMeet() {
-    return '<div class="tm-board"></div>' +
-      '<div class="tm-mtable"><i class="tm-chair c1"></i><i class="tm-chair c2"></i><i class="tm-chair c3"></i>' +
-      '<i class="tm-chair c4"></i><i class="tm-chair c5"></i><i class="tm-chair c6"></i></div>' +
-      '<div class="tm-door dr-meet"></div>';
-  }
-  function furnBreak() {
-    return '<div class="tm-counter"><i class="tm-coffee"></i><i class="tm-steam"></i></div>' +
-      '<div class="tm-sofa"><i></i><i></i><b></b></div>' +
-      '<div class="tm-ctable"></div>';
-  }
-  function furnWC() {
-    return '<div class="tm-sink"><i></i></div><div class="tm-mirror"></div><div class="tm-stall"></div>' +
-      '<div class="tm-door dr-wc"><b class="tm-wcsign">مشغول</b></div>';
-  }
-  function roomHTML(m, k, inner) {
-    return '<div class="tm-room tm-r-' + k + '" data-zone="' + k + '" style="' + roomStyle(m, k) + '">' +
-      '<span class="tm-rlbl">' + ZONE_NAMES[k] + '</span>' + inner + '</div>';
-  }
-  function corridorHTML(m) {
-    var c = m.corridor;
-    return '<div class="tm-corr" style="left:' + pc(c.x, m.w) + ';top:' + pc(c.y, m.h) + ';width:' + pc(c.w, m.w) + ';height:' + pc(c.h, m.h) + '"><i></i></div>';
-  }
-  /* الأرضية كاملة: الأوض + الكوريدور + مكان الشخصيات (بيتحط من موديول الحركة) */
-  function stageHTML(m, count) {
-    var slots = deskSlots(m, count);
-    return '<div class="tm-stage" id="tmStage" data-map="' + (m.h > m.w ? 'tall' : 'wide') + '" style="--cs:' + m.cs + ';aspect-ratio:' + m.w + '/' + m.h + '">' +
-      corridorHTML(m) +
-      roomHTML(m, 'desks', furnDesks(m, slots)) +
-      roomHTML(m, 'meet', furnMeet()) +
-      roomHTML(m, 'brk', furnBreak()) +
-      roomHTML(m, 'wc', furnWC()) +
-      '<div class="tm-chars" id="tmChars"></div>' +
-      '</div>';
-  }
-
-  return {
-    stageHTML: stageHTML, deskSlots: deskSlots,
-    MAPS: MAPS, mapName: mapName, map: map, deskSlots: deskSlots, roomSlots: roomSlots,
-    route: route, pc: pc, charSVG: charSVG, ZONE_NAMES: ZONE_NAMES
-  };
-})();
-/* GHINEIM METAL — حركة الشركة الافتراضية: مين فين، وإمتى يمشي، وإزاي يرجع.
-   الحركة هادية بالقصد: واحد بس بيتحرك في المرة، وفيه وقفة بين كل حركة وحركة.
-   اللي «مستني بيانات» أو «متوقف» بيفضل مكانه — مفيش تمثيل حركة على الفاضي.
-   مع prefers-reduced-motion مفيش أي مشي خالص: الشخصيات ثابتة والحالة بس هي اللي بتتغير. */
-
-var GM_TEAM_MOTION = (function () {
-
-  function reduced() {
-    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+  /* لوحة اسم فوق الراس: canvas → sprite. الاسم والمسمى والحالة بس. */
+  function labelSprite(name, title, color) {
+    var c = document.createElement('canvas'); c.width = 512; c.height = 160;
+    var g = c.getContext('2d');
+    g.fillStyle = 'rgba(255,255,255,.96)'; g.strokeStyle = 'rgba(20,41,67,.16)'; g.lineWidth = 4;
+    var r = 26;
+    g.beginPath();
+    g.moveTo(28 + r, 16); g.lineTo(484 - r, 16); g.quadraticCurveTo(484, 16, 484, 16 + r);
+    g.lineTo(484, 144 - r); g.quadraticCurveTo(484, 144, 484 - r, 144);
+    g.lineTo(28 + r, 144); g.quadraticCurveTo(28, 144, 28, 144 - r);
+    g.lineTo(28, 16 + r); g.quadraticCurveTo(28, 16, 28 + r, 16); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = color; g.beginPath(); g.arc(56, 58, 11, 0, 6.3); g.fill();
+    g.direction = 'rtl'; g.textAlign = 'right';
+    g.fillStyle = '#142943'; g.font = 'bold 44px Tajawal, system-ui, sans-serif';
+    g.fillText(name, 456, 74);
+    g.fillStyle = '#6b7a8d'; g.font = '32px Tajawal, system-ui, sans-serif';
+    g.fillText(title, 456, 120);
+    var t = new THREE.CanvasTexture(c);
+    t.anisotropy = 2;
+    var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false }));
+    s.scale.set(1.95, .61, 1);
+    s.renderOrder = 10;
+    return s;
   }
 
   function create(cfg) {
-    var F = GM_TEAM_FLOOR;
-    var stage = cfg.stage, layer = cfg.layer;
-    var roster = cfg.roster;                 /* [{id, ...}] بالترتيب — نفس ترتيب الكراسي */
-    var stateOf = cfg.stateOf;               /* (id) => 'work' | 'wait' | 'idle' */
-    var onChange = cfg.onChange || function () { };
-    var st = {}, els = {}, m = null, k = 1, timer = null, busy = null, cursor = 0;
-    var nextMoveAt = Date.now() + 16000;
-    var queue = [];
+    var host = cfg.host, roster = cfg.roster, stateOf = cfg.stateOf, onPick = cfg.onPick;
+    var reduced = false;
+    try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { }
 
-    function idx(id) { for (var i = 0; i < roster.length; i++) if (roster[i].id === id) return i; return 0; }
+    var renderer, scene, cam, raf = null, t0 = performance.now(), W3 = 0, H3 = 0;
+    var chars = {}, labelH = {}, camTarget = new THREE.Vector3(0, .9, -1.4), camPos = new THREE.Vector3(5.6, 5.5, 8.0);
+    var zone = 'all', timers = [], busy = null, nextMove = 0, cursor = 0;
 
-    function coords(id, place) {
-      var i = idx(id);
-      if (place === 'desk') { var s = F.deskSlots(m, roster.length)[i]; return { x: s.cx, y: s.cy }; }
-      var rs = F.roomSlots(m)[place] || F.roomSlots(m).brk;
-      return rs[i % rs.length];
+    /* مواقع: كراسي المكاتب، الاجتماعات، البريك، الحمام */
+    function seats(n) {
+      var out = [];
+      for (var i = 0; i < n; i++) {
+        var col = i % 3, row = Math.floor(i / 3);
+        out.push({ x: -3.6 + col * 3.4 + (row === 1 ? 1.7 : 0), z: -1.6 + row * 3.1 });
+      }
+      return out;
+    }
+    var ZONES = {
+      meet: [{ x: -6.2, z: -4.6 }, { x: -4.9, z: -5.4 }, { x: -3.6, z: -4.6 }],
+      brk: [{ x: 6.1, z: -3.6 }, { x: 7.1, z: -3.1 }, { x: 5.3, z: -3.0 }],
+      wc: [{ x: 7.4, z: 3.4 }]
+    };
+    var AISLE = { x: 0, z: 1.0 };
+
+    function build() {
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xe9eff6);
+      scene.fog = new THREE.Fog(0xe9eff6, 22, 40);
+
+      var hemi = new THREE.HemisphereLight(0xffffff, 0xd6dbe3, .72); scene.add(hemi);
+      var dir = new THREE.DirectionalLight(0xffffff, .42); dir.position.set(-6, 12, 7); scene.add(dir);
+
+      /* أرضية */
+      var floor = box(19, .2, 13, W.floor); floor.position.y = -.1; scene.add(floor);
+      var rug = box(9.6, .04, 6.4, W.rug); rug.position.set(0, .02, .4); scene.add(rug);
+
+      /* حيطة ورا + شبابيك كبيرة */
+      var back = box(19, 3.6, .18, W.wall); back.position.set(0, 1.8, -6.5); scene.add(back);
+      var skirt = box(19, .16, .22, 0xdfe6ee); skirt.position.set(0, .08, -6.4); scene.add(skirt);
+      for (var i = 0; i < 5; i++) {
+        var g = box(2.5, 1.7, .06, W.glass, { transparent: true, opacity: .55 });
+        g.position.set(-7.2 + i * 3.6, 2.1, -6.36); scene.add(g);
+        var fr = box(2.6, .08, .1, 0xffffff); fr.position.set(-7.2 + i * 3.6, 1.24, -6.34); scene.add(fr);
+        var fr2 = box(2.6, .08, .1, 0xffffff); fr2.position.set(-7.2 + i * 3.6, 2.96, -6.34); scene.add(fr2);
+      }
+      /* حيطة شمال + يمين */
+      var rw = box(.18, 3.2, 13, W.wall); rw.position.set(9.5, 1.6, 0); scene.add(rw);
+
+      /* لافتة الشركة على الحيطة */
+      var sc = document.createElement('canvas'); sc.width = 512; sc.height = 128;
+      var sg = sc.getContext('2d');
+      sg.fillStyle = '#142943'; sg.fillRect(0, 0, 512, 128);
+      sg.direction = 'rtl'; sg.textAlign = 'center'; sg.fillStyle = '#fff';
+      sg.font = 'bold 62px Tajawal, system-ui, sans-serif';
+      sg.fillText('غنيم ميتل', 256, 86);
+      var sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, .65), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc) }));
+      sign.position.set(0, 3.1, -6.34); scene.add(sign);
+
+      /* لمبات السقف */
+      for (var c1 = -1; c1 <= 1; c1++) for (var c2 = -1; c2 <= 1; c2++) {
+        var l = cyl(.28, .28, .06, 0xffffff, 14);
+        l.material.emissive = new THREE.Color(0xfff3d6); l.material.emissiveIntensity = .9;
+        l.position.set(c1 * 5, 3.4, c2 * 3.6); scene.add(l);
+      }
+
+      /* مكاتب */
+      var s = seats(roster.length);
+      s.forEach(function (p) {
+        var g2 = new THREE.Group();
+        var top = box(2.2, .12, 1.05, W.deskTop); top.position.y = .78; g2.add(top);
+        [[-.9, -.4], [.9, -.4], [-.9, .4], [.9, .4]].forEach(function (q) {
+          var leg = box(.09, .78, .09, W.metal); leg.position.set(q[0], .39, q[1]); g2.add(leg);
+        });
+        var mon = box(.66, .4, .05, 0x2a3442); mon.position.set(0, 1.02, -.3); g2.add(mon);
+        var scr = new THREE.Mesh(new THREE.PlaneGeometry(.58, .32), new THREE.MeshBasicMaterial({ color: 0x9ad7ff }));
+        scr.position.set(0, 1.02, -.27); g2.add(scr);
+        var st = box(.12, .17, .12, 0x2a3442); st.position.set(0, .86, -.3); g2.add(st);
+        var kb = box(.7, .04, .22, 0xdfe6ee); kb.position.set(0, .84, .18); g2.add(kb);
+        var front = box(2.14, .5, .06, 0xcfc6b6); front.position.set(0, .55, -.5); g2.add(front);
+        g2.position.set(p.x, 0, p.z); scene.add(g2);
+      });
+
+      /* قاعة اجتماعات: زجاج + طربيزة + كراسي */
+      var mw = box(5.2, 2.6, .08, W.glass, { transparent: true, opacity: .3 }); mw.position.set(-5, 1.3, -3.2); scene.add(mw);
+      var mw2 = box(.08, 2.6, 2.2, W.glass, { transparent: true, opacity: .3 }); mw2.position.set(-2.4, 1.3, -4.3); scene.add(mw2);
+      var mt = box(3.4, .12, 1.5, W.deskTop); mt.position.set(-5, .76, -4.9); scene.add(mt);
+      var mleg = box(.3, .76, .3, W.metal); mleg.position.set(-5, .38, -4.9); scene.add(mleg);
+
+      /* بريك: كاونتر + كنبة + ماكينة قهوة */
+      var ct = box(2.4, .9, .6, 0xe8e0d4); ct.position.set(6.6, .45, -5.7); scene.add(ct);
+      var cm = box(.34, .44, .3, 0x33404f); cm.position.set(7.1, 1.12, -5.7); scene.add(cm);
+      var sof = box(2.2, .55, .85, 0x8a6f56); sof.position.set(5.9, .3, -3.1); scene.add(sof);
+      var sofB = box(2.2, .55, .2, 0x7a6149); sofB.position.set(5.9, .62, -3.45); scene.add(sofB);
+
+      /* حمام: غرفة صغيرة بباب */
+      var wcw = box(2.4, 2.4, .1, 0xdfe8ee); wcw.position.set(7.4, 1.2, 2.6); scene.add(wcw);
+      var wcw2 = box(.1, 2.4, 2.0, 0xdfe8ee); wcw2.position.set(6.2, 1.2, 3.6); scene.add(wcw2);
+      var wcd = box(.9, 2.1, .08, 0xb9c9d6); wcd.position.set(7.8, 1.05, 2.62); scene.add(wcd);
+
+      /* نباتات */
+      [[-8.6, 2.2], [8.8, 1.4], [-8.7, -2.2], [2.6, -5.6]].forEach(function (p) {
+        var pot = cyl(.26, .2, .42, W.pot, 10); pot.position.set(p[0], .21, p[1]); scene.add(pot);
+        var bush = new THREE.Mesh(new THREE.SphereGeometry(.42, 10, 8), mat(W.plant));
+        bush.position.set(p[0], .78, p[1]); scene.add(bush);
+      });
     }
 
-    function scale() { return stage ? (stage.clientWidth || 1) / m.w : 1; }
-
-    function paint(id) {
-      var el = els[id]; if (!el) return;
-      var s = st[id];
-      el.style.transform = 'translate3d(' + (s.x * k).toFixed(1) + 'px,' + (s.y * k).toFixed(1) + 'px,0)';
-      el.dataset.place = s.place;
-      el.dataset.state = stateOf(id);
-      var dot = el.querySelector('.tm-dot');
-      if (dot) dot.className = 'tm-dot s-' + stateOf(id);
-      var wc = stage.querySelector('.tm-r-wc');
-      if (wc) wc.classList.toggle('busy', !!Object.keys(st).some(function (q) { return st[q].place === 'wc'; }));
-      var mt = stage.querySelector('.tm-r-meet');
-      if (mt) mt.classList.toggle('has-people', !!Object.keys(st).some(function (q) { return st[q].place === 'meet'; }));
-      onChange(id, s.place);
+    function makeChar(e, i) {
+      var g = new THREE.Group();
+      var col = new THREE.Color(e.shirt || '#7dd3fc').getHex();
+      var body = new THREE.Mesh(new THREE.CapsuleGeometry(.19, .42, 4, 8), mat(col));
+      body.position.y = .82; g.add(body);
+      var head = new THREE.Mesh(new THREE.SphereGeometry(.17, 12, 10), mat(0xe9c49f));
+      head.position.y = 1.3; g.add(head);
+      var sh = new THREE.Mesh(new THREE.CircleGeometry(.26, 12), new THREE.MeshBasicMaterial({ color: 0x203040, transparent: true, opacity: .18 }));
+      sh.rotation.x = -Math.PI / 2; sh.position.y = .012; g.add(sh);
+      var lab = labelSprite(e.name, e.title, e.shirt || '#7dd3fc');
+      lab.position.y = 1.9; g.add(lab); labelH[e.id] = lab;
+      g.userData.id = e.id;
+      scene.add(g);
+      return g;
     }
 
-    /* خطوة مشي: بنمشي نقطة نقطة في الممر، وكل نقطة ليها مدة على قد مسافتها */
-    function walk(id, place, dwellMs, after) {
-      if (busy || !els[id]) return false;
+    function seatOf(id) {
+      var st = chars[id].state;
+      var i = chars[id].idx;
+      if (st.place === 'desk') { var d = seats(roster.length)[i]; return { x: d.x, z: d.z + .58 }; }
+      var arr = ZONES[st.place] || ZONES.brk;
+      return arr[i % arr.length];
+    }
+
+    function setDot(id) {
+      var s = stateOf(id);
+      var col = s === 'work' ? '#4ade80' : (s === 'wait' ? '#fbbf24' : '#94a3b8');
+      var e = roster.filter(function (x) { return x.id === id; })[0];
+      var old = labelH[id];
+      if (old) { old.material.map.dispose(); old.material.dispose(); chars[id].g.remove(old); }
+      var lab = labelSprite(e.name, e.title, col);
+      lab.position.y = 1.9; chars[id].g.add(lab); labelH[id] = lab;
+      chars[id].dataState = s;
+    }
+
+    function walkTo(id, place, dwell) {
+      if (busy) return false;
       busy = id;
-      var s = st[id];
-      var to = coords(id, place);
-      var pts = reduced() ? [to] : F.route(m, { x: s.x, y: s.y }, to);
-      var el = els[id];
-      el.classList.add('walking');
-      var i = 1;
+      var c = chars[id];
+      c.state.place = place;
+      var to = seatOf(id);
+      var from = { x: c.g.position.x, z: c.g.position.z };
+      var path = [from, { x: AISLE.x, z: from.z }, { x: AISLE.x, z: to.z }, to];
+      var k = 1;
+      var stepMs = 620;
       function step() {
-        if (i >= pts.length) {
-          s.place = place; s.until = Date.now() + (dwellMs || 0);
-          el.classList.remove('walking');
-          busy = null; paint(id);
-          nextMoveAt = Date.now() + 15000 + Math.random() * 12000;
-          if (after) after();
+        if (k >= path.length) {
+          busy = null; nextMove = performance.now() + 14000 + Math.random() * 12000;
+          chars[id].state.until = performance.now() + (dwell || 0);
           return;
         }
-        var p = pts[i], dist = Math.sqrt(Math.pow(p.x - s.x, 2) + Math.pow(p.y - s.y, 2));
-        var dur = reduced() ? 0 : Math.max(450, Math.min(2600, dist / 105 * 1000));
-        el.style.transitionDuration = dur + 'ms';
-        s.x = p.x; s.y = p.y;
-        el.style.transform = 'translate3d(' + (s.x * k).toFixed(1) + 'px,' + (s.y * k).toFixed(1) + 'px,0)';
-        i++;
-        setTimeout(step, dur + 60);
+        var p = path[k];
+        c.g.userData.walk = { fx: c.g.position.x, fz: c.g.position.z, tx: p.x, tz: p.z, at: performance.now(), dur: reduced ? 1 : stepMs };
+        c.g.userData.walkDone = function () { };
+        k++;
+        timers.push(setTimeout(step, reduced ? 0 : stepMs + 30));
       }
       step();
       return true;
     }
 
-    function back(id) { walk(id, 'desk', 0); }
-
-    function pick() {
-      /* واحد بس في المرة، وبنلف على الموظفين بالترتيب — مش نفس الشخص كل مرة */
-      var live = roster.filter(function (e) { return stateOf(e.id) === 'work'; });
-      if (!live.length) return null;
-      for (var n = 0; n < roster.length; n++) {
-        var e = roster[(cursor + n) % roster.length];
-        if (stateOf(e.id) !== 'work') continue;
-        if (st[e.id].place !== 'desk') continue;
-        cursor = (cursor + n + 1) % roster.length;
-        return e.id;
-      }
-      return null;
-    }
-
-    /* الحالة بتيجي من الدفتر، فبتتحدّث لوحدها: أول فحص حسابات بيقلب «مستني بيانات» لـ«شغال» */
-    function refreshStates() {
-      var ch = false;
-      roster.forEach(function (e) {
-        var el = els[e.id]; if (!el) return;
-        var s = stateOf(e.id);
-        if (el.dataset.state !== s) {
-          el.dataset.state = s;
-          var d = el.querySelector('.tm-dot');
-          if (d) d.className = 'tm-dot s-' + s;
-          ch = true;
+    function tick(now) {
+      if (!renderer) return;
+      raf = requestAnimationFrame(tick);
+      var dt = Math.min(50, now - t0); t0 = now;
+      Object.keys(chars).forEach(function (id) {
+        var g = chars[id].g, w = g.userData.walk;
+        if (w) {
+          var p = Math.min(1, (now - w.at) / w.dur);
+          g.position.x = w.fx + (w.tx - w.fx) * p;
+          g.position.z = w.fz + (w.tz - w.fz) * p;
+          g.position.y = reduced ? 0 : Math.abs(Math.sin(p * 8)) * .05;
+          if (p >= 1) g.userData.walk = null;
+        }
+        /* الحالة بتتحدّث من الدفتر كل شوية */
+        if (!chars[id].lastState || now - chars[id].lastState > 1200) {
+          chars[id].lastState = now;
+          if (chars[id].dataState !== stateOf(id)) setDot(id);
         }
       });
-      if (ch && cfg.onStates) cfg.onStates();
-    }
-
-    function tick() {
-      if (!stage || !stage.isConnected) { stop(); return; }
-      refreshStates();
-      if (busy) return;
-      var now = Date.now();
-      /* 1) أي حد برة وقته خلص يرجع لمكتبه */
-      for (var i = 0; i < roster.length; i++) {
-        var id = roster[i].id;
-        if (st[id].place !== 'desk' && st[id].until && now > st[id].until) { back(id); return; }
-      }
-      /* 2) اجتماع مستني */
-      if (queue.length && now > nextMoveAt) {
-        var q = queue.shift();
-        if (st[q].place === 'desk' && stateOf(q) === 'work') { walk(q, 'meet', 20000); return; }
-      }
-      /* 3) حركة عادية: بريك أغلب الوقت، وساعات اجتماع، ونادرًا حمام */
-      if (now < nextMoveAt) return;
-      var who = pick(); if (!who) return;
-      var r = Math.random();
-      var dest = r < 0.68 ? 'brk' : (r < 0.9 ? 'meet' : 'wc');
-      var dwell = dest === 'brk' ? 9000 + Math.random() * 6000 : (dest === 'meet' ? 12000 + Math.random() * 8000 : 5000 + Math.random() * 2500);
-      walk(who, dest, dwell);
-    }
-
-    function stop() { if (timer) { clearInterval(timer); timer = null; } }
-
-    function layout(snap) {
-      m = F.map();
-      k = scale();
-      if (!stage) return;
-      stage.style.setProperty('--k', k.toFixed(4));
-      Object.keys(st).forEach(function (id) {
-        var c = coords(id, st[id].place);
-        if (snap) { st[id].x = c.x; st[id].y = c.y; }
-        if (els[id]) {
-          if (snap) { els[id].style.transitionDuration = '0ms'; }
-          paint(id);
+      /* الحركة الهادية: واحد بس كل فترة */
+      if (!reduced && !busy && now > nextMove) {
+        var live = roster.filter(function (e) { return stateOf(e.id) === 'work' && chars[e.id].state.place === 'desk'; });
+        if (live.length) {
+          var e = live[cursor % live.length]; cursor++;
+          var r = Math.random();
+          walkTo(e.id, r < .7 ? 'brk' : (r < .9 ? 'meet' : 'wc'), 12000);
         }
-      });
+        nextMove = now + 18000;
+      }
+      /* الرجوع للمكتب */
+      if (!reduced && !busy) {
+        Object.keys(chars).forEach(function (id) {
+          var s = chars[id].state;
+          if (s.place !== 'desk' && s.until && now > s.until) walkTo(id, 'desk', 0);
+        });
+      }
+      /* كاميرا */
+      cam.position.lerp(camPos, .06); cam.lookAt(camTarget);
+      renderer.render(scene, cam);
+    }
+
+    function resize() {
+      if (!renderer) return;
+      var r = host.getBoundingClientRect();
+      W3 = Math.max(200, r.width); H3 = Math.max(220, r.height);
+      renderer.setSize(W3, H3, false);
+      cam.aspect = W3 / H3; cam.updateProjectionMatrix();
+    }
+
+    function setZone(z) {
+      zone = z;
+      var presets = {
+        all: [{ p: [5.6, 5.5, 8.0], t: [0, .9, -1.4] }],
+        desks: [{ p: [4.2, 4.6, 6.2], t: [0, .9, -1.0] }],
+        meet: [{ p: [-.2, 4.0, 2.2], t: [-5, .9, -4.6] }],
+        brk: [{ p: [4.6, 3.8, 1.6], t: [6.2, .9, -4.2] }],
+        wc: [{ p: [4.6, 3.8, 7.6], t: [7.4, 1.0, 3.0] }]
+      };
+      var q = (presets[z] || presets.all)[0];
+      camPos.set(q.p[0], q.p[1], q.p[2]);
+      camTarget.set(q.t[0], q.t[1], q.t[2]);
     }
 
     function init() {
-      m = F.map(); k = scale();
-      st = {};
-      layer.innerHTML = '';
+      if (typeof THREE === 'undefined') return false;
+      if (renderer) return true;
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      host.appendChild(renderer.domElement);
+      cam = new THREE.PerspectiveCamera(42, 1.6, .1, 60);
+      cam.position.copy(camPos);
+      build();
       roster.forEach(function (e, i) {
-        var s = F.deskSlots(m, roster.length)[i];
-        st[e.id] = { place: 'desk', x: s.cx, y: s.cy, until: 0 };
-        var d = document.createElement('button');
-        d.className = 'tm-char';
-        d.type = 'button';
-        d.dataset.emp = e.id;
-        d.setAttribute('aria-label', e.name + ' — ' + e.title);
-        d.innerHTML = '<div class="tm-cin">' + F.charSVG(e) + '</div>' +
-          '<div class="tm-tag"><i class="tm-dot s-' + stateOf(e.id) + '"></i><b>' + cfg.esc(e.name) + '</b><span>' + cfg.esc(e.title || '') + '</span></div>';
-        d.style.transitionDuration = '0ms';
-        layer.appendChild(d);
-        els[e.id] = d;
-        paint(e.id);
+        chars[e.id] = { g: makeChar(e, i), idx: i, state: { place: 'desk', until: 0 }, dataState: stateOf(e.id), lastState: 0 };
+        var p = seats(roster.length)[i];
+        chars[e.id].g.position.set(p.x, 0, p.z + .58);
       });
-      stage.style.setProperty('--k', k.toFixed(4));
-      nextMoveAt = Date.now() + 16000;
-      stop();
-      timer = setInterval(tick, 1100);
-      window.addEventListener('resize', function () { layout(false); });
-      try {
-        window.matchMedia('(max-width: 767px)').addEventListener('change', function () { rebuild(); });
-      } catch (e) { }
-    }
-
-    /* تغيير المقاس بين موبايل ولب: الخريطة بتتغيّر، فبنعيد بناء الأوض ونثبّت الناس في أماكنها */
-    function rebuild() {
-      var host = cfg.host();
-      if (host) host.innerHTML = cfg.shell();
-      stage = cfg.stage();
-      layer = cfg.layer();
-      if (stage) { init(); cfg.after(); }
+      resize();
+      window.addEventListener('resize', resize);
+      renderer.domElement.addEventListener('pointerdown', function (ev) {
+        var r = renderer.domElement.getBoundingClientRect();
+        var m = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+        var ray = new THREE.Raycaster(); ray.setFromCamera(m, cam);
+        var hits = ray.intersectObjects(Object.keys(chars).map(function (k) { return chars[k].g; }), true);
+        if (hits.length) {
+          var o = hits[0].object; while (o && !o.userData.id) o = o.parent;
+          if (o && o.userData.id && onPick) onPick(o.userData.id);
+        }
+      });
+      nextMove = performance.now() + 14000;
+      raf = requestAnimationFrame(tick);
+      return true;
     }
 
     return {
-      init: init, layout: layout, stop: stop, placeOf: function (id) { return (st[id] || {}).place || 'desk'; },
-      sendTo: function (id, place, dwell) {
-        if (!st[id] || st[id].place === place) return false;
-        return walk(id, place, dwell == null ? 14000 : dwell);
+      init: init, resize: resize, setZone: setZone, destroy: function () {
+        if (raf) cancelAnimationFrame(raf); raf = null;
+        timers.forEach(clearTimeout); timers = [];
+        if (renderer) { renderer.dispose(); if (renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement); }
+        renderer = null; scene = null; chars = {}; labelH = {};
       },
-      callMeeting: function () {
-        var live = roster.filter(function (e) { return stateOf(e.id) === 'work' && st[e.id].place === 'desk'; }).slice(0, 2);
-        live.forEach(function (e) { queue.push(e.id); });
-        nextMoveAt = Date.now() + 800;
-        return live.length;
-      },
-      walking: function () { return busy; }
+      sendTo: function (id, place, dwell) { return walkTo(id, place, dwell); },
+      placeOf: function (id) { return (chars[id] && chars[id].state.place) || 'desk'; }
     };
   }
 
-  return { create: create, reduced: reduced };
+  return { create: create };
 })();
 /* GHONEIM METAL — شاشة «التيم»: الهيدر، الدور، لوحة الموظف، والمؤشر الصغير اللي في كل شاشة.
    الرسم في team-floor.js، والحركة في team-motion.js، والقايمة والحالة في team.js. */
@@ -8784,8 +8748,8 @@ var GM_TEAM_SCREEN = (function () {
   }
 
   function create(H) {
-    var T = GM_TEAM, F = GM_TEAM_FLOOR;
-    var engine = null, tickT = null, clockT = null;
+    var T = GM_TEAM;
+    var engine = null, tickT = null, clockT = null, zone = 'all';
 
     function roster() { return T.ROSTER; }
     function states() {
@@ -8800,8 +8764,13 @@ var GM_TEAM_SCREEN = (function () {
     }
 
     function shell() {
-      var m = F.map();
-      return F.stageHTML(m, roster().length);
+      return '<div class="tm3" id="tm3"></div>';
+    }
+    var ZT = [['all', 'الكل'], ['desks', 'مكاتب'], ['meet', 'اجتماعات'], ['brk', 'بريك'], ['wc', 'حمام']];
+    function tabsHTML() {
+      return '<div class="tm-tabs">' + ZT.map(function (z) {
+        return '<button type="button" class="tm-tab' + (z[0] === zone ? ' on' : '') + '" data-tm-zone="' + z[0] + '">' + z[1] + '</button>';
+      }).join('') + '</div>';
     }
 
     function chipsHTML() {
@@ -8823,7 +8792,7 @@ var GM_TEAM_SCREEN = (function () {
           '<div class="tm-clock"><span>بتوقيت القاهرة</span><b id="tmClock">' + cairoTime() + '</b></div>' +
           '<div class="tm-chips">' + chips + '</div>' +
         '</div>' +
-        '<div class="tm-card"><div class="tm-host" id="tmHost">' + shell() + '</div>' +
+        '<div class="tm-card">' + tabsHTML() + '<div class="tm-host" id="tmHost">' + shell() + '</div>' +
         '<div class="tm-legend">' +
           '<span><i class="tm-dot s-work"></i>شغال</span><span><i class="tm-dot s-wait"></i>مستني بيانات</span><span><i class="tm-dot s-idle"></i>متوقف</span>' +
           '<span class="tm-hint">دوس على أي موظف تشوف شغله</span>' +
@@ -8843,7 +8812,7 @@ var GM_TEAM_SCREEN = (function () {
       var body =
         '<div class="tm-panel">' +
         '<div class="tm-p-h">' +
-          '<div class="tm-p-av">' + F.charSVG(e) + '</div>' +
+          '<div class="tm-p-av"><svg viewBox="0 0 56 84" aria-hidden="true"><circle cx="28" cy="20" r="12" fill="#e9c49f"/><rect x="14" y="35" width="28" height="42" rx="11" fill="' + (e.shirt || '#7dd3fc') + '"/></svg></div>' +
           '<div><b class="tm-p-n">' + H.esc(e.name) + '</b>' +
           '<span class="tm-p-t">' + H.esc(e.title) + '</span>' +
           '<span class="tm-pill s-' + s.s + '"><i class="tm-dot s-' + s.s + '"></i>' + T.STATE_AR[s.s] + '</span></div>' +
@@ -8863,24 +8832,19 @@ var GM_TEAM_SCREEN = (function () {
 
     /* ---------- التركيب بعد الرسم ---------- */
     function mount() {
-      var stage = document.getElementById('tmStage'), layer = document.getElementById('tmChars');
-      if (!stage || !layer) return;
-      if (engine) engine.stop();
-      engine = GM_TEAM_MOTION.create({
-        stage: stage, layer: layer, roster: roster(),
+      var host = document.getElementById('tm3');
+      if (!host) return;
+      if (engine) engine.destroy();
+      engine = GM_TEAM_3D.create({
+        host: host, roster: roster(),
         stateOf: function (id) { var e = roster().filter(function (x) { return x.id === id; })[0]; return e ? T.stateOf(e, H).s : 'work'; },
-        placeLabel: function (p) { return T.PLACE_AR[p] || ''; },
-        esc: H.esc,
-        host: function () { return document.getElementById('tmHost'); },
-        shell: shell,
-        after: function () { },
-        onChange: function () { },
-        onStates: function () {
-          var box = document.querySelector('.tm-chips');
-          if (box) box.innerHTML = chipsHTML();
-        }
+        onPick: function (id) { panel(id); }
       });
-      engine.init();
+      if (!engine.init()) {
+        host.innerHTML = '<p class="tm-fail">متصفحك مش بيدعم WebGL — الشاشة محتاجة متصفح حديث.</p>';
+        return;
+      }
+      engine.setZone(zone);
       setHands();
       if (clockT) clearInterval(clockT);
       clockT = setInterval(function () {
@@ -8908,11 +8872,12 @@ var GM_TEAM_SCREEN = (function () {
       el.title = 'الشركة الافتراضية — افتح التيم';
     }
 
-    function stop() { if (engine) engine.stop(); if (clockT) { clearInterval(clockT); clockT = null; } }
+    function stop() { if (engine) { engine.destroy(); engine = null; } if (clockT) { clearInterval(clockT); clockT = null; } }
 
     return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, counts: counts, cairoTime: cairoTime,
       callMeeting: function () { return engine ? engine.callMeeting() : 0; },
-      sendTo: function (id, place, dwell) { return engine ? engine.sendTo(id, place, dwell) : false; } };
+      sendTo: function (id, place, dwell) { return engine ? engine.sendTo(id, place, dwell) : false; },
+      setZone: function (z) { zone = z; if (engine) engine.setZone(z); } };
   }
 
   return { create: create };
@@ -14992,6 +14957,12 @@ var GM_XLSX = (function () {
   document.addEventListener('click', function (e) {
     var el = e.target && e.target.closest ? e.target.closest('.tm-char') : null;
     if (el && el.dataset.emp) { e.preventDefault(); try { TEAM.panel(el.dataset.emp); } catch (e1) { } return; }
+    var tz = e.target && e.target.closest ? e.target.closest('[data-tm-zone]') : null;
+    if (tz) {
+      try { TEAM.setZone(tz.getAttribute('data-tm-zone')); } catch (e3) { }
+      Array.prototype.forEach.call(document.querySelectorAll('.tm-tab'), function (b) { b.classList.toggle('on', b === tz); });
+      return;
+    }
     var mt = e.target && e.target.closest ? e.target.closest('[data-team-meet]') : null;
     if (mt) {
       var n = 0; try { n = TEAM.callMeeting(); } catch (e2) { n = 0; }
