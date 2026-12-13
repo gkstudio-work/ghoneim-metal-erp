@@ -29,12 +29,14 @@ var GM_TEAM_SCREEN = (function () {
 
   function create(H) {
     var T = GM_TEAM;
-    var engine = null, tickT = null, clockT = null, zone = 'all', errCount = 0, errMsg = '';
+    var engine = null, tickT = null, clockT = null, zone = 'all', errCount = 0, errMsg = '', readyT = null;
     try {
       window.addEventListener('error', function (ev) {
-        errCount++; errMsg = (ev && ev.message) ? String(ev.message).slice(0, 60) : 'خطأ';
+        var m = (ev && ev.message) ? String(ev.message).trim() : '';
+        if (!m) return;   /* فشل تحميل ملف من غير رسالة مش خطأ يستاهل يخض المستخدم */
+        errCount++; errMsg = m.slice(0, 60);
         var el = document.getElementById('tmStatus');
-        if (el) { el.hidden = false; el.querySelector('b').textContent = errMsg; }
+        if (el) { el.hidden = false; el.style.display = ''; el.querySelector('b').textContent = errMsg; }
       });
     } catch (e) { }
 
@@ -135,7 +137,7 @@ var GM_TEAM_SCREEN = (function () {
       host.addEventListener('load', function () { readyFlag = true; setTimeout(push, 900); setTimeout(push, 2600); });
       engine = {
         init: function () { return true; },
-        destroy: function () { readyFlag = false; },
+        destroy: function () { readyFlag = false; if (readyT) { clearInterval(readyT); readyT = null; } },
         isReady: function () { return readyFlag; },
         placeOf: function () { return 'desk'; },
         zoom: function (d) { try { host.contentWindow.postMessage({ type: 'zoom', dir: d < 0 ? 'in' : 'out' }, '*'); } catch (x) { } },
@@ -146,12 +148,25 @@ var GM_TEAM_SCREEN = (function () {
       };
       engine.setZone(zone);
       var stEl = document.getElementById('tmStatus');
-      if (stEl && errCount) { stEl.hidden = false; stEl.querySelector('b').textContent = errMsg; }
-      setTimeout(function () {
+      var showStatus = function (t) { var e2 = document.getElementById('tmStatus'); if (e2) { e2.hidden = false; e2.style.display = ''; e2.querySelector('b').textContent = t; } };
+      var hideStatus = function () { var e2 = document.getElementById('tmStatus'); if (e2 && !errCount) { e2.hidden = true; e2.style.display = 'none'; } };
+      if (stEl && errCount) showStatus(errMsg);
+      /* الجاهزية: رسالة ready من الإطار، وكمان فحص مباشر على data-ready كخطة بديلة */
+      window.addEventListener('message', function (ev) {
+        if (!ev || !ev.data || ev.data.type !== 'ready') return;
+        readyFlag = true;
+        hideStatus();
+      });
+      readyT = setInterval(function () {
         var e2 = document.getElementById('tmStatus');
-        if (e2 && !engine.isReady()) { e2.hidden = false; e2.querySelector('b').textContent = 'المشهد بيحمّل'; }
-        else if (e2 && engine.isReady() && !errCount) e2.hidden = true;
-      }, 2500);
+        if (!e2) { clearInterval(readyT); readyT = null; return; }
+        var ok = false;
+        /* الجاهزية الحقيقية: data-ready من المشهد نفسه، مش مجرد تحميل الإطار */
+        try { ok = !!(host.contentDocument && host.contentDocument.documentElement.getAttribute('data-ready') === '1'); } catch (x) { }
+        if (ok) { readyFlag = true; clearInterval(readyT); readyT = null; hideStatus(); }
+        else if (!errCount) showStatus('المشهد بيحمّل');
+      }, 400);
+      setTimeout(function () { if (readyT) { clearInterval(readyT); readyT = null; } }, 120000);
       var ctrl = document.querySelector('.tm-ctrl');
       if (ctrl && !ctrl.dataset.wired) {
         ctrl.dataset.wired = '1';
