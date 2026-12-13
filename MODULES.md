@@ -25,3 +25,8 @@
 - `app.js` فيه الشاشات كلها — أي وكيل بيشتغل في موديول بيلف على الشاشات بتاعته بس.
 - أي موديول جديد يتضاف في: `bundle.py` (MODULES)، `NAV`، خريطة المسارات في `app.js`، والجدول فوق.
 - أي موديول مش موصول بالكامل يتحط «تحت التجهيز» هنا وفي شاشة الموديولات — ممنوع يبان شغال وهو مش موصول.
+
+## أصول 3D (assets/team)
+- موديلات GLB من Kenney (CC0): شخصيات mini-characters فيها idle/walk/sit، وأثاث furniture-kit.
+- لازم `assets/team/*.glb` + `assets/team/Textures/colormap.png` تتحمّل مع الصفحة، ومفيش CDN.
+- `GLTFLoader.js` و`SkeletonUtils.js` (three r147) محمّلين من الريبو قبل الباندل.
