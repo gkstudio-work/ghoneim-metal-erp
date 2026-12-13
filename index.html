@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='d79c09c';</script>
+<script>window.GM_BUILD='55956f0';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -8417,28 +8417,85 @@ var GM_TEAM_3D = (function () {
   function cyl(rt, rb, h, c, seg) { return new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg || 10), mat(c)); }
 
   /* لوحة اسم فوق الراس: canvas → sprite. الاسم والمسمى والحالة بس. */
-  function labelSprite(name, title, color) {
-    var c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  function labelSprite(name, title, color, off) {
+    var c = document.createElement('canvas'); c.width = 512; c.height = 128;
     var g = c.getContext('2d');
-    g.fillStyle = 'rgba(255,255,255,.96)'; g.strokeStyle = 'rgba(20,41,67,.16)'; g.lineWidth = 4;
-    var r = 26;
+    g.fillStyle = 'rgba(255,255,255,.97)';
+    g.shadowColor = 'rgba(20,41,67,.22)'; g.shadowBlur = 8; g.shadowOffsetY = 2;
+    var r = 22;
     g.beginPath();
-    g.moveTo(28 + r, 16); g.lineTo(484 - r, 16); g.quadraticCurveTo(484, 16, 484, 16 + r);
-    g.lineTo(484, 144 - r); g.quadraticCurveTo(484, 144, 484 - r, 144);
-    g.lineTo(28 + r, 144); g.quadraticCurveTo(28, 144, 28, 144 - r);
-    g.lineTo(28, 16 + r); g.quadraticCurveTo(28, 16, 28 + r, 16); g.closePath(); g.fill(); g.stroke();
-    g.fillStyle = color; g.beginPath(); g.arc(56, 58, 11, 0, 6.3); g.fill();
+    g.moveTo(24 + r, 12); g.lineTo(488 - r, 12); g.quadraticCurveTo(488, 12, 488, 12 + r);
+    g.lineTo(488, 116 - r); g.quadraticCurveTo(488, 116, 488 - r, 116);
+    g.lineTo(24 + r, 116); g.quadraticCurveTo(24, 116, 24, 116 - r);
+    g.lineTo(24, 12 + r); g.quadraticCurveTo(24, 12, 24 + r, 12); g.closePath(); g.fill();
+    g.shadowColor = 'transparent';
+    g.fillStyle = color; g.beginPath(); g.arc(50, 44, 8, 0, 6.3); g.fill();
     g.direction = 'rtl'; g.textAlign = 'right';
-    g.fillStyle = '#142943'; g.font = 'bold 44px Tajawal, system-ui, sans-serif';
-    g.fillText(name, 456, 74);
-    g.fillStyle = '#6b7a8d'; g.font = '32px Tajawal, system-ui, sans-serif';
-    g.fillText(title, 456, 120);
-    var t = new THREE.CanvasTexture(c);
-    t.anisotropy = 2;
-    var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false }));
-    s.scale.set(1.95, .61, 1);
-    s.renderOrder = 10;
-    return s;
+    g.fillStyle = '#142943'; g.font = 'bold 38px Tajawal, system-ui, sans-serif';
+    g.fillText(name, 462, 58);
+    g.fillStyle = '#6b7a8d'; g.font = '28px Tajawal, system-ui, sans-serif';
+    g.fillText(title, 462, 98);
+    var t = new THREE.CanvasTexture(c); t.anisotropy = 2;
+    var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false }));
+    sp.scale.set(1.16, .29, 1);
+    sp.renderOrder = 10;
+    return sp;
+  }
+
+  /* شخص low-poly: راس بشعر، رقبة، جسم، دراعين (واحدة مايلة)، رجلين وجزمة.
+     قاعد على المكتب (فخد أفقي وساق تحت) أو واقف بيمشي. كل واحد له بنية وشعر مختلف. */
+  var HAIR = [0x2b2f36, 0x3a2b22, 0x14161a, 0x5a4632, 0x22262c];
+  function makePerson(e, i) {
+    var skin = [0xe9c49f, 0xdcb188, 0xcf9d72, 0xe4bd95][i % 4];
+    var shirt = new THREE.Color(e.shirt || '#7dd3fc').getHex();
+    var hairC = HAIR[i % HAIR.length];
+    var wide = .92 + (i % 3) * .06, tall = .95 + (i % 2) * .08;
+    var g = new THREE.Group();
+    var torso = new THREE.Mesh(new THREE.BoxGeometry(.42 * wide, .46 * tall, .24), mat(shirt));
+    torso.position.y = .92; g.add(torso);
+    var hips = new THREE.Mesh(new THREE.BoxGeometry(.38 * wide, .14, .23), mat(0x37445a));
+    hips.position.y = .66; g.add(hips);
+    var neck = new THREE.Mesh(new THREE.CylinderGeometry(.06, .07, .1, 8), mat(skin));
+    neck.position.y = 1.2; g.add(neck);
+    var head = new THREE.Mesh(new THREE.SphereGeometry(.155, 12, 10), mat(skin));
+    head.position.y = 1.33; g.add(head);
+    var hair = new THREE.Mesh(new THREE.SphereGeometry(.163, 12, 10, 0, 6.3, 0, 1.9), mat(hairC));
+    hair.position.y = 1.35; g.add(hair);
+    if (i % 3 === 1) { var bun = new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 8), mat(hairC)); bun.position.set(0, 1.3, -.15); g.add(bun); }
+    /* دراعات: واحدة مايلة ناحية الكيبورد */
+    [-1, 1].forEach(function (sgn, k) {
+      var arm = new THREE.Group();
+      var up = new THREE.Mesh(new THREE.BoxGeometry(.1, .34, .1), mat(shirt));
+      up.position.y = -.17; arm.add(up);
+      var fore = new THREE.Mesh(new THREE.BoxGeometry(.09, .26, .09), mat(skin));
+      fore.position.y = -.4; arm.add(fore);
+      arm.position.set(sgn * .26 * wide, 1.12, 0);
+      arm.rotation.x = (k === 1 ? -.55 : -.15);
+      arm.rotation.z = sgn * .06;
+      g.add(arm);
+    });
+    /* رجلين واقف */
+    var stand = new THREE.Group();
+    [-1, 1].forEach(function (sgn) {
+      var leg = new THREE.Mesh(new THREE.BoxGeometry(.14, .62, .15), mat(0x2f3b4a));
+      leg.position.set(sgn * .11, .34, 0); stand.add(leg);
+      var shoe = new THREE.Mesh(new THREE.BoxGeometry(.15, .09, .25), mat(0x1c2229));
+      shoe.position.set(sgn * .11, .045, .05); stand.add(shoe);
+    });
+    g.add(stand);
+    /* رجلين قاعد: فخد أفقي + ساق تحت */
+    var sit = new THREE.Group();
+    [-1, 1].forEach(function (sgn) {
+      var thigh = new THREE.Mesh(new THREE.BoxGeometry(.15, .14, .42), mat(0x2f3b4a));
+      thigh.position.set(sgn * .11, .6, -.18); sit.add(thigh);
+      var shin = new THREE.Mesh(new THREE.BoxGeometry(.14, .5, .14), mat(0x2f3b4a));
+      shin.position.set(sgn * .11, .33, -.38); sit.add(shin);
+      var shoe = new THREE.Mesh(new THREE.BoxGeometry(.15, .09, .24), mat(0x1c2229));
+      shoe.position.set(sgn * .11, .06, -.44); sit.add(shoe);
+    });
+    g.add(sit);
+    g.userData.stand = stand; g.userData.sit = sit;
+    return g;
   }
 
   function create(cfg) {
@@ -8447,7 +8504,7 @@ var GM_TEAM_3D = (function () {
     try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { }
 
     var renderer, scene, cam, raf = null, t0 = performance.now(), W3 = 0, H3 = 0;
-    var chars = {}, labelH = {}, camTarget = new THREE.Vector3(0, .9, -1.4), camPos = new THREE.Vector3(5.6, 5.5, 8.0);
+    var chars = {}, labelH = {}, camTarget = new THREE.Vector3(0, 1.05, -1.5), camPos = new THREE.Vector3(5.7, 5.0, 8.6);
     var zone = 'all', timers = [], busy = null, nextMove = 0, cursor = 0;
 
     /* مواقع: كراسي المكاتب، الاجتماعات، البريك، الحمام */
@@ -8477,6 +8534,11 @@ var GM_TEAM_3D = (function () {
       /* أرضية */
       var floor = box(19, .2, 13, W.floor); floor.position.y = -.1; scene.add(floor);
       var rug = box(9.6, .04, 6.4, W.rug); rug.position.set(0, .02, .4); scene.add(rug);
+      /* بلاط المدخل */
+      var tiles = box(6.4, .03, 2.4, 0xeceff3); tiles.position.set(0, .015, 5.0); scene.add(tiles);
+      for (var ti = -2; ti <= 2; ti++) {
+        var tl = box(.04, .035, 2.4, 0xd7dce4); tl.position.set(ti * 1.25, .02, 5.0); scene.add(tl);
+      }
 
       /* حيطة ورا + شبابيك كبيرة */
       var back = box(19, 3.6, .18, W.wall); back.position.set(0, 1.8, -6.5); scene.add(back);
@@ -8497,9 +8559,11 @@ var GM_TEAM_3D = (function () {
       sg.direction = 'rtl'; sg.textAlign = 'center'; sg.fillStyle = '#fff';
       sg.font = 'bold 62px Tajawal, system-ui, sans-serif';
       sg.fillText('غنيم ميتل', 256, 86);
-      var sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, .65), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc) }));
-      sign.position.set(0, 3.1, -6.34); scene.add(sign);
+      var sign = new THREE.Mesh(new THREE.PlaneGeometry(3.8, .95), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc) }));
+      sign.position.set(0, 2.55, -6.34); scene.add(sign);
 
+      /* سقف فوق النص الخلفي بس — عشان مايحجبش الكاميرا */
+      var ceil = box(19, .12, 3.0, 0xfdfcfa); ceil.position.set(0, 3.44, -5.0); scene.add(ceil);
       /* لمبات السقف */
       for (var c1 = -1; c1 <= 1; c1++) for (var c2 = -1; c2 <= 1; c2++) {
         var l = cyl(.28, .28, .06, 0xffffff, 14);
@@ -8524,6 +8588,8 @@ var GM_TEAM_3D = (function () {
         var chB = box(.58, .5, .07, 0x5d6b7e); chB.position.set(0, .72, 1.4); g2.add(chB);
         var chP = box(.07, .42, .07, 0x9aa4b2); chP.position.set(0, .21, 1.12); g2.add(chP);
         var front = box(2.14, .5, .06, 0xcfc6b6); front.position.set(0, .55, -.5); g2.add(front);
+        var dsh = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.2), new THREE.MeshBasicMaterial({ color: 0x1a2634, transparent: true, opacity: .1 }));
+        dsh.rotation.x = -Math.PI / 2; dsh.position.y = .01; g2.add(dsh);
         g2.position.set(p.x, 0, p.z); scene.add(g2);
       });
 
@@ -8536,11 +8602,17 @@ var GM_TEAM_3D = (function () {
       var mf4 = box(.1, .1, 2.2, 0xffffff); mf4.position.set(-2.4, 2.62, -4.3); scene.add(mf4);
       var mdoor = box(.9, 2.2, .06, 0xdff0fb, { transparent: true, opacity: .35 }); mdoor.position.set(-3.6, 1.1, -3.18); scene.add(mdoor);
       var mt = box(3.4, .12, 1.5, W.deskTop); mt.position.set(-5, .76, -4.9); scene.add(mt);
+      var wb = box(2.4, 1.1, .05, 0xffffff); wb.position.set(-5, 1.85, -6.32); scene.add(wb);
+      var wbf = box(2.5, 1.2, .03, 0xd3dae4); wbf.position.set(-5, 1.85, -6.35); scene.add(wbf);
       var mleg = box(.3, .76, .3, W.metal); mleg.position.set(-5, .38, -4.9); scene.add(mleg);
 
       /* بريك: كاونتر + كنبة + ماكينة قهوة */
       var ct = box(2.4, .9, .6, 0xe8e0d4); ct.position.set(6.6, .45, -5.7); scene.add(ct);
       var cm = box(.34, .44, .3, 0x33404f); cm.position.set(7.1, 1.12, -5.7); scene.add(cm);
+      [0, .22, .44].forEach(function (dx) {
+        var cup = new THREE.Mesh(new THREE.CylinderGeometry(.045, .035, .1, 8), mat(0xffffff));
+        cup.position.set(6.05 + dx, .98, -5.55); scene.add(cup);
+      });
       var sof = box(2.2, .55, .85, 0x8a6f56); sof.position.set(5.9, .3, -3.1); scene.add(sof);
       var sofB = box(2.2, .55, .2, 0x7a6149); sofB.position.set(5.9, .62, -3.45); scene.add(sofB);
 
@@ -8559,18 +8631,24 @@ var GM_TEAM_3D = (function () {
 
     function makeChar(e, i) {
       var g = new THREE.Group();
-      var col = new THREE.Color(e.shirt || '#7dd3fc').getHex();
-      var body = new THREE.Mesh(new THREE.CapsuleGeometry(.19, .42, 4, 8), mat(col));
-      body.position.y = .82; g.add(body);
-      var head = new THREE.Mesh(new THREE.SphereGeometry(.17, 12, 10), mat(0xe9c49f));
-      head.position.y = 1.3; g.add(head);
-      var sh = new THREE.Mesh(new THREE.CircleGeometry(.26, 12), new THREE.MeshBasicMaterial({ color: 0x203040, transparent: true, opacity: .18 }));
+      var person = makePerson(e, i);
+      g.add(person);
+      g.userData.person = person;
+      var sh = new THREE.Mesh(new THREE.CircleGeometry(.3, 14), new THREE.MeshBasicMaterial({ color: 0x1a2634, transparent: true, opacity: .16 }));
       sh.rotation.x = -Math.PI / 2; sh.position.y = .012; g.add(sh);
       var lab = labelSprite(e.name, e.title, e.shirt || '#7dd3fc');
-      lab.position.y = 1.9; g.add(lab); labelH[e.id] = lab;
+      lab.position.set(i % 2 ? .34 : -.34, 1.72 + (i % 3) * .06, 0);
+      g.add(lab); labelH[e.id] = lab;
       g.userData.id = e.id;
       scene.add(g);
       return g;
+    }
+
+    function pose(id) {
+      var c = chars[id], p = c.g.userData.person;
+      var seated = c.state.place === 'desk' || c.state.place === 'meet';
+      p.userData.stand.visible = !seated;
+      p.userData.sit.visible = seated;
     }
 
     function seatOf(id) {
@@ -8588,15 +8666,15 @@ var GM_TEAM_3D = (function () {
       var old = labelH[id];
       if (old) { old.material.map.dispose(); old.material.dispose(); chars[id].g.remove(old); }
       var lab = labelSprite(e.name, e.title, col);
-      lab.position.y = 1.9; chars[id].g.add(lab); labelH[id] = lab;
+      lab.position.copy(labelH[id].position); chars[id].g.add(lab); labelH[id] = lab;
       chars[id].dataState = s;
     }
 
-    function walkTo(id, place, dwell) {
-      if (busy) return false;
+    function walkTo(id, place, dwell, force) {
+      if (busy && !force) return false;
       busy = id;
       var c = chars[id];
-      c.state.place = place;
+      c.state.place = place; pose(id);
       var to = seatOf(id);
       var from = { x: c.g.position.x, z: c.g.position.z };
       var path = [from, { x: AISLE.x, z: from.z }, { x: AISLE.x, z: to.z }, to];
@@ -8604,7 +8682,7 @@ var GM_TEAM_3D = (function () {
       var stepMs = 620;
       function step() {
         if (k >= path.length) {
-          busy = null; nextMove = performance.now() + 14000 + Math.random() * 12000;
+          busy = null; nextMove = performance.now() + 14000 + Math.random() * 12000; pose(id);
           chars[id].state.until = performance.now() + (dwell || 0);
           return;
         }
@@ -8665,20 +8743,25 @@ var GM_TEAM_3D = (function () {
       W3 = Math.max(200, r.width); H3 = Math.max(220, r.height);
       renderer.setSize(W3, H3, false);
       cam.aspect = W3 / H3; cam.updateProjectionMatrix();
+      /* الموبايل طولي: الكاميرا تقرب عشان المكتب يبان، مش تبقى لوحة بعيدة */
+      var near = (W3 / H3) < 1.05 ? .66 : 1;
+      camPos.set(5.7 * near, 5.0 * (near === 1 ? 1 : .8), 8.6 * near);
+      camTarget.set(0, 1.05, -1.5 * near);
     }
 
     function setZone(z) {
       zone = z;
       var presets = {
-        all: [{ p: [5.6, 5.5, 8.0], t: [0, .9, -1.4] }],
+        all: [{ p: [5.7, 5.0, 8.6], t: [0, 1.05, -1.5] }],
         desks: [{ p: [4.2, 4.6, 6.2], t: [0, .9, -1.0] }],
         meet: [{ p: [-2.2, 3.4, 1.4], t: [-5.2, .8, -4.6] }],
         brk: [{ p: [4.4, 3.2, 1.2], t: [6.2, .8, -4.4] }],
         wc: [{ p: [4.6, 3.8, 7.6], t: [7.4, 1.0, 3.0] }]
       };
       var q = (presets[z] || presets.all)[0];
-      camPos.set(q.p[0], q.p[1], q.p[2]);
-      camTarget.set(q.t[0], q.t[1], q.t[2]);
+      var near = (W3 && H3 && (W3 / H3) < 1.05) ? .66 : 1;
+      camPos.set(q.p[0] * near, q.p[1] * (near === 1 ? 1 : .82), q.p[2] * near);
+      camTarget.set(q.t[0], q.t[1], q.t[2] * near);
     }
 
     function init() {
@@ -8694,6 +8777,7 @@ var GM_TEAM_3D = (function () {
         chars[e.id] = { g: makeChar(e, i), idx: i, state: { place: 'desk', until: 0 }, dataState: stateOf(e.id), lastState: 0 };
         var p = seats(roster.length)[i];
         chars[e.id].g.position.set(p.x, 0, p.z + .58);
+        pose(e.id);
       });
       resize();
       window.addEventListener('resize', resize);
@@ -8719,7 +8803,7 @@ var GM_TEAM_3D = (function () {
         if (renderer) { renderer.dispose(); if (renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement); }
         renderer = null; scene = null; chars = {}; labelH = {};
       },
-      sendTo: function (id, place, dwell) { return walkTo(id, place, dwell); },
+      sendTo: function (id, place, dwell, force) { return walkTo(id, place, dwell, force); },
       placeOf: function (id) { return (chars[id] && chars[id].state.place) || 'desk'; }
     };
   }
