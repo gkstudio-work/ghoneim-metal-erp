@@ -127,6 +127,14 @@ function shelf(x,y,z,n){
 }
 for(let i=0;i<3;i++) shelf(-3.4,1.55+i*.55,-RD/2+.24,4);
 for(let i=0;i<2;i++) shelf(3.6,1.75+i*.55,-RD/2+.24,3);
+const sun=new THREE.DirectionalLight(0xffdfba,2.0);
+sun.position.set(-8,11,7);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-9,right:9,top:9,bottom:-9,near:1,far:45});
+sun.shadow.bias=-0.0006;sun.shadow.normalBias=0.02;sun.shadow.radius=3;
+scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xfff1e2,0xc2cbd4,0.42));
+
 const rug=new THREE.Mesh(new THREE.PlaneGeometry(6.2,4.6),new THREE.MeshStandardMaterial({color:0x93a0ab,roughness:.98}));
 rug.rotation.x=-Math.PI/2;rug.position.set(0,.006,0);rug.receiveShadow=true;scene.add(rug);
 
@@ -177,6 +185,33 @@ function meetingChair(x,z,rot){
   box(.06,.32,.06,mat.metal,0,.26,.02,g);
   for(let i=0;i<5;i++){const a=i/5*Math.PI*2;const leg=box(.05,.04,.32,mat.darkMetal,Math.sin(a)*.16,.05,Math.cos(a)*.16,g);leg.rotation.y=a;}
   contact(x,z,.85,.85,.6);return g;}
+
+function sideDesk(x,z,ry){
+  const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;scene.add(g);
+  box(1.75,.06,1.0,mat.oak,0,.74,0,g);
+  box(1.67,.05,.94,mat.oak,0,.70,0,g);
+  for(const sx of [-.78,.78]) for(const sz of [-.42,.42]) box(.05,.71,.05,mat.darkMetal,sx,.355,sz,g);
+  box(.06,.24,.06,mat.darkMetal,0,.87,-.3,g);
+  box(.6,.34,.03,mat.screen,0,1.05,-.31,g);
+  box(.64,.38,.02,mat.darkMetal,0,1.05,-.33,g);
+  box(.58,.02,.18,mat.white,-.34,.77,.12,g);
+  box(.08,.03,.12,mat.white,.02,.77,.18,g);
+  cyl(.05,.045,.1,mat.white,.55,.80,.05,g,14);
+  contact(x,z,2.6,1.7,.75);
+  return g;
+}
+function sideChair(x,z,ry){
+  const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;scene.add(g);
+  box(.5,.09,.48,mat.fabric,0,.45,0,g);
+  const b2=box(.48,.58,.08,mat.fabric,0,.76,.22,g);b2.rotation.x=-.08;
+  box(.06,.32,.06,mat.metal,0,.26,.02,g);
+  for(let i=0;i<5;i++){const a=i/5*Math.PI*2;const lg=box(.05,.04,.32,mat.darkMetal,Math.sin(a)*.16,.05,Math.cos(a)*.16,g);lg.rotation.y=a;}
+  contact(x,z,.9,.9,.6);return g;
+}
+sideDesk(-2.95,.9,0);  sideChair(-2.95,-.05,Math.PI);
+sideDesk(2.95,.9,0);   sideChair(2.95,-.05,Math.PI);
+sideDesk(-2.95,-2.9,0); sideChair(-2.95,-3.85,Math.PI);
+sideDesk(2.95,-2.9,0);  sideChair(2.95,-3.85,Math.PI);
 
 /* ===== الناس ===== */
 const labelHost=document.getElementById('labels');
