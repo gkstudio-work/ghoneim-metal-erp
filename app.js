@@ -168,6 +168,8 @@ var GM_XLSX = (function () {
     return id;
   }
   function coName(id) { var c = coFind(id || coActive()); return c ? c.name : ''; }
+  /* اسم الشركة بيتعرض بالعربي دايمًا على الشاشة */
+  function arCo(n) { var t = String(n || '').trim(); if (/^ghoneim\s*metal$/i.test(t) || /^gm$/i.test(t)) return 'غنيم ميتل'; return t; }
   function bookKey(id) { return KEY + ':co:' + id; }
   function baseKey() { return bookKey(coActive()); }
   function readBook(id) {
@@ -6065,7 +6067,7 @@ var GM_XLSX = (function () {
     var h1el = $('#view').querySelector('h1');
     $('#topTitle').textContent = (h1el && h1el.textContent.trim()) || titles[h] || titles[canonRoute(h)] || screenLabel(canonRoute(h)) || 'لوحة التحكم';
     var chipEl = $('#coChip');
-    if (chipEl) chipEl.textContent = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
+    if (chipEl) chipEl.textContent = arCo(coName(coActive()) || (db.meta && db.meta.company) || 'الشركة');
   }
 
   /* ---------- events ---------- */
@@ -6082,7 +6084,7 @@ var GM_XLSX = (function () {
     var mt = e.target && e.target.closest ? e.target.closest('[data-team-meet]') : null;
     if (mt) {
       var n = 0; try { n = TEAM.callMeeting(); } catch (e2) { n = 0; }
-      toast(n ? ('بنستدعي ' + n + ' للاجتماع') : 'مفيش حد شغال يقدر يسيب مكتبه دلوقتي');
+      toast(n ? ('بنستدعي ' + n + ' للاجتماع') : 'الناس كلها بره مكاتبها دلوقتي — جرّب تاني بعد شوية');
       return;
     }
   });

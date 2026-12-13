@@ -52,7 +52,7 @@ function wood(){
 const mat={
   floor:wood(),
   wall:new THREE.MeshStandardMaterial({color:0xf1ece4,roughness:.95}),
-  ceiling:new THREE.MeshStandardMaterial({color:0xfbfaf8,roughness:1}),
+  ceiling:new THREE.MeshStandardMaterial({color:0xf4f1ea,roughness:1}),
   oak:new THREE.MeshStandardMaterial({color:0xc8a276,roughness:.55,metalness:.02}),
   metal:new THREE.MeshStandardMaterial({color:0x9aa2aa,roughness:.35,metalness:.85}),
   darkMetal:new THREE.MeshStandardMaterial({color:0x3b444d,roughness:.45,metalness:.6}),
@@ -95,6 +95,9 @@ box(RW,.12,.06,mat.white,0,.06,-RD/2+.18);
   sky.position.set(0,3.4,-RD/2-2.6);scene.add(sky);
   const ground=new THREE.Mesh(new THREE.PlaneGeometry(RW+10,6),new THREE.MeshBasicMaterial({color:0x7f9c68}));
   ground.position.set(0,-.3,-RD/2-1.2);ground.rotation.x=-Math.PI/2;scene.add(ground);
+const farM=new THREE.MeshStandardMaterial({color:0x6d8d61,roughness:1});
+for(let i=0;i<9;i++){const bb=new THREE.Mesh(new THREE.SphereGeometry(.5+Math.random()*.55,8,6),farM);
+  bb.position.set(-8+i*2,1.0+Math.random()*.6,-RD/2-5.0);scene.add(bb);}
   const trunkM=new THREE.MeshStandardMaterial({color:0x5a4432,roughness:.9});
   const leafM=new THREE.MeshStandardMaterial({color:0x4b7f45,roughness:.85});
   const leafM2=new THREE.MeshStandardMaterial({color:0x3d6d3a,roughness:.85});
@@ -141,11 +144,18 @@ function plant(x,z,s){
   contact(x,z,1.0*s,1.0*s,.5);return g;}
 plant(-5.6,-4.4,1.25);plant(5.5,-4.3,1.1);plant(-5.9,3.4,1.0);plant(5.9,3.2,1.15);plant(4.9,-4.6,.9);
 
+const sun=new THREE.DirectionalLight(0xffdfba,2.0);
+sun.position.set(-8,11,7);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-9,right:9,top:9,bottom:-9,near:1,far:45});
+sun.shadow.bias=-0.0006;sun.shadow.normalBias=0.02;sun.shadow.radius=3;
+scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xfff1e2,0xc2cbd4,0.42));
 /* لمبات دافئة في السقف */
 for(const [lx,lz] of [[-3.2,-1.6],[0,-1.6],[3.2,-1.6],[-3.2,1.8],[0,1.8],[3.2,1.8]]){
   cyl(.02,.02,.35,mat.darkMetal,lx,WH-.18,lz,scene,8);
   const sh2=cyl(.2,.28,.16,mat.warm,lx,WH-.4,lz,scene,18);sh2.castShadow=false;
-  const pl=new THREE.PointLight(0xffdcae,7,7,2);pl.position.set(lx,WH-.55,lz);scene.add(pl);
+  const pl=new THREE.PointLight(0xffd6a2,9,8,2);pl.position.set(lx,WH-.55,lz);scene.add(pl);
 }
 const signC=document.createElement('canvas');signC.width=1024;signC.height=256;
 (function(){const x=signC.getContext('2d');x.fillStyle='#152430';x.fillRect(0,0,1024,256);
@@ -259,6 +269,7 @@ function placeAll(){
   const l=document.getElementById('load');l.classList.add('gone');
   window.PEOPLE_READY=true;
   document.documentElement.setAttribute('data-ready','1');
+  try{parent.postMessage({type:'ready'},'*');}catch(e){}
 }
 new GLTFLoader().load(A+'people/man-hi.glb',g=>{manG=g;if(!people.length)placeAll();});
 new GLTFLoader().load(A+'people/woman-hi.glb',g=>{womanG=g;if(!people.length)placeAll();});
@@ -271,7 +282,7 @@ controls.minDistance=1.4;controls.maxDistance=9;
 controls.minPolarAngle=.35;controls.maxPolarAngle=Math.PI*.54;
 controls.enablePan=false;
 controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY_PAN};
-function fitCam(){var d=W<520?6.4:3.6;cam.position.set(TBL.x+.2,1.66,TBL.z+d);cam.lookAt(controls.target);controls.update();}
+function fitCam(){var ar=W/H;var d=ar<0.62?5.6:(ar<0.9?4.4:3.6);cam.position.set(TBL.x+.2,1.66,TBL.z+d);cam.lookAt(controls.target);controls.update();}
 fitCam();
 cam.lookAt(controls.target);controls.update();
 function frame(){W=innerWidth;H=innerHeight;cam.aspect=W/H;cam.fov=W<520?56:45;cam.updateProjectionMatrix();fitCam();}
