@@ -4686,7 +4686,7 @@ var GM_XLSX = (function () {
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock','#/crossco'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/team','#/companies','#/group','#/otherstock','#/crossco'];
   var ROLES_KEY = 'gm_roles';
   var PARTNER_VIEW_ONLY = ['#/partners', '#/customers', '#/suppliers'];
   /* شاشات إدارة النظام: للمالك بس. المحاسب بيدخل كل شاشات الشغل ما عداها. */
@@ -5007,7 +5007,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/team': 'التيم', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -5789,6 +5789,25 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>ملاحظة</h3></div><div style="padding:4px 16px 14px"><p class="muted">دوس «افتح» جنب أي شركة تفتحها على طول. اللي بتفتحه هو اللي بيتسجل عليه أي حركة، واسمه هو اللي بيطلع في كل شاشة وكل طباعة. الأرقام هنا بتتحسب من دفاتر الشركات وقت فتح الشاشة، مش من صورة قديمة.</p></div></div>';
   };
 
+  /* ---------- التيم: الشركة الافتراضية ----------
+     الموديولات: team.js (القايمة والحالة) + team-floor.js (الرسم) + team-motion.js (الحركة) + team-screen.js (الشاشة). */
+  var TEAM = GM_TEAM_SCREEN.create({
+    db: function () { return db; },
+    esc: esc,
+    hidePrices: hidePrices,
+    openModal: openModal,
+    allowed: allowed,
+    GM: GM,
+    fmtDate: function (d) {
+      try {
+        var hh = d.getHours(), mm = d.getMinutes();
+        return dmy(d.toISOString().slice(0, 10)) + ' — ' + ((hh % 12) || 12) + ':' + (mm < 10 ? '0' : '') + mm + (hh < 12 ? ' ص' : ' م');
+      } catch (e) { return ''; }
+    }
+  });
+  R.team = function () { return TEAM.screen(); };
+  window.GM_TEAM_API = TEAM;   /* مقبض للتجربة والفحص — مابيغيّرش أي بيانات */
+
   /* ---------- router ---------- */
   function route() {
     var h = canonRoute(location.hash || '#/');
@@ -5801,7 +5820,7 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/auditcheck': R.auditCheck, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/ownerAcc': R.ownerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
+      '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/ownerAcc': R.ownerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/team': R.team, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -5809,7 +5828,7 @@ var GM_XLSX = (function () {
   function routeTitle(h) { return h; }
 
   var NAV = [
-    { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/alerts', t: 'التنبيهات' }, { h: '#/modules', t: 'الموديولات' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }, { h: '#/dayreport', t: 'تقرير آخر اليوم' }] },
+    { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/team', t: 'التيم' }, { h: '#/alerts', t: 'التنبيهات' }, { h: '#/modules', t: 'الموديولات' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }, { h: '#/dayreport', t: 'تقرير آخر اليوم' }] },
     { g: 'المبيعات', items: [{ h: '#/sales', t: 'أوامر البيع' }, { h: '#/quotations', t: 'عروض الأسعار' }, { h: '#/deliveries', t: 'التسليمات' }, { h: '#/invoices', t: 'الفواتير' }, { h: '#/returns', t: 'المرتجعات' }] },
     { g: 'المشتريات', items: [{ h: '#/purchases', t: 'أوامر الشراء' }, { h: '#/grn', t: 'إذن استلام البضاعة' }] },
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/otherstock', t: 'مخزون عند الغير' }, { h: '#/crossco', t: 'نقل بين الشركات' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
@@ -6030,6 +6049,8 @@ var GM_XLSX = (function () {
     trimActions(lvl(hh));
     markNegatives($('#view'));
     motionPolish($('#view'));
+    /* التيم: المؤشر الصغير في كل شاشة، والحركة بتشتغل بس وهو مفتوح */
+    try { TEAM.pill(); if (canonRoute(hh) === '#/team') TEAM.mount(); else TEAM.stop(); } catch (eTm) { }
     var h = location.hash;
     var titles = { '#/dayreport': 'تقرير آخر اليوم', '#/items': 'المنتجات', '#/consumables': 'المستهلكات', '#/customers': 'العملاء', '#/suppliers': 'الموردون والمسبكات',
       '#/grn': 'إذن استلام البضاعة', '#/deliveries': 'التسليمات', '#/movements': 'الأرصدة والحركات', '#/warehouses': 'المخازن',
@@ -6038,7 +6059,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
+      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/team': 'التيم', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
       '#/ghoneimShare': 'قسمة غنيم', '#/partnerAcc': 'حساب الشراكة', '#/settings': 'الإعدادات' };
     /* الهيدر بياخد عنوان الصفحة نفسه — أي مسار جديد يبان باسمه، مش «لوحة التحكم» */
     var h1el = $('#view').querySelector('h1');
@@ -6048,6 +6069,23 @@ var GM_XLSX = (function () {
   }
 
   /* ---------- events ---------- */
+  /* التيم: دوس على أي موظف تفتح لوحته، وزرار الاجتماع بيجمع اتنين من اللي شغالين */
+  document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest ? e.target.closest('.tm-char') : null;
+    if (el && el.dataset.emp) { e.preventDefault(); try { TEAM.panel(el.dataset.emp); } catch (e1) { } return; }
+    var tz = e.target && e.target.closest ? e.target.closest('[data-tm-zone]') : null;
+    if (tz) {
+      try { TEAM.setZone(tz.getAttribute('data-tm-zone')); } catch (e3) { }
+      Array.prototype.forEach.call(document.querySelectorAll('.tm-tab'), function (b) { b.classList.toggle('on', b === tz); });
+      return;
+    }
+    var mt = e.target && e.target.closest ? e.target.closest('[data-team-meet]') : null;
+    if (mt) {
+      var n = 0; try { n = TEAM.callMeeting(); } catch (e2) { n = 0; }
+      toast(n ? ('بنستدعي ' + n + ' للاجتماع') : 'مفيش حد شغال يقدر يسيب مكتبه دلوقتي');
+      return;
+    }
+  });
   document.addEventListener('click', function (e) {
     var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-edit-partner],[data-st-count],[data-st-rev],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-wh-del],[data-partner-del],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-user-perm],[data-roleopen],[data-prmat],[data-qedit],[data-qsend],[data-qaccept],[data-qreject],[data-qcancel],[data-qconv],[data-qdel],[data-trace],[data-stuck-retry],[data-stuck-retry-all]');
     if (!t) return;
