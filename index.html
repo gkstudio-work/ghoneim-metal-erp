@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='076f3b1';</script>
+<script>window.GM_BUILD='0565ba0';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -392,6 +392,152 @@ html.gm-vt #view>.page-head,html.gm-vt #view>.kpis,html.gm-vt #view>.kpis.small,
   ::-webkit-scrollbar{width:10px;height:10px}
   ::-webkit-scrollbar-thumb{background:hsl(214 18% 84%);border-radius:8px;border:3px solid transparent;background-clip:content-box}
   ::-webkit-scrollbar-thumb:hover{background:hsl(214 16% 72%);border:3px solid transparent;background-clip:content-box}
+}
+
+/* ---------- التيم: الشركة الافتراضية (مكاتب، اجتماعات، بريك، حمام) ----------
+   الدور نفسه غامق زي الكونسيبت اللي الكابتن وافق عليه، والصفحة حواليها زي باقي البرنامج. */
+.tm-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#101e31;border:1px solid rgba(255,255,255,.08);border-radius:var(--radius);padding:9px 13px;margin-bottom:12px;color:#e7eef8}
+.tm-hl{display:flex;flex-direction:column;line-height:1.35}
+.tm-eye{font-size:10.5px;font-weight:700;letter-spacing:.03em;color:#7fb4ff}
+.tm-hl b{font-size:14.5px;color:#fff}
+.tm-clock{margin-inline-start:auto;display:flex;flex-direction:column;align-items:center;line-height:1.25;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);border-radius:10px;padding:3px 10px}
+.tm-clock span{font-size:9.5px;color:#8ea3bd}
+.tm-clock b{font-size:14px;color:#fff;font-variant-numeric:tabular-nums}
+.tm-chips{display:flex;gap:6px;flex-wrap:wrap;width:100%}
+.tm-chip{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;padding:3px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.05);color:#9db0c8}
+.tm-chip b{color:#fff;font-size:12px}
+.tm-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:0 0 auto;background:#94a3b8}
+.tm-dot.s-work{background:#4ade80;box-shadow:0 0 0 3px rgba(74,222,128,.18);animation:tmPulse 2.6s ease-in-out infinite}
+.tm-dot.s-wait{background:#fbbf24;box-shadow:0 0 0 3px rgba(251,191,36,.18)}
+.tm-dot.s-idle{background:#94a3b8}
+@keyframes tmPulse{0%,100%{opacity:1}50%{opacity:.45}}
+.tm-card{background:#0e1b2c;border:1px solid rgba(255,255,255,.07);border-radius:var(--radius);overflow:hidden;margin-bottom:12px}
+.tm-host{padding:8px}
+.tm-stage{position:relative;width:100%;border-radius:12px;overflow:hidden;background:radial-gradient(120% 90% at 70% 0%,#16273d,#0b1726 70%)}
+.tm-room{position:absolute;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:linear-gradient(180deg,#152437,#111e2f);box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)}
+.tm-r-desks{background:linear-gradient(180deg,#16273c,#111e30)}
+.tm-r-meet{background:linear-gradient(180deg,#182338,#131d2e)}
+.tm-r-brk{background:linear-gradient(180deg,#1a2534,#131d29)}
+.tm-r-wc{background:linear-gradient(180deg,#14252c,#111d24)}
+.tm-rlbl{position:absolute;top:5px;inset-inline-start:8px;font-size:10px;font-weight:700;color:#a9bcd4;background:rgba(10,20,33,.85);border:1px solid rgba(255,255,255,.08);border-radius:6px;padding:1px 7px;z-index:3;pointer-events:none}
+.tm-corr{position:absolute;border-radius:10px;background:linear-gradient(180deg,#0d1a2a,#0a1522);box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
+.tm-corr i{position:absolute;inset-inline:6%;top:50%;border-top:2px dashed rgba(255,255,255,.07)}
+/* ساعة الحيطة بتوقيت القاهرة */
+.tm-wallclock{position:absolute;left:3%;top:2.6%;width:5%;aspect-ratio:1;border-radius:50%;background:#0d1a2a;border:2px solid rgba(255,255,255,.16);z-index:2}
+.tm-wallclock i{position:absolute;left:50%;bottom:50%;width:2px;margin-left:-1px;transform-origin:50% 100%;background:#cfe0f5;border-radius:2px}
+.tm-wallclock .h{height:26%}
+.tm-wallclock .m{height:36%;background:#8ea3bd}
+.tm-wallclock b{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:#cfe0f5}
+/* المكتب */
+.tm-desk{position:absolute;height:0}
+.tm-dtop{position:absolute;left:0;right:0;top:0;height:calc(7px * var(--cs) * var(--k));background:linear-gradient(180deg,#33506f,#26405c);border-radius:calc(3px * var(--k));box-shadow:0 1px 0 rgba(255,255,255,.06) inset}
+.tm-dleg{position:absolute;left:6%;right:6%;top:calc(7px * var(--cs) * var(--k));height:calc(23px * var(--cs) * var(--k));background:linear-gradient(180deg,#223a54,#1c3149);border-radius:calc(2px * var(--k))}
+.tm-mon{position:absolute;left:5%;width:30%;top:calc(-19px * var(--cs) * var(--k));height:calc(14px * var(--cs) * var(--k));background:#0a1523;border-radius:calc(2px * var(--k));border:calc(1px * var(--k)) solid rgba(255,255,255,.09)}
+.tm-scr{position:absolute;inset:calc(1.5px * var(--k));border-radius:calc(1px * var(--k));background:linear-gradient(160deg,#9fe0ff,#3f8fd0);opacity:.75;animation:tmGlow 3.4s ease-in-out infinite}
+@keyframes tmGlow{0%,100%{opacity:.45}50%{opacity:.9}}
+.tm-mst{position:absolute;left:42%;right:42%;top:100%;height:calc(5px * var(--cs) * var(--k));background:#152538}
+/* اجتماعات */
+.tm-board{position:absolute;left:12%;right:12%;top:9%;height:15%;border-radius:4px;background:linear-gradient(180deg,#22334a,#1b2a3e);border:2px solid rgba(255,255,255,.14);box-shadow:inset 0 0 18px rgba(126,180,255,.08)}
+.tm-mtable{position:absolute;left:16%;right:16%;top:52%;height:22%;border-radius:12px;background:linear-gradient(180deg,#2b3f5c,#22344c);border:1px solid rgba(255,255,255,.08)}
+.tm-chair{position:absolute;width:9%;padding-top:9%;border-radius:50%;background:#31465f;border:1px solid rgba(255,255,255,.08)}
+.tm-chair.c1{left:-2%;top:16%}.tm-chair.c2{left:45%;top:-14%}.tm-chair.c3{left:92%;top:16%}
+.tm-chair.c4{left:6%;top:86%}.tm-chair.c5{left:45%;top:96%}.tm-chair.c6{left:86%;top:86%}
+/* بريك */
+.tm-sofa{position:absolute;left:6%;bottom:12%;width:34%;height:30%;border-radius:8px;background:linear-gradient(180deg,#3a5570,#2c4258);border:1px solid rgba(255,255,255,.07)}
+.tm-sofa i{position:absolute;top:14%;width:42%;height:62%;border-radius:6px;background:rgba(255,255,255,.06)}
+.tm-sofa i:first-child{left:4%}.tm-sofa i:nth-child(2){right:4%}
+.tm-ctable{position:absolute;left:46%;bottom:20%;width:14%;padding-top:14%;border-radius:50%;background:#2b3f58;border:1px solid rgba(255,255,255,.07)}
+.tm-counter{position:absolute;right:6%;bottom:12%;width:26%;height:22%;border-radius:6px;background:#2a3d55;border:1px solid rgba(255,255,255,.07)}
+.tm-coffee{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);width:34%;height:52%;border-radius:3px;background:#0f1c2b;border:1px solid rgba(255,255,255,.1)}
+.tm-steam{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);width:8%;height:26%;border-radius:50%;background:rgba(255,255,255,.35);animation:tmSteam 3.6s ease-in-out infinite}
+@keyframes tmSteam{0%{opacity:0;transform:translate(-50%,4px) scale(.8)}40%{opacity:.6}100%{opacity:0;transform:translate(-50%,-14px) scale(1.3)}}
+/* حمام */
+.tm-sink{position:absolute;left:14%;bottom:18%;width:22%;height:16%;border-radius:6px;background:#20404a;border:1px solid rgba(255,255,255,.08)}
+.tm-sink i{position:absolute;left:50%;bottom:70%;transform:translateX(-50%);width:18%;height:40%;background:#5b8a97;border-radius:2px}
+.tm-mirror{position:absolute;left:14%;bottom:38%;width:22%;height:24%;border-radius:6px;background:linear-gradient(150deg,#2c5b68,#1d3f4a);border:1px solid rgba(255,255,255,.1)}
+.tm-stall{position:absolute;right:8%;top:26%;width:26%;height:52%;border:2px solid rgba(255,255,255,.12);border-radius:4px;background:rgba(255,255,255,.03)}
+.tm-wcsign{position:absolute;right:8%;top:10%;font-size:10px;font-weight:700;color:#ffd9d6;background:#5a2320;border:1px solid #7c3a35;border-radius:6px;padding:1px 7px;opacity:0;transition:opacity .2s}
+.tm-r-wc.busy .tm-wcsign{opacity:1}
+.tm-door{position:absolute;bottom:6%;width:9%;height:16%;border-radius:4px 4px 0 0;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09)}
+.dr-meet{left:6%}
+/* الشخصيات */
+.tm-chars{position:absolute;inset:0}
+.tm-char{position:absolute;left:0;top:0;padding:0;border:0;background:none;cursor:pointer;transition:transform 1.2s cubic-bezier(.4,.05,.3,1);will-change:transform;-webkit-tap-highlight-color:transparent;
+  width:calc(56px * var(--cs) * var(--k));height:calc(84px * var(--cs) * var(--k));margin-left:calc(-28px * var(--cs) * var(--k));margin-top:calc(-84px * var(--cs) * var(--k))}
+.tm-cin{position:absolute;inset:0}
+.tm-svg{width:100%;height:100%;display:block;overflow:visible}
+.tm-tag{position:absolute;left:50%;top:100%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:0;background:rgba(9,18,30,.9);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:2px 7px;white-space:nowrap;line-height:1.5;box-shadow:0 2px 8px rgba(0,0,0,.25);pointer-events:none}
+.tm-tag b{font-weight:700;font-size:10.5px;color:#eaf2fb}
+.tm-tag span{color:#93a8c2;font-size:9px}
+.tm-tag .tm-dot{position:absolute;top:-4px;inset-inline-end:-4px;width:9px;height:9px;border:2px solid #0e1b2c}
+.tm-char .c-head{transform-box:fill-box;transform-origin:50% 92%;animation:tmHead 5.2s ease-in-out infinite}
+.tm-char .c-body{transform-box:fill-box;transform-origin:50% 100%;animation:tmBreathe 5.8s ease-in-out infinite}
+.tm-char .c-arm{transform-box:fill-box;transform-origin:50% 0;animation:tmType .66s ease-in-out infinite}
+.tm-char .c-arm-r{animation-delay:-.33s}
+.tm-char .c-shadow{opacity:.22;fill:#000}
+@keyframes tmHead{0%,100%{transform:rotate(-1.8deg)}50%{transform:rotate(1.8deg)}}
+@keyframes tmBreathe{0%,100%{transform:scaleY(1)}50%{transform:scaleY(1.014)}}
+@keyframes tmType{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.4px)}}
+.tm-char[data-place="desk"] .c-legs{opacity:0}
+.tm-char[data-state="wait"] .c-arm{animation:none;transform:translateY(.6px)}
+.tm-char[data-state="wait"] .c-head{animation-duration:7.6s}
+.tm-char[data-state="idle"] .c-arm,.tm-char[data-state="idle"] .c-head,.tm-char[data-state="idle"] .c-body{animation:none}
+.tm-char[data-state="idle"] .tm-svg{filter:grayscale(.7);opacity:.72}
+.tm-char.walking .c-leg-l,.tm-char.walking .c-leg-r{transform-box:fill-box;transform-origin:50% 4%;animation:tmStep .48s ease-in-out infinite}
+.tm-char.walking .c-leg-r{animation-delay:-.24s}
+.tm-char.walking .c-arm{animation:tmSwing .48s ease-in-out infinite}
+.tm-char.walking .c-arm-r{animation-delay:-.24s}
+.tm-char.walking .c-body{animation:tmWalkBob .48s ease-in-out infinite}
+@keyframes tmStep{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}
+@keyframes tmSwing{0%,100%{transform:rotate(6deg)}50%{transform:rotate(-6deg)}}
+@keyframes tmWalkBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.6px)}}
+.tm-char:hover .tm-tag,.tm-char:focus-visible .tm-tag{border-color:#7fb4ff}
+.tm-legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 12px;border-top:1px solid rgba(255,255,255,.07);background:#0b1726;font-size:11.5px;color:#9db0c8}
+.tm-legend span{display:inline-flex;align-items:center;gap:5px}
+.tm-hint{margin-inline-start:auto}
+.tm-note{font-size:11.5px;padding:0 4px 4px}
+/* لوحة الموظف */
+.tm-panel{grid-column:1/-1;width:100%}
+.tm-char[data-place="meet"] .c-legs{opacity:0}
+.tm-p-h{display:flex;align-items:center;gap:12px;padding:2px 0 10px;border-bottom:1px solid var(--border);margin-bottom:10px}
+.tm-p-av{width:52px;height:64px;flex:0 0 auto;display:grid;place-items:center;background:#101e31;border-radius:10px}
+.tm-p-av .tm-svg{width:38px;height:56px}
+.tm-p-n{display:block;font-size:16px}
+.tm-p-t{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.tm-pill{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--border);background:var(--surface-2)}
+.tm-p-line{margin:0 0 6px;font-size:12.5px;line-height:1.7}
+.tm-why{color:var(--warn-fg);background:var(--warn-bg);border:1px solid var(--warn-bd);border-radius:8px;padding:5px 9px;font-size:12px}
+.tm-p-sec{margin:10px 0 0}
+.tm-p-sec>b{display:block;font-size:12px;color:var(--accent);margin-bottom:3px}
+.tm-ul{margin:0;padding-inline-start:16px;font-size:12.5px;line-height:1.8}
+.tm-none{margin:0;font-size:12.5px;color:var(--muted)}
+.tm-rep{margin:0;font-size:12.5px;line-height:1.7}
+.tm-rep span{display:block;font-size:11px;color:var(--muted)}
+/* المؤشر الصغير اللي في كل شاشة */
+.tm-pillbtn{position:fixed;inset-inline-end:16px;inset-block-end:16px;z-index:26;display:inline-flex;align-items:center;gap:6px;font-family:inherit;font-size:12px;font-weight:700;color:var(--primary);background:rgba(255,255,255,.96);border:1px solid hsl(213 40% 86%);border-radius:999px;padding:7px 12px;box-shadow:0 6px 18px rgba(20,41,67,.16);cursor:pointer;backdrop-filter:blur(6px)}
+.tm-pillbtn span{font-weight:600;color:var(--muted);font-size:11.5px}
+.tm-pillbtn em{font-style:normal;font-weight:600;color:var(--warn-fg);background:var(--warn-bg);border-radius:999px;padding:1px 7px;font-size:10.5px}
+.tm-pillbtn .tm-arrow{font-style:normal;opacity:.45;font-size:14px;line-height:1}
+.tm-pillbtn:hover{border-color:var(--accent);box-shadow:0 8px 22px rgba(20,41,67,.22)}
+@media(max-width:767px){
+  .tm-page p{display:none}
+  .tm-page{margin-bottom:10px;align-items:center}
+  .tm-page .qa{flex:0 0 auto}
+  .tm-page .btn{padding:6px 10px;font-size:12px}
+  .tm-pillbtn{inset-inline-end:10px;inset-block-end:66px;padding:6px 10px;font-size:11.5px}
+  .tm-host{padding:5px}
+  .tm-tag b{font-size:9.5px}
+  .tm-tag span{font-size:8px}
+  .tm-head{padding:8px 10px;gap:8px}
+  .tm-hl b{font-size:13px}
+  .tm-chips{gap:5px}
+  .tm-chip{font-size:10.5px;padding:2px 7px}
+  .tm-legend{font-size:10.5px;gap:8px;padding:6px 9px}
+  .tm-hint{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  .tm-char{transition:none!important}
+  .tm-dot.s-work{animation:none}
 }
 </style>
 </head>
@@ -8089,6 +8235,688 @@ var ROLEFIX = (function () {
   return { reconcile: reconcile, typicalLevel: typicalLevel, roleLevelsOf: roleLevelsOf };
 })();
 if (typeof module !== 'undefined') module.exports = ROLEFIX;
+/* GHONEIM METAL — موديول «التيم»: الشركة الافتراضية.
+   الموظفين بيتعرّفوا من قايمة واحدة تحت (ROSTER) — تعيين موظف جديد = سطر جديد هنا،
+   وبعد كده هو بياخد مكتب لوحده وبيتحرك زي الباقي، من غير أي كود زيادة.
+
+   قواعد ثابتة في الموديول ده:
+   - مفيش رقم ولا تقرير ولا نشاط متألّف. كل حالة بتيجي من دفاتر البرنامج نفسه:
+     مفيش مستندات في شغله = «مستني بيانات»، مش «شغال».
+   - «آخر تقرير» بيتعرض بس لو فيه تقرير متسجل فعلاً (فحص الحسابات). غير كده «لسه مفيش تقرير».
+   - الموظف اللي دوره ممنوع يشوف الأسعار بيقول «مستني بيانات» بصراحة بدل ما يدّعي إنه شغال. */
+
+var GM_TEAM = (function () {
+
+  /* ================== القايمة الوحيدة ==================
+     عشان تعيّن موظف جديد: ضيف عنصر هنا. الحقول:
+       id       معرّف ثابت (إنجليزي، من غير مسافات)
+       name     الاسم اللي بيتكتب تحت الشخص
+       title    المسمى الوظيفي بالعربي
+       shirt/hair/hairStyle/glasses   شكل الشخص (اختياري — فيه افتراضي)
+       duties   مسؤول عن إيه (سطور)
+       nightly  بيراجع إيه كل ليلة (سطور)
+       reads    مفاتيح البيانات اللي بيشتغل عليها من PROBES — لو كلها فاضية يبقى «مستني بيانات»
+       needs    (اختياري) دالة بترجّع اللي ناقص من الكابتن، من بيانات حقيقية
+       report   (اختياري) دالة بترجّع {at, text} لتقرير متسجل فعلاً، أو null
+       off      (اختياري) true = متوقف
+     ==================================================== */
+
+  var PROBES = {
+    money:    { label: 'الحركات المالية', count: function (db) { return (db.docs || []).filter(function (d) { return ['receipt', 'payment', 'expense', 'acctransfer'].indexOf(d.kind) >= 0; }).length; }, missing: 'مفيش أي حركة مالية مسجلة' },
+    invoices: { label: 'الفواتير', count: function (db) { return (db.docs || []).filter(function (d) { return d.kind === 'invoice'; }).length; }, missing: 'مفيش فاتورة واحدة مسجلة' },
+    items:    { label: 'الأصناف', count: function (db) { return (db.items || []).length; }, missing: 'مفيش أصناف على النظام' },
+    partners: { label: 'العملاء والموردين', count: function (db) { return (db.partners || []).length; }, missing: 'مفيش عملاء ولا موردين مسجلين' },
+    stock:    { label: 'حركات المخزون', count: function (db) { return (db.moves || []).length; }, missing: 'مفيش حركة مخزون واحدة' },
+    labor:    { label: 'أوامر التشغيل', count: function (db) { return (db.docs || []).filter(function (d) { return d.kind === 'production' && (d.stages || []).some(function (s) { return s.worker && Number(s.pieces) > 0; }); }).length; }, missing: 'مفيش أمر تشغيل عليه عمالة مسجلة' },
+    audit:    { label: 'فحص الحسابات', count: function () { return auditRuns().length; }, missing: 'مفيش فحص حسابات اتسجل لسه' }
+  };
+
+  function auditRuns() {
+    try { var l = JSON.parse(localStorage.getItem('gm_audit_runs') || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+  }
+
+  var ROSTER = [
+    {
+      id: 'finance', name: 'سيد', title: 'المدير المالي', shirt: '#7dd3fc',
+      duties: ['الخزنة والبنوك: كل قرش داخل وخارج', 'التحصيل من العملاء والدفع للموردين', 'مراجعة الأرصدة قبل أي قرار'],
+      nightly: ['يطابق رصيد كل حساب مع حركاته', 'يتأكد إن كل حركة مالية ليها مصدر'],
+      reads: ['money'],
+      needs: function (db) {
+        var out = [];
+        var noSrc = (db.docs || []).filter(function (d) { return ['receipt', 'payment', 'income', 'acctransfer'].indexOf(d.kind) >= 0 && !d.reversed; }).length;
+        if (noSrc) out.push(noSrc + ' حركة مالية مسجلة — محتاج يتأكد إن كل واحدة ليها مستند');
+        if (!(db.accounts || []).length) out.push('محتاج خزنة أو حساب بنكي واحد على الأقل');
+        return out;
+      }
+    },
+    {
+      id: 'acc', name: 'منى', title: 'مدير الحسابات', shirt: '#c4b5fd',
+      duties: ['أوامر البيع والشراء والفواتير', 'أسعار الأصناف على العملاء', 'قفل الشهر ومراجعة الأرباح'],
+      nightly: ['يتأكد إن كل صنف له سعر بيع', 'يراجع الفواتير اللي من غير سعر'],
+      reads: ['items', 'invoices'],
+      needs: function (db) {
+        var out = [];
+        var noPrice = (db.items || []).filter(function (i) { return !(Number(i.price) > 0); }).length;
+        if (noPrice) out.push(noPrice + ' صنف من غير سعر بيع');
+        if (!(db.partners || []).filter(function (p) { return p.kind === 'customer'; }).length) out.push('محتاج عميل واحد على الأقل عشان تبدأ البيع');
+        return out;
+      }
+    },
+    {
+      id: 'wh', name: 'عم صابر', title: 'مدير المخزن', shirt: '#86efac',
+      duties: ['الاستلام والصرف والتحويل بين المخازن', 'الجرد والتالف', 'حد التنبيه لكل صنف'],
+      nightly: ['يعدّ الأرصدة الفعلية على الحركات', 'يبلّغ عن أي صنف تحت حد التنبيه'],
+      reads: ['items', 'stock'],
+      needs: function (db) {
+        var out = [];
+        var noMin = (db.items || []).filter(function (i) { return !(Number(i.min) > 0); }).length;
+        if (noMin) out.push(noMin + ' صنف من غير حد تنبيه');
+        if (!(db.whs || []).length) out.push('محتاج مخزن مسجل');
+        return out;
+      }
+    },
+    {
+      id: 'hr', name: 'هند', title: 'مدير الموارد البشرية', shirt: '#fbbf24',
+      duties: ['العمالة وأجور القطعة', 'المراحل وخطوط الإنتاج', 'حضور الشغل اليومي'],
+      nightly: ['يجمع قطع كل عامل في اليوم', 'يتأكد إن كل مرحلة لها سعر قطعة'],
+      reads: ['labor'],
+      needs: function (db) {
+        var out = [];
+        var noRate = (db.stages || []).filter(function (s) { return !(Number(s.rate) > 0); }).length;
+        if (noRate) out.push(noRate + ' مرحلة من غير سعر قطعة');
+        if (!(db.docs || []).some(function (d) { return d.kind === 'production'; })) out.push('محتاج أمر تشغيل واحد عشان يبدأ يحسب الأجور');
+        return out;
+      }
+    },
+    {
+      id: 'qc', name: 'مكتب الجودة', title: 'مكتب الجودة الليلي', shirt: '#f9a8d4',
+      duties: ['فحص كل أرقام الدفتر كل ليلة', 'يطلع أي فرق بالرقم والمستند', 'يبلّغ الكابتن قبل ما الفرق يكبر'],
+      nightly: ['ثوابت المخزون = سطور المستندات', 'أرصدة العملاء والموردين = مستنداتهم', 'مفيش مستند من غير حركة'],
+      reads: ['audit'],
+      needs: function () {
+        var r = auditRuns()[0];
+        if (r && r.failed > 0) return ['فيه ' + r.failed + ' فرق في آخر فحص — محتاج يتراجع'];
+        return [];
+      },
+      report: function () {
+        var r = auditRuns()[0];
+        if (!r || !r.at) return null;
+        var d = new Date(r.at);
+        return {
+          at: d,
+          text: r.failed > 0
+            ? ('آخر فحص: ' + r.failed + ' فرق محتاج مراجعة (' + r.checks.length + ' بند اتفحص)')
+            : ('آخر فحص: كل الـ' + r.checks.length + ' بند سليمين')
+        };
+      }
+    }
+  ];
+
+  /* ---------- الحالة: من بيانات البرنامج بس ---------- */
+  function stateOf(emp, H) {
+    if (emp.off) return { s: 'idle', why: 'متوقف بأمر من الكابتن' };
+    if (H.hidePrices() && (emp.reads.indexOf('items') >= 0 || emp.reads.indexOf('invoices') >= 0 || emp.reads.indexOf('money') >= 0))
+      return { s: 'wait', why: 'دورك الحالي مش شايف أسعار — الموظف ده مستني بيانات' };
+    var db = H.db();
+    for (var i = 0; i < emp.reads.length; i++) {
+      var p = PROBES[emp.reads[i]];
+      if (!p) continue;
+      if (!p.count(db)) return { s: 'wait', why: p.missing };
+    }
+    return { s: 'work', why: '' };
+  }
+
+  var STATE_AR = { work: 'شغال', wait: 'مستني بيانات', idle: 'متوقف' };
+  var PLACE_AR = { desk: 'على مكتبه', meet: 'في الاجتماع', brk: 'في البريك', wc: 'في الحمام' };
+
+  return {
+    ROSTER: ROSTER, PROBES: PROBES, STATE_AR: STATE_AR, PLACE_AR: PLACE_AR,
+    stateOf: stateOf, auditRuns: auditRuns
+  };
+})();
+/* GHONEIM METAL — أرضية «الشركة الافتراضية»: خريطة الدور، مواقع المكاتب، الأثاث، ورسم الشخص.
+   الموديول ده مسؤول عن الرسم بس: مكاتب، قاعة اجتماعات، بريك، حمام، وكوريدور بينهم.
+   كل المقاسات بوحدات أرضية (1000 × ارتفاع الدور) وبتتحوّل لنسب مئوية، فالخريطة بتتكيّف لوحدها.
+   مفيش أي صورة من برة ولا أصل محمي — الأوض HTML/CSS والشخص SVG مرسوم هنا. */
+
+var GM_TEAM_FLOOR = (function () {
+
+  /* خريطتين: واحدة للاب توب (أفقي) وواحدة للموبايل (طولي).
+     cs = معامل حجم الشخص — على الموبايل أكبر شوية عشان يبان وهو بيتحرك. */
+  var MAPS = {
+    wide: {
+      w: 1000, h: 560, cs: 1,
+      zones: {
+        desks: { x: 492, y: 12, w: 496, h: 536, cols: 2, pad: 12, pt: 74 },
+        meet:  { x: 12,  y: 12,  w: 410, h: 242 },
+        brk:   { x: 12,  y: 264, w: 410, h: 140 },
+        wc:    { x: 12,  y: 414, w: 410, h: 134 }
+      },
+      corridor: { x: 422, y: 12, w: 70, h: 536 }
+    },
+    tall: {
+      w: 1000, h: 1300, cs: 1.3,
+      zones: {
+        desks: { x: 12, y: 12,  w: 976, h: 700, cols: 2, pad: 18, pt: 74 },
+        meet:  { x: 12, y: 818, w: 976, h: 200 },
+        brk:   { x: 12, y: 1030, w: 560, h: 258 },
+        wc:    { x: 586, y: 1030, w: 402, h: 258 }
+      },
+      corridor: { x: 12, y: 720, w: 976, h: 90 }
+    }
+  };
+
+  var ZONE_NAMES = { desks: 'المكاتب', meet: 'قاعة الاجتماعات', brk: 'منطقة البريك', wc: 'الحمام' };
+
+  function mapName() {
+    try { return (window.matchMedia && window.matchMedia('(max-width: 767px)').matches) ? 'tall' : 'wide'; }
+    catch (e) { return 'wide'; }
+  }
+  function map(n) { return MAPS[n || mapName()]; }
+
+  /* كراسي غرفة المكاتب: شبكة بتتظبط لوحدها على عدد الموظفين.
+     موظف جديد = كرسي جديد في الشبكة، مفيش أي إحداثيات مكتوبة لحد بعينه. */
+  function deskSlots(m, count) {
+    var z = m.zones.desks, cols = z.cols || 3;
+    var rows = Math.max(1, Math.ceil(count / cols));
+    var pt = z.pt || z.pad;
+    var cw = (z.w - z.pad * 2) / cols, ch = (z.h - pt - z.pad) / rows;
+    var out = [];
+    for (var i = 0; i < count; i++) {
+      var col = i % cols, row = Math.floor(i / cols);
+      var inRow = Math.min(cols, count - row * cols);
+      var shift = (cols - inRow) * cw / 2;          /* آخر سطر ناقص بيتوسّط */
+      out.push({
+        cx: z.x + z.pad + shift + col * cw + cw / 2,
+        cy: z.y + pt + row * ch + ch * 0.58,
+        dw: Math.min(cw * 0.8, 200 * m.cs)
+      });
+    }
+    return out;
+  }
+
+  /* مواقع الوقوف في باقي الأوض — نسب من مساحة الأوضة */
+  function roomSlots(m) {
+    var z = m.zones;
+    function p(k, fx, fy) { var r = z[k]; return { x: r.x + r.w * fx, y: r.y + r.h * fy }; }
+    return {
+      meet: [p('meet', .28, .74), p('meet', .50, .74), p('meet', .72, .74)],
+      brk:  [p('brk', .30, .80), p('brk', .52, .80), p('brk', .72, .80)],
+      wc:   [p('wc', .52, .80)]
+    };
+  }
+
+  /* المشي في الممر: من مكانه للكوريدور، جوه الكوريدور، وبعدين للمكان الجديد.
+     كده الحركة بتبان ماشية في ممر مش طايرة في الهوا. */
+  function route(m, from, to) {
+    var c = m.corridor, pts = [from];
+    if (m.h > m.w) {
+      var cy = c.y + c.h / 2;
+      pts.push({ x: from.x, y: cy });
+      pts.push({ x: to.x, y: cy });
+    } else {
+      var cx = c.x + c.w / 2;
+      pts.push({ x: cx, y: from.y });
+      pts.push({ x: cx, y: to.y });
+    }
+    pts.push(to);
+    return pts.filter(function (p, i) {
+      if (!i) return true;
+      var q = pts[i - 1];
+      return Math.abs(p.x - q.x) > 6 || Math.abs(p.y - q.y) > 6;
+    });
+  }
+
+  function pc(v, total) { return (v / total * 100).toFixed(3) + '%'; }
+
+  /* ---------- الشخص ----------
+     رسم بسيط زي الكونسيبت: راس، جسم، إيدين، رجلين — من غير وش ولا تفاصيل.
+     اللي بيتغيّر لكل موظف: لون القميص. الحركة CSS على مجموعات جوّه الـSVG. */
+  function charSVG(e) {
+    var shirt = e.shirt || '#7dd3fc', skin = e.skin || '#e9c49f', pants = e.pants || '#31415a';
+    return '<svg class="tm-svg" viewBox="0 0 56 84" aria-hidden="true">' +
+      '<ellipse class="c-shadow" cx="28" cy="81.5" rx="11" ry="2.4"/>' +
+      '<g class="c-legs">' +
+        '<rect class="c-leg c-leg-l" x="20" y="56" width="7" height="25" rx="3.5" fill="' + pants + '"/>' +
+        '<rect class="c-leg c-leg-r" x="29" y="56" width="7" height="25" rx="3.5" fill="' + pants + '"/>' +
+      '</g>' +
+      '<rect class="c-body" x="15.5" y="29" width="25" height="34" rx="9" fill="' + shirt + '"/>' +
+      '<g class="c-arm c-arm-l"><rect x="10.5" y="33" width="6.5" height="24" rx="3.2" fill="' + shirt + '"/><circle cx="13.7" cy="58.5" r="3.4" fill="' + skin + '"/></g>' +
+      '<g class="c-arm c-arm-r"><rect x="39" y="33" width="6.5" height="24" rx="3.2" fill="' + shirt + '"/><circle cx="42.3" cy="58.5" r="3.4" fill="' + skin + '"/></g>' +
+      '<circle class="c-head" cx="28" cy="18" r="10.5" fill="' + skin + '"/>' +
+      '</svg>';
+  }
+
+  /* ---------- الأوض ---------- */
+  function roomStyle(m, k) {
+    var z = m.zones[k];
+    return 'left:' + pc(z.x, m.w) + ';top:' + pc(z.y, m.h) + ';width:' + pc(z.w, m.w) + ';height:' + pc(z.h, m.h);
+  }
+  /* المكاتب: مكتب لكل موظف + ساعة حيطة بتوقيت القاهرة */
+  function furnDesks(m, slots) {
+    var z = m.zones.desks, out = '<div class="tm-wallclock" title="توقيت القاهرة"><i class="h"></i><i class="m"></i><b></b></div>';
+    slots.forEach(function (p, i) {
+      var dw = p.dw, cs = m.cs;
+      var left = (p.cx - dw / 2 - z.x) / z.w * 100, top = (p.cy - 30 * cs - z.y) / z.h * 100;
+      var w = dw / z.w * 100;
+      out += '<div class="tm-desk" data-desk="' + i + '" style="left:' + left.toFixed(2) + '%;top:' + top.toFixed(2) + '%;width:' + w.toFixed(2) + '%">' +
+        '<div class="tm-mon"><i class="tm-scr"></i><b class="tm-mst"></b></div>' +
+        '<div class="tm-dtop"></div><div class="tm-dleg"></div></div>';
+    });
+    return out;
+  }
+  function furnMeet() {
+    return '<div class="tm-board"></div>' +
+      '<div class="tm-mtable"><i class="tm-chair c1"></i><i class="tm-chair c2"></i><i class="tm-chair c3"></i>' +
+      '<i class="tm-chair c4"></i><i class="tm-chair c5"></i><i class="tm-chair c6"></i></div>' +
+      '<div class="tm-door dr-meet"></div>';
+  }
+  function furnBreak() {
+    return '<div class="tm-counter"><i class="tm-coffee"></i><i class="tm-steam"></i></div>' +
+      '<div class="tm-sofa"><i></i><i></i><b></b></div>' +
+      '<div class="tm-ctable"></div>';
+  }
+  function furnWC() {
+    return '<div class="tm-sink"><i></i></div><div class="tm-mirror"></div><div class="tm-stall"></div>' +
+      '<div class="tm-door dr-wc"><b class="tm-wcsign">مشغول</b></div>';
+  }
+  function roomHTML(m, k, inner) {
+    return '<div class="tm-room tm-r-' + k + '" data-zone="' + k + '" style="' + roomStyle(m, k) + '">' +
+      '<span class="tm-rlbl">' + ZONE_NAMES[k] + '</span>' + inner + '</div>';
+  }
+  function corridorHTML(m) {
+    var c = m.corridor;
+    return '<div class="tm-corr" style="left:' + pc(c.x, m.w) + ';top:' + pc(c.y, m.h) + ';width:' + pc(c.w, m.w) + ';height:' + pc(c.h, m.h) + '"><i></i></div>';
+  }
+  /* الأرضية كاملة: الأوض + الكوريدور + مكان الشخصيات (بيتحط من موديول الحركة) */
+  function stageHTML(m, count) {
+    var slots = deskSlots(m, count);
+    return '<div class="tm-stage" id="tmStage" data-map="' + (m.h > m.w ? 'tall' : 'wide') + '" style="--cs:' + m.cs + ';aspect-ratio:' + m.w + '/' + m.h + '">' +
+      corridorHTML(m) +
+      roomHTML(m, 'desks', furnDesks(m, slots)) +
+      roomHTML(m, 'meet', furnMeet()) +
+      roomHTML(m, 'brk', furnBreak()) +
+      roomHTML(m, 'wc', furnWC()) +
+      '<div class="tm-chars" id="tmChars"></div>' +
+      '</div>';
+  }
+
+  return {
+    stageHTML: stageHTML, deskSlots: deskSlots,
+    MAPS: MAPS, mapName: mapName, map: map, deskSlots: deskSlots, roomSlots: roomSlots,
+    route: route, pc: pc, charSVG: charSVG, ZONE_NAMES: ZONE_NAMES
+  };
+})();
+/* GHINEIM METAL — حركة الشركة الافتراضية: مين فين، وإمتى يمشي، وإزاي يرجع.
+   الحركة هادية بالقصد: واحد بس بيتحرك في المرة، وفيه وقفة بين كل حركة وحركة.
+   اللي «مستني بيانات» أو «متوقف» بيفضل مكانه — مفيش تمثيل حركة على الفاضي.
+   مع prefers-reduced-motion مفيش أي مشي خالص: الشخصيات ثابتة والحالة بس هي اللي بتتغير. */
+
+var GM_TEAM_MOTION = (function () {
+
+  function reduced() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+  }
+
+  function create(cfg) {
+    var F = GM_TEAM_FLOOR;
+    var stage = cfg.stage, layer = cfg.layer;
+    var roster = cfg.roster;                 /* [{id, ...}] بالترتيب — نفس ترتيب الكراسي */
+    var stateOf = cfg.stateOf;               /* (id) => 'work' | 'wait' | 'idle' */
+    var onChange = cfg.onChange || function () { };
+    var st = {}, els = {}, m = null, k = 1, timer = null, busy = null, cursor = 0;
+    var nextMoveAt = Date.now() + 16000;
+    var queue = [];
+
+    function idx(id) { for (var i = 0; i < roster.length; i++) if (roster[i].id === id) return i; return 0; }
+
+    function coords(id, place) {
+      var i = idx(id);
+      if (place === 'desk') { var s = F.deskSlots(m, roster.length)[i]; return { x: s.cx, y: s.cy }; }
+      var rs = F.roomSlots(m)[place] || F.roomSlots(m).brk;
+      return rs[i % rs.length];
+    }
+
+    function scale() { return stage ? (stage.clientWidth || 1) / m.w : 1; }
+
+    function paint(id) {
+      var el = els[id]; if (!el) return;
+      var s = st[id];
+      el.style.transform = 'translate3d(' + (s.x * k).toFixed(1) + 'px,' + (s.y * k).toFixed(1) + 'px,0)';
+      el.dataset.place = s.place;
+      el.dataset.state = stateOf(id);
+      var dot = el.querySelector('.tm-dot');
+      if (dot) dot.className = 'tm-dot s-' + stateOf(id);
+      var wc = stage.querySelector('.tm-r-wc');
+      if (wc) wc.classList.toggle('busy', !!Object.keys(st).some(function (q) { return st[q].place === 'wc'; }));
+      var mt = stage.querySelector('.tm-r-meet');
+      if (mt) mt.classList.toggle('has-people', !!Object.keys(st).some(function (q) { return st[q].place === 'meet'; }));
+      onChange(id, s.place);
+    }
+
+    /* خطوة مشي: بنمشي نقطة نقطة في الممر، وكل نقطة ليها مدة على قد مسافتها */
+    function walk(id, place, dwellMs, after) {
+      if (busy || !els[id]) return false;
+      busy = id;
+      var s = st[id];
+      var to = coords(id, place);
+      var pts = reduced() ? [to] : F.route(m, { x: s.x, y: s.y }, to);
+      var el = els[id];
+      el.classList.add('walking');
+      var i = 1;
+      function step() {
+        if (i >= pts.length) {
+          s.place = place; s.until = Date.now() + (dwellMs || 0);
+          el.classList.remove('walking');
+          busy = null; paint(id);
+          nextMoveAt = Date.now() + 15000 + Math.random() * 12000;
+          if (after) after();
+          return;
+        }
+        var p = pts[i], dist = Math.sqrt(Math.pow(p.x - s.x, 2) + Math.pow(p.y - s.y, 2));
+        var dur = reduced() ? 0 : Math.max(450, Math.min(2600, dist / 105 * 1000));
+        el.style.transitionDuration = dur + 'ms';
+        s.x = p.x; s.y = p.y;
+        el.style.transform = 'translate3d(' + (s.x * k).toFixed(1) + 'px,' + (s.y * k).toFixed(1) + 'px,0)';
+        i++;
+        setTimeout(step, dur + 60);
+      }
+      step();
+      return true;
+    }
+
+    function back(id) { walk(id, 'desk', 0); }
+
+    function pick() {
+      /* واحد بس في المرة، وبنلف على الموظفين بالترتيب — مش نفس الشخص كل مرة */
+      var live = roster.filter(function (e) { return stateOf(e.id) === 'work'; });
+      if (!live.length) return null;
+      for (var n = 0; n < roster.length; n++) {
+        var e = roster[(cursor + n) % roster.length];
+        if (stateOf(e.id) !== 'work') continue;
+        if (st[e.id].place !== 'desk') continue;
+        cursor = (cursor + n + 1) % roster.length;
+        return e.id;
+      }
+      return null;
+    }
+
+    /* الحالة بتيجي من الدفتر، فبتتحدّث لوحدها: أول فحص حسابات بيقلب «مستني بيانات» لـ«شغال» */
+    function refreshStates() {
+      var ch = false;
+      roster.forEach(function (e) {
+        var el = els[e.id]; if (!el) return;
+        var s = stateOf(e.id);
+        if (el.dataset.state !== s) {
+          el.dataset.state = s;
+          var d = el.querySelector('.tm-dot');
+          if (d) d.className = 'tm-dot s-' + s;
+          ch = true;
+        }
+      });
+      if (ch && cfg.onStates) cfg.onStates();
+    }
+
+    function tick() {
+      if (!stage || !stage.isConnected) { stop(); return; }
+      refreshStates();
+      if (busy) return;
+      var now = Date.now();
+      /* 1) أي حد برة وقته خلص يرجع لمكتبه */
+      for (var i = 0; i < roster.length; i++) {
+        var id = roster[i].id;
+        if (st[id].place !== 'desk' && st[id].until && now > st[id].until) { back(id); return; }
+      }
+      /* 2) اجتماع مستني */
+      if (queue.length && now > nextMoveAt) {
+        var q = queue.shift();
+        if (st[q].place === 'desk' && stateOf(q) === 'work') { walk(q, 'meet', 20000); return; }
+      }
+      /* 3) حركة عادية: بريك أغلب الوقت، وساعات اجتماع، ونادرًا حمام */
+      if (now < nextMoveAt) return;
+      var who = pick(); if (!who) return;
+      var r = Math.random();
+      var dest = r < 0.68 ? 'brk' : (r < 0.9 ? 'meet' : 'wc');
+      var dwell = dest === 'brk' ? 9000 + Math.random() * 6000 : (dest === 'meet' ? 12000 + Math.random() * 8000 : 5000 + Math.random() * 2500);
+      walk(who, dest, dwell);
+    }
+
+    function stop() { if (timer) { clearInterval(timer); timer = null; } }
+
+    function layout(snap) {
+      m = F.map();
+      k = scale();
+      if (!stage) return;
+      stage.style.setProperty('--k', k.toFixed(4));
+      Object.keys(st).forEach(function (id) {
+        var c = coords(id, st[id].place);
+        if (snap) { st[id].x = c.x; st[id].y = c.y; }
+        if (els[id]) {
+          if (snap) { els[id].style.transitionDuration = '0ms'; }
+          paint(id);
+        }
+      });
+    }
+
+    function init() {
+      m = F.map(); k = scale();
+      st = {};
+      layer.innerHTML = '';
+      roster.forEach(function (e, i) {
+        var s = F.deskSlots(m, roster.length)[i];
+        st[e.id] = { place: 'desk', x: s.cx, y: s.cy, until: 0 };
+        var d = document.createElement('button');
+        d.className = 'tm-char';
+        d.type = 'button';
+        d.dataset.emp = e.id;
+        d.setAttribute('aria-label', e.name + ' — ' + e.title);
+        d.innerHTML = '<div class="tm-cin">' + F.charSVG(e) + '</div>' +
+          '<div class="tm-tag"><i class="tm-dot s-' + stateOf(e.id) + '"></i><b>' + cfg.esc(e.name) + '</b><span>' + cfg.esc(e.title || '') + '</span></div>';
+        d.style.transitionDuration = '0ms';
+        layer.appendChild(d);
+        els[e.id] = d;
+        paint(e.id);
+      });
+      stage.style.setProperty('--k', k.toFixed(4));
+      nextMoveAt = Date.now() + 16000;
+      stop();
+      timer = setInterval(tick, 1100);
+      window.addEventListener('resize', function () { layout(false); });
+      try {
+        window.matchMedia('(max-width: 767px)').addEventListener('change', function () { rebuild(); });
+      } catch (e) { }
+    }
+
+    /* تغيير المقاس بين موبايل ولب: الخريطة بتتغيّر، فبنعيد بناء الأوض ونثبّت الناس في أماكنها */
+    function rebuild() {
+      var host = cfg.host();
+      if (host) host.innerHTML = cfg.shell();
+      stage = cfg.stage();
+      layer = cfg.layer();
+      if (stage) { init(); cfg.after(); }
+    }
+
+    return {
+      init: init, layout: layout, stop: stop, placeOf: function (id) { return (st[id] || {}).place || 'desk'; },
+      sendTo: function (id, place, dwell) {
+        if (!st[id] || st[id].place === place) return false;
+        return walk(id, place, dwell == null ? 14000 : dwell);
+      },
+      callMeeting: function () {
+        var live = roster.filter(function (e) { return stateOf(e.id) === 'work' && st[e.id].place === 'desk'; }).slice(0, 2);
+        live.forEach(function (e) { queue.push(e.id); });
+        nextMoveAt = Date.now() + 800;
+        return live.length;
+      },
+      walking: function () { return busy; }
+    };
+  }
+
+  return { create: create, reduced: reduced };
+})();
+/* GHONEIM METAL — شاشة «التيم»: الهيدر، الدور، لوحة الموظف، والمؤشر الصغير اللي في كل شاشة.
+   الرسم في team-floor.js، والحركة في team-motion.js، والقايمة والحالة في team.js. */
+
+var GM_TEAM_SCREEN = (function () {
+
+  /* عقارب ساعة الحيطة: بنحسب الساعة والدقيقة بتوقيت القاهرة، مش بتوقيت الجهاز */
+  function cairoHM() {
+    try {
+      var parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+      var o = {};
+      parts.forEach(function (p) { o[p.type] = p.value; });
+      return { h: Number(o.hour) % 24, m: Number(o.minute) };
+    } catch (e) { var d = new Date(); return { h: d.getHours(), m: d.getMinutes() }; }
+  }
+  function setHands() {
+    var el = document.querySelector('.tm-wallclock');
+    if (!el) return;
+    var t = cairoHM();
+    var hh = el.querySelector('.h'), mm = el.querySelector('.m');
+    if (hh) hh.style.transform = 'rotate(' + ((t.h % 12) * 30 + t.m * 0.5) + 'deg)';
+    if (mm) mm.style.transform = 'rotate(' + (t.m * 6) + 'deg)';
+  }
+
+  function cairoTime() {
+    try {
+      return new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', hour: 'numeric', minute: '2-digit' }).format(new Date());
+    } catch (e) { return ''; }
+  }
+
+  function create(H) {
+    var T = GM_TEAM, F = GM_TEAM_FLOOR;
+    var engine = null, tickT = null, clockT = null;
+
+    function roster() { return T.ROSTER; }
+    function states() {
+      var o = {};
+      roster().forEach(function (e) { o[e.id] = T.stateOf(e, H); });
+      return o;
+    }
+    function counts() {
+      var st = states(), c = { work: 0, wait: 0, idle: 0 };
+      roster().forEach(function (e) { c[st[e.id].s]++; });
+      return c;
+    }
+
+    function shell() {
+      var m = F.map();
+      return F.stageHTML(m, roster().length);
+    }
+
+    function chipsHTML() {
+      var c = counts();
+      return ['work', 'wait', 'idle'].map(function (k) {
+        return '<span class="tm-chip s-' + k + '"><i class="tm-dot s-' + k + '"></i>' + T.STATE_AR[k] + ' <b>' + c[k] + '</b></span>';
+      }).join('');
+    }
+
+    /* ---------- الشاشة ---------- */
+    function screen() {
+      var st = states(), c = counts();
+      var chips = chipsHTML();
+      return '<div class="page-head tm-page"><div><h1>التيم</h1>' +
+        '<p class="muted">الشركة الافتراضية — كل موظف على مكتبه، وشغله من دفاتر البرنامج نفسه</p></div>' +
+        '<div class="qa"><button class="btn primary" data-team-meet>اجتماع سريع</button></div></div>' +
+        '<div class="tm-head">' +
+          '<div class="tm-hl"><span class="tm-eye">الشركة الافتراضية</span><b>' + roster().length + ' موظف</b></div>' +
+          '<div class="tm-clock"><span>بتوقيت القاهرة</span><b id="tmClock">' + cairoTime() + '</b></div>' +
+          '<div class="tm-chips">' + chips + '</div>' +
+        '</div>' +
+        '<div class="tm-card"><div class="tm-host" id="tmHost">' + shell() + '</div>' +
+        '<div class="tm-legend">' +
+          '<span><i class="tm-dot s-work"></i>شغال</span><span><i class="tm-dot s-wait"></i>مستني بيانات</span><span><i class="tm-dot s-idle"></i>متوقف</span>' +
+          '<span class="tm-hint">دوس على أي موظف تشوف شغله</span>' +
+        '</div></div>' +
+        '<p class="muted tm-note">الموظف اللي مالوش بيانات في البرنامج بيقف «مستني بيانات» — مفيش أرقام ولا تقارير متألّفة.</p>';
+    }
+
+    /* ---------- لوحة الموظف ---------- */
+    function panel(id) {
+      var e = roster().filter(function (x) { return x.id === id; })[0];
+      if (!e) return;
+      var s = T.stateOf(e, H);
+      var place = engine ? engine.placeOf(id) : 'desk';
+      var rep = e.report ? e.report() : null;
+      var needs = e.needs ? e.needs(H.db(), H) : [];
+      var li = function (arr) { return '<ul class="tm-ul">' + arr.map(function (x) { return '<li>' + H.esc(x) + '</li>'; }).join('') + '</ul>'; };
+      var body =
+        '<div class="tm-panel">' +
+        '<div class="tm-p-h">' +
+          '<div class="tm-p-av">' + F.charSVG(e) + '</div>' +
+          '<div><b class="tm-p-n">' + H.esc(e.name) + '</b>' +
+          '<span class="tm-p-t">' + H.esc(e.title) + '</span>' +
+          '<span class="tm-pill s-' + s.s + '"><i class="tm-dot s-' + s.s + '"></i>' + T.STATE_AR[s.s] + '</span></div>' +
+        '</div>' +
+        '<p class="tm-p-line"><b>فين دلوقتي:</b> ' + T.PLACE_AR[place] + '</p>' +
+        (s.why ? '<p class="tm-p-line tm-why">' + H.esc(s.why) + '</p>' : '') +
+        '<div class="tm-p-sec"><b>مسؤول عن</b>' + li(e.duties) + '</div>' +
+        '<div class="tm-p-sec"><b>بيراجع كل ليلة</b>' + li(e.nightly) + '</div>' +
+        '<div class="tm-p-sec"><b>آخر تقرير</b>' +
+          (rep ? '<p class="tm-rep">' + H.esc(rep.text) + '<span>' + H.fmtDate(rep.at) + '</span></p>'
+               : '<p class="tm-none">لسه مفيش تقرير</p>') + '</div>' +
+        '<div class="tm-p-sec"><b>محتاج منك</b>' +
+          (needs.length ? li(needs) : '<p class="tm-none">مفيش حاجة ناقصة دلوقتي</p>') + '</div>' +
+        '</div>';
+      H.openModal(e.name, body, '<button class="btn" data-close>تمام</button>');
+    }
+
+    /* ---------- التركيب بعد الرسم ---------- */
+    function mount() {
+      var stage = document.getElementById('tmStage'), layer = document.getElementById('tmChars');
+      if (!stage || !layer) return;
+      if (engine) engine.stop();
+      engine = GM_TEAM_MOTION.create({
+        stage: stage, layer: layer, roster: roster(),
+        stateOf: function (id) { var e = roster().filter(function (x) { return x.id === id; })[0]; return e ? T.stateOf(e, H).s : 'work'; },
+        placeLabel: function (p) { return T.PLACE_AR[p] || ''; },
+        esc: H.esc,
+        host: function () { return document.getElementById('tmHost'); },
+        shell: shell,
+        after: function () { },
+        onChange: function () { },
+        onStates: function () {
+          var box = document.querySelector('.tm-chips');
+          if (box) box.innerHTML = chipsHTML();
+        }
+      });
+      engine.init();
+      setHands();
+      if (clockT) clearInterval(clockT);
+      clockT = setInterval(function () {
+        var el = document.getElementById('tmClock');
+        if (el) { el.textContent = cairoTime(); setHands(); } else { clearInterval(clockT); clockT = null; }
+      }, 15000);
+    }
+
+    /* ---------- المؤشر الصغير اللي في كل شاشة ---------- */
+    function pill() {
+      var el = document.getElementById('tmPill');
+      var here = (location.hash || '#/') === '#/team';
+      var ok = H.allowed('#/team');
+      if (!ok || here) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
+      var c = counts();
+      if (!el) {
+        el = document.createElement('button');
+        el.id = 'tmPill'; el.type = 'button'; el.className = 'tm-pillbtn';
+        el.setAttribute('data-go', '#/team');
+        document.body.appendChild(el);
+      }
+      el.innerHTML = '<i class="tm-dot s-work"></i><b>التيم</b><span>' + c.work + ' شغال</span>' +
+        (c.wait ? '<em>' + c.wait + ' مستني</em>' : '') +
+        '<i class="tm-arrow">›</i>';
+      el.title = 'الشركة الافتراضية — افتح التيم';
+    }
+
+    function stop() { if (engine) engine.stop(); if (clockT) { clearInterval(clockT); clockT = null; } }
+
+    return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, counts: counts, cairoTime: cairoTime,
+      callMeeting: function () { return engine ? engine.callMeeting() : 0; },
+      sendTo: function (id, place, dwell) { return engine ? engine.sendTo(id, place, dwell) : false; } };
+  }
+
+  return { create: create };
+})();
 /* GHONEIM METAL — UI layer */
 var GM_XLSX = (function () {
   var CRC = (function () {
@@ -12777,7 +13605,7 @@ var GM_XLSX = (function () {
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/companies','#/group','#/otherstock','#/crossco'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/team','#/companies','#/group','#/otherstock','#/crossco'];
   var ROLES_KEY = 'gm_roles';
   var PARTNER_VIEW_ONLY = ['#/partners', '#/customers', '#/suppliers'];
   /* شاشات إدارة النظام: للمالك بس. المحاسب بيدخل كل شاشات الشغل ما عداها. */
@@ -13098,7 +13926,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/team': 'التيم', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -13880,6 +14708,25 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>ملاحظة</h3></div><div style="padding:4px 16px 14px"><p class="muted">دوس «افتح» جنب أي شركة تفتحها على طول. اللي بتفتحه هو اللي بيتسجل عليه أي حركة، واسمه هو اللي بيطلع في كل شاشة وكل طباعة. الأرقام هنا بتتحسب من دفاتر الشركات وقت فتح الشاشة، مش من صورة قديمة.</p></div></div>';
   };
 
+  /* ---------- التيم: الشركة الافتراضية ----------
+     الموديولات: team.js (القايمة والحالة) + team-floor.js (الرسم) + team-motion.js (الحركة) + team-screen.js (الشاشة). */
+  var TEAM = GM_TEAM_SCREEN.create({
+    db: function () { return db; },
+    esc: esc,
+    hidePrices: hidePrices,
+    openModal: openModal,
+    allowed: allowed,
+    GM: GM,
+    fmtDate: function (d) {
+      try {
+        var hh = d.getHours(), mm = d.getMinutes();
+        return dmy(d.toISOString().slice(0, 10)) + ' — ' + ((hh % 12) || 12) + ':' + (mm < 10 ? '0' : '') + mm + (hh < 12 ? ' ص' : ' م');
+      } catch (e) { return ''; }
+    }
+  });
+  R.team = function () { return TEAM.screen(); };
+  window.GM_TEAM_API = TEAM;   /* مقبض للتجربة والفحص — مابيغيّرش أي بيانات */
+
   /* ---------- router ---------- */
   function route() {
     var h = canonRoute(location.hash || '#/');
@@ -13892,7 +14739,7 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/auditcheck': R.auditCheck, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/ownerAcc': R.ownerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
+      '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/ownerAcc': R.ownerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/team': R.team, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -13900,7 +14747,7 @@ var GM_XLSX = (function () {
   function routeTitle(h) { return h; }
 
   var NAV = [
-    { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/alerts', t: 'التنبيهات' }, { h: '#/modules', t: 'الموديولات' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }, { h: '#/dayreport', t: 'تقرير آخر اليوم' }] },
+    { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/team', t: 'التيم' }, { h: '#/alerts', t: 'التنبيهات' }, { h: '#/modules', t: 'الموديولات' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }, { h: '#/dayreport', t: 'تقرير آخر اليوم' }] },
     { g: 'المبيعات', items: [{ h: '#/sales', t: 'أوامر البيع' }, { h: '#/quotations', t: 'عروض الأسعار' }, { h: '#/deliveries', t: 'التسليمات' }, { h: '#/invoices', t: 'الفواتير' }, { h: '#/returns', t: 'المرتجعات' }] },
     { g: 'المشتريات', items: [{ h: '#/purchases', t: 'أوامر الشراء' }, { h: '#/grn', t: 'إذن استلام البضاعة' }] },
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/otherstock', t: 'مخزون عند الغير' }, { h: '#/crossco', t: 'نقل بين الشركات' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
@@ -14121,6 +14968,8 @@ var GM_XLSX = (function () {
     trimActions(lvl(hh));
     markNegatives($('#view'));
     motionPolish($('#view'));
+    /* التيم: المؤشر الصغير في كل شاشة، والحركة بتشتغل بس وهو مفتوح */
+    try { TEAM.pill(); if (canonRoute(hh) === '#/team') TEAM.mount(); else TEAM.stop(); } catch (eTm) { }
     var h = location.hash;
     var titles = { '#/dayreport': 'تقرير آخر اليوم', '#/items': 'المنتجات', '#/consumables': 'المستهلكات', '#/customers': 'العملاء', '#/suppliers': 'الموردون والمسبكات',
       '#/grn': 'إذن استلام البضاعة', '#/deliveries': 'التسليمات', '#/movements': 'الأرصدة والحركات', '#/warehouses': 'المخازن',
@@ -14129,7 +14978,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
+      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/team': 'التيم', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
       '#/ghoneimShare': 'قسمة غنيم', '#/partnerAcc': 'حساب الشراكة', '#/settings': 'الإعدادات' };
     /* الهيدر بياخد عنوان الصفحة نفسه — أي مسار جديد يبان باسمه، مش «لوحة التحكم» */
     var h1el = $('#view').querySelector('h1');
@@ -14139,6 +14988,17 @@ var GM_XLSX = (function () {
   }
 
   /* ---------- events ---------- */
+  /* التيم: دوس على أي موظف تفتح لوحته، وزرار الاجتماع بيجمع اتنين من اللي شغالين */
+  document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest ? e.target.closest('.tm-char') : null;
+    if (el && el.dataset.emp) { e.preventDefault(); try { TEAM.panel(el.dataset.emp); } catch (e1) { } return; }
+    var mt = e.target && e.target.closest ? e.target.closest('[data-team-meet]') : null;
+    if (mt) {
+      var n = 0; try { n = TEAM.callMeeting(); } catch (e2) { n = 0; }
+      toast(n ? ('بنستدعي ' + n + ' للاجتماع') : 'مفيش حد شغال يقدر يسيب مكتبه دلوقتي');
+      return;
+    }
+  });
   document.addEventListener('click', function (e) {
     var t = e.target.closest('[data-go],[data-act],[data-recv],[data-dlv],[data-inv],[data-rev],[data-view],[data-collect],[data-edit-item],[data-edit-partner],[data-st-count],[data-st-rev],[data-finish],[data-print],[data-conv],[data-edit-doc],[data-del-doc],[data-start-pr],[data-del-stage],[data-del-asset],[data-wh-del],[data-partner-del],[data-opening],[data-ledger],[data-save-role],[data-del-role],[data-co-open],[data-co-rename],[data-lvlall],[data-edit-user],[data-del-user],[data-user-perm],[data-roleopen],[data-prmat],[data-qedit],[data-qsend],[data-qaccept],[data-qreject],[data-qcancel],[data-qconv],[data-qdel],[data-trace],[data-stuck-retry],[data-stuck-retry-all]');
     if (!t) return;

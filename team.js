@@ -1,0 +1,139 @@
+/* GHONEIM METAL — موديول «التيم»: الشركة الافتراضية.
+   الموظفين بيتعرّفوا من قايمة واحدة تحت (ROSTER) — تعيين موظف جديد = سطر جديد هنا،
+   وبعد كده هو بياخد مكتب لوحده وبيتحرك زي الباقي، من غير أي كود زيادة.
+
+   قواعد ثابتة في الموديول ده:
+   - مفيش رقم ولا تقرير ولا نشاط متألّف. كل حالة بتيجي من دفاتر البرنامج نفسه:
+     مفيش مستندات في شغله = «مستني بيانات»، مش «شغال».
+   - «آخر تقرير» بيتعرض بس لو فيه تقرير متسجل فعلاً (فحص الحسابات). غير كده «لسه مفيش تقرير».
+   - الموظف اللي دوره ممنوع يشوف الأسعار بيقول «مستني بيانات» بصراحة بدل ما يدّعي إنه شغال. */
+
+var GM_TEAM = (function () {
+
+  /* ================== القايمة الوحيدة ==================
+     عشان تعيّن موظف جديد: ضيف عنصر هنا. الحقول:
+       id       معرّف ثابت (إنجليزي، من غير مسافات)
+       name     الاسم اللي بيتكتب تحت الشخص
+       title    المسمى الوظيفي بالعربي
+       shirt/hair/hairStyle/glasses   شكل الشخص (اختياري — فيه افتراضي)
+       duties   مسؤول عن إيه (سطور)
+       nightly  بيراجع إيه كل ليلة (سطور)
+       reads    مفاتيح البيانات اللي بيشتغل عليها من PROBES — لو كلها فاضية يبقى «مستني بيانات»
+       needs    (اختياري) دالة بترجّع اللي ناقص من الكابتن، من بيانات حقيقية
+       report   (اختياري) دالة بترجّع {at, text} لتقرير متسجل فعلاً، أو null
+       off      (اختياري) true = متوقف
+     ==================================================== */
+
+  var PROBES = {
+    money:    { label: 'الحركات المالية', count: function (db) { return (db.docs || []).filter(function (d) { return ['receipt', 'payment', 'expense', 'acctransfer'].indexOf(d.kind) >= 0; }).length; }, missing: 'مفيش أي حركة مالية مسجلة' },
+    invoices: { label: 'الفواتير', count: function (db) { return (db.docs || []).filter(function (d) { return d.kind === 'invoice'; }).length; }, missing: 'مفيش فاتورة واحدة مسجلة' },
+    items:    { label: 'الأصناف', count: function (db) { return (db.items || []).length; }, missing: 'مفيش أصناف على النظام' },
+    partners: { label: 'العملاء والموردين', count: function (db) { return (db.partners || []).length; }, missing: 'مفيش عملاء ولا موردين مسجلين' },
+    stock:    { label: 'حركات المخزون', count: function (db) { return (db.moves || []).length; }, missing: 'مفيش حركة مخزون واحدة' },
+    labor:    { label: 'أوامر التشغيل', count: function (db) { return (db.docs || []).filter(function (d) { return d.kind === 'production' && (d.stages || []).some(function (s) { return s.worker && Number(s.pieces) > 0; }); }).length; }, missing: 'مفيش أمر تشغيل عليه عمالة مسجلة' },
+    audit:    { label: 'فحص الحسابات', count: function () { return auditRuns().length; }, missing: 'مفيش فحص حسابات اتسجل لسه' }
+  };
+
+  function auditRuns() {
+    try { var l = JSON.parse(localStorage.getItem('gm_audit_runs') || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+  }
+
+  var ROSTER = [
+    {
+      id: 'finance', name: 'سيد', title: 'المدير المالي', shirt: '#7dd3fc',
+      duties: ['الخزنة والبنوك: كل قرش داخل وخارج', 'التحصيل من العملاء والدفع للموردين', 'مراجعة الأرصدة قبل أي قرار'],
+      nightly: ['يطابق رصيد كل حساب مع حركاته', 'يتأكد إن كل حركة مالية ليها مصدر'],
+      reads: ['money'],
+      needs: function (db) {
+        var out = [];
+        var noSrc = (db.docs || []).filter(function (d) { return ['receipt', 'payment', 'income', 'acctransfer'].indexOf(d.kind) >= 0 && !d.reversed; }).length;
+        if (noSrc) out.push(noSrc + ' حركة مالية مسجلة — محتاج يتأكد إن كل واحدة ليها مستند');
+        if (!(db.accounts || []).length) out.push('محتاج خزنة أو حساب بنكي واحد على الأقل');
+        return out;
+      }
+    },
+    {
+      id: 'acc', name: 'منى', title: 'مدير الحسابات', shirt: '#c4b5fd',
+      duties: ['أوامر البيع والشراء والفواتير', 'أسعار الأصناف على العملاء', 'قفل الشهر ومراجعة الأرباح'],
+      nightly: ['يتأكد إن كل صنف له سعر بيع', 'يراجع الفواتير اللي من غير سعر'],
+      reads: ['items', 'invoices'],
+      needs: function (db) {
+        var out = [];
+        var noPrice = (db.items || []).filter(function (i) { return !(Number(i.price) > 0); }).length;
+        if (noPrice) out.push(noPrice + ' صنف من غير سعر بيع');
+        if (!(db.partners || []).filter(function (p) { return p.kind === 'customer'; }).length) out.push('محتاج عميل واحد على الأقل عشان تبدأ البيع');
+        return out;
+      }
+    },
+    {
+      id: 'wh', name: 'عم صابر', title: 'مدير المخزن', shirt: '#86efac',
+      duties: ['الاستلام والصرف والتحويل بين المخازن', 'الجرد والتالف', 'حد التنبيه لكل صنف'],
+      nightly: ['يعدّ الأرصدة الفعلية على الحركات', 'يبلّغ عن أي صنف تحت حد التنبيه'],
+      reads: ['items', 'stock'],
+      needs: function (db) {
+        var out = [];
+        var noMin = (db.items || []).filter(function (i) { return !(Number(i.min) > 0); }).length;
+        if (noMin) out.push(noMin + ' صنف من غير حد تنبيه');
+        if (!(db.whs || []).length) out.push('محتاج مخزن مسجل');
+        return out;
+      }
+    },
+    {
+      id: 'hr', name: 'هند', title: 'مدير الموارد البشرية', shirt: '#fbbf24',
+      duties: ['العمالة وأجور القطعة', 'المراحل وخطوط الإنتاج', 'حضور الشغل اليومي'],
+      nightly: ['يجمع قطع كل عامل في اليوم', 'يتأكد إن كل مرحلة لها سعر قطعة'],
+      reads: ['labor'],
+      needs: function (db) {
+        var out = [];
+        var noRate = (db.stages || []).filter(function (s) { return !(Number(s.rate) > 0); }).length;
+        if (noRate) out.push(noRate + ' مرحلة من غير سعر قطعة');
+        if (!(db.docs || []).some(function (d) { return d.kind === 'production'; })) out.push('محتاج أمر تشغيل واحد عشان يبدأ يحسب الأجور');
+        return out;
+      }
+    },
+    {
+      id: 'qc', name: 'مكتب الجودة', title: 'مكتب الجودة الليلي', shirt: '#f9a8d4',
+      duties: ['فحص كل أرقام الدفتر كل ليلة', 'يطلع أي فرق بالرقم والمستند', 'يبلّغ الكابتن قبل ما الفرق يكبر'],
+      nightly: ['ثوابت المخزون = سطور المستندات', 'أرصدة العملاء والموردين = مستنداتهم', 'مفيش مستند من غير حركة'],
+      reads: ['audit'],
+      needs: function () {
+        var r = auditRuns()[0];
+        if (r && r.failed > 0) return ['فيه ' + r.failed + ' فرق في آخر فحص — محتاج يتراجع'];
+        return [];
+      },
+      report: function () {
+        var r = auditRuns()[0];
+        if (!r || !r.at) return null;
+        var d = new Date(r.at);
+        return {
+          at: d,
+          text: r.failed > 0
+            ? ('آخر فحص: ' + r.failed + ' فرق محتاج مراجعة (' + r.checks.length + ' بند اتفحص)')
+            : ('آخر فحص: كل الـ' + r.checks.length + ' بند سليمين')
+        };
+      }
+    }
+  ];
+
+  /* ---------- الحالة: من بيانات البرنامج بس ---------- */
+  function stateOf(emp, H) {
+    if (emp.off) return { s: 'idle', why: 'متوقف بأمر من الكابتن' };
+    if (H.hidePrices() && (emp.reads.indexOf('items') >= 0 || emp.reads.indexOf('invoices') >= 0 || emp.reads.indexOf('money') >= 0))
+      return { s: 'wait', why: 'دورك الحالي مش شايف أسعار — الموظف ده مستني بيانات' };
+    var db = H.db();
+    for (var i = 0; i < emp.reads.length; i++) {
+      var p = PROBES[emp.reads[i]];
+      if (!p) continue;
+      if (!p.count(db)) return { s: 'wait', why: p.missing };
+    }
+    return { s: 'work', why: '' };
+  }
+
+  var STATE_AR = { work: 'شغال', wait: 'مستني بيانات', idle: 'متوقف' };
+  var PLACE_AR = { desk: 'على مكتبه', meet: 'في الاجتماع', brk: 'في البريك', wc: 'في الحمام' };
+
+  return {
+    ROSTER: ROSTER, PROBES: PROBES, STATE_AR: STATE_AR, PLACE_AR: PLACE_AR,
+    stateOf: stateOf, auditRuns: auditRuns
+  };
+})();
