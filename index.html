@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='7027ef0';</script>
+<script>window.GM_BUILD='d79c09c';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -8520,13 +8520,21 @@ var GM_TEAM_3D = (function () {
         scr.position.set(0, 1.02, -.27); g2.add(scr);
         var st = box(.12, .17, .12, 0x2a3442); st.position.set(0, .86, -.3); g2.add(st);
         var kb = box(.7, .04, .22, 0xdfe6ee); kb.position.set(0, .84, .18); g2.add(kb);
+        var chS = box(.58, .07, .55, 0x5d6b7e); chS.position.set(0, .45, 1.12); g2.add(chS);
+        var chB = box(.58, .5, .07, 0x5d6b7e); chB.position.set(0, .72, 1.4); g2.add(chB);
+        var chP = box(.07, .42, .07, 0x9aa4b2); chP.position.set(0, .21, 1.12); g2.add(chP);
         var front = box(2.14, .5, .06, 0xcfc6b6); front.position.set(0, .55, -.5); g2.add(front);
         g2.position.set(p.x, 0, p.z); scene.add(g2);
       });
 
       /* قاعة اجتماعات: زجاج + طربيزة + كراسي */
-      var mw = box(5.2, 2.6, .08, W.glass, { transparent: true, opacity: .3 }); mw.position.set(-5, 1.3, -3.2); scene.add(mw);
-      var mw2 = box(.08, 2.6, 2.2, W.glass, { transparent: true, opacity: .3 }); mw2.position.set(-2.4, 1.3, -4.3); scene.add(mw2);
+      var mw = box(5.2, 2.6, .06, W.glass, { transparent: true, opacity: .22 }); mw.position.set(-5, 1.3, -3.2); scene.add(mw);
+      var mw2 = box(.06, 2.6, 2.2, W.glass, { transparent: true, opacity: .22 }); mw2.position.set(-2.4, 1.3, -4.3); scene.add(mw2);
+      var mf1 = box(5.3, .1, .1, 0xffffff); mf1.position.set(-5, 2.62, -3.2); scene.add(mf1);
+      var mf2 = box(.1, 2.7, .1, 0xffffff); mf2.position.set(-7.6, 1.3, -3.2); scene.add(mf2);
+      var mf3 = box(.1, 2.7, .1, 0xffffff); mf3.position.set(-2.4, 1.3, -3.2); scene.add(mf3);
+      var mf4 = box(.1, .1, 2.2, 0xffffff); mf4.position.set(-2.4, 2.62, -4.3); scene.add(mf4);
+      var mdoor = box(.9, 2.2, .06, 0xdff0fb, { transparent: true, opacity: .35 }); mdoor.position.set(-3.6, 1.1, -3.18); scene.add(mdoor);
       var mt = box(3.4, .12, 1.5, W.deskTop); mt.position.set(-5, .76, -4.9); scene.add(mt);
       var mleg = box(.3, .76, .3, W.metal); mleg.position.set(-5, .38, -4.9); scene.add(mleg);
 
@@ -8664,8 +8672,8 @@ var GM_TEAM_3D = (function () {
       var presets = {
         all: [{ p: [5.6, 5.5, 8.0], t: [0, .9, -1.4] }],
         desks: [{ p: [4.2, 4.6, 6.2], t: [0, .9, -1.0] }],
-        meet: [{ p: [-.2, 4.0, 2.2], t: [-5, .9, -4.6] }],
-        brk: [{ p: [4.6, 3.8, 1.6], t: [6.2, .9, -4.2] }],
+        meet: [{ p: [-2.2, 3.4, 1.4], t: [-5.2, .8, -4.6] }],
+        brk: [{ p: [4.4, 3.2, 1.2], t: [6.2, .8, -4.4] }],
         wc: [{ p: [4.6, 3.8, 7.6], t: [7.4, 1.0, 3.0] }]
       };
       var q = (presets[z] || presets.all)[0];
