@@ -25,6 +25,13 @@ function near(a, b, what) {
   if (Math.abs(Number(a) - Number(b)) > 0.005) throw new Error((what || 'مش متساوي') + ': ' + a + ' ≠ ' + b);
 }
 function snap(b) { return JSON.stringify(b); }
+/* التواريخ بتتحسب من النهارده — عشان مفيش اختبار يموت لما التاريخ الحقيقي يعدّي */
+function dstr(off) {
+  var t = new Date(); t.setDate(t.getDate() + (off || 0));
+  var m = t.getMonth() + 1, dd = t.getDate();
+  return t.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (dd < 10 ? '0' + dd : dd);
+}
+var MK_DATE = dstr(-5);   /* عرض اتعمل قبل ٥ أيام — لسه في الصلاحية */
 
 function baseBook() {
   var b = Q.emptyBook('2026-12-01');
@@ -36,7 +43,7 @@ function baseBook() {
   return b;
 }
 function mk(book, over) {
-  var d = { partnerId: 'p2', date: '2026-12-05', validDays: 15, lines: [{ itemId: 'i1', qty: 10, price: 100 }] };
+  var d = { partnerId: 'p2', date: MK_DATE, validDays: 15, lines: [{ itemId: 'i1', qty: 10, price: 100 }] };
   for (var k in (over || {})) d[k] = over[k];
   return ok(Q.createQuote(book, d));
 }
@@ -68,7 +75,7 @@ test('الترقيم بيكمل والصلاحية بتتحسب من تاريخ 
   var b = mk(baseBook()).book;
   var r2 = mk(b);
   eq(r2.ok.no, 'QT-00002', 'الترقيم بيكمل');
-  eq(r2.ok.expiryDate, '2026-12-20', 'تاريخ انتهاء الصلاحية = التاريخ + 15 يوم');
+  eq(r2.ok.expiryDate, Q.addDays(MK_DATE, 15), 'تاريخ انتهاء الصلاحية = التاريخ + 15 يوم');
 });
 
 test('الإجماليات: مجموع البنود، الخصم، الصافي، والضريبة', function () {
@@ -170,7 +177,7 @@ test('تاريخ غلط بيترفض', function () {
 test('الصلاحية الافتراضية 30 يوم', function () {
   var r = mk(baseBook(), { validDays: null });
   eq(r.ok.validDays, 30, 'الافتراضي');
-  eq(r.ok.expiryDate, '2027-01-04', 'الانتهاء');
+  eq(r.ok.expiryDate, Q.addDays(MK_DATE, 30), 'الانتهاء');
 });
 
 test('الصلاحية لازم عدد أيام صحيح', function () {
@@ -199,7 +206,7 @@ test('تعديل مسودة بيغيّر البنود والصلاحية وال�
   var r = mk(baseBook());
   var u = ok(Q.updateQuote(r.book, r.ok.id, { lines: [{ itemId: 'i2', qty: 2, price: 300 }], validDays: 5 }));
   eq(u.ok.no, 'QT-00001', 'الرقم مابيتغيّرش');
-  eq(u.ok.expiryDate, '2026-12-10', 'الصلاحية الجديدة');
+  eq(u.ok.expiryDate, Q.addDays(MK_DATE, 5), 'الصلاحية الجديدة');
   near(Q.quoteTotals(u.book, u.ok.id).net, 600, 'الإجمالي الجديد');
   eq(ql(u.book).length, 1, 'مفيش عرض جديد');
 });
@@ -291,7 +298,7 @@ test('إرسال عرض مش موجود بيترفض', function () {
 test('قبول عرض مرسل بيحوّله لمقبول', function () {
   var b = acceptedBook(baseBook());
   eq(ql(b)[0].status, 'accepted', 'الحالة');
-  eq(ql(b)[0].acceptedDate, '2026-12-05', 'تاريخ القبول');
+  eq(ql(b)[0].acceptedDate, MK_DATE, 'تاريخ القبول');
 });
 
 test('قبول مسودة بيترفض — لازم يتبعت الأول', function () {
@@ -468,15 +475,17 @@ test('تحويل بقائمة بنود فاضية بيترفض', function () {
 
 test('تحويل عرض منتهي الصلاحية بيترفض من غير allowExpired', function () {
   var b = acceptedBook(baseBook());
-  err(Q.convertToSO(b, ql(b)[0].id, { date: '2027-01-10' }), 'انتهت صلاحيته');
+  var late = Q.addDays(ql(b)[0].expiryDate, 1);
+  err(Q.convertToSO(b, ql(b)[0].id, { date: late }), 'انتهت صلاحيته');
 });
 
 test('تحويل عرض منتهي بـ allowExpired مسموح ويسجّل السماح', function () {
   var b = acceptedBook(baseBook());
-  var c = ok(Q.convertToSO(b, ql(b)[0].id, { date: '2027-01-10', allowExpired: true }));
+  var late = Q.addDays(ql(b)[0].expiryDate, 1);
+  var c = ok(Q.convertToSO(b, ql(b)[0].id, { date: late, allowExpired: true }));
   eq(c.ok.status, 'converted', 'اتحول');
   eq(c.ok.expiryOverride, true, 'اتسجل السماح');
-  eq(saleDocs(c.book)[0].date, '2027-01-10', 'تاريخ أمر البيع');
+  eq(saleDocs(c.book)[0].date, late, 'تاريخ أمر البيع');
 });
 
 test('لو العميل اتشال من الدفتر التحويل بيترفض', function () {
@@ -594,7 +603,7 @@ test('listQuotes بيدوّر برقم العرض أو اسم العميل', fun
 
 test('expiredOnly بيطلع اللي فاتت صلاحيته فعلاً', function () {
   var b = mk(baseBook(), { date: '2026-11-01', validDays: 5 }).book;   // منتهي
-  b = mk(b, { date: '2026-12-05', validDays: 15 }).book;               // ساري
+  b = mk(b, { date: dstr(-1), validDays: 15 }).book;                   // ساري
   var rows = Q.listQuotes(b, { expiredOnly: true });
   eq(rows.length, 1, 'المنتهي واحد');
   eq(rows[0].no, 'QT-00001', 'العرض المنتهي');
@@ -760,7 +769,7 @@ test('العرض بيتخزن مستند في db.docs بـ kind=quotation', func
   eq(d.no, 'QT-00001', 'الرقم');
   eq(d.status, 'draft', 'الحالة');
   eq(d.validDays, 15, 'الصلاحية محفوظة');
-  eq(d.expiryDate, '2026-12-20', 'تاريخ الانتهاء محفوظ');
+  eq(d.expiryDate, Q.addDays(MK_DATE, 15), 'تاريخ الانتهاء محفوظ');
   eq('quotes' in r.book, false, 'مفيش مصفوفة عروض منفصلة');
 });
 
