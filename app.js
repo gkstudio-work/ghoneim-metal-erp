@@ -769,6 +769,8 @@ var GM_XLSX = (function () {
       try { if (GM && GM.log && db) GM.log(db, 'فشل مزامنة', tech.slice(0, 300)); } catch (e2) { }
       try { localStorage.setItem('gm_sync_fail', JSON.stringify({ table: 'sync', error: tech, at: Date.now() })); } catch (e3) { }
       SYNC_STATE.last = SYNC_FAIL_AR;
+      /* السحابة مش بترد: النسخة اليومية ماحصلتش النهاردة، والعلامة بتظهر في الإعدادات */
+      try { cloudDailyFailMark(); } catch (eDFM) { }
       if (location.hash === '#/settings') render();
     });
   }
@@ -1342,7 +1344,7 @@ var GM_XLSX = (function () {
     if (/23502|null value in column/i.test(m)) return 'فيه سجل ناقصه رقم تعريف — التعديل اتحفظ على الجهاز وهنعيد المحاولة';
     if (/PGRST205|42P01|does not exist|Could not find the table/i.test(m)) return 'المزامنة محتاجة ضبط — التعديلات محفوظة على الجهاز ومش هتضيع';
     if (/jwt|token|expired/i.test(m)) return 'الجلسة انتهت — هنجددها لوحدنا، جرّب تاني';
-    if (/Failed to fetch|NetworkError|network/i.test(m)) return 'النت واقف — جرّب تاني بعد ما يرجع';
+    if (/Failed to fetch|NetworkError|network/i.test(m)) return 'السحابة مش بترد — بياناتك محفوظة على الجهاز، جرّب تاني بعد شوية';
     if (/permission|row-level security|42501|401|403/i.test(m)) return 'مش مسموح بالعملية دي على السيرفر';
     if (/^supabase \d+/i.test(m)) return 'حصل خطأ مؤقت — جرّب تاني بعد شوية';
     return 'حصل خطأ — جرّب تاني';
@@ -1351,7 +1353,7 @@ var GM_XLSX = (function () {
     var k = cloudErrKind(e);
     if (k === 'nofn') return 'الاسترجاع بالكود السري لسه مش مفعّل على السحابة — استخدم كود الدعوة من الجهاز الأساسي (المسار ده شغال).';
     if (k === 'perm') return 'الجهاز مش مسموح له يقرا النسخة — اطلب كود دعوة من الجهاز الأساسي واكتبه في «انضمام بكود».';
-    if (k === 'net') return 'الشبكة واقعة — الكود ماتحققش. جرّب تاني بعد ما النت يرجع.';
+    if (k === 'net') return 'السحابة مش بترد — ده مش نتك، ده المشروع نفسه واقف. الكود ماتحققش، وبياناتك على الجهاز زي ما هي. جرّب تاني بعد شوية، ولو فضلت واقفة بلّغ المسؤول.';
     return 'الاسترجاع فشل: ' + syncErrAr(e);
   }
   function cloudReady() { return !!(typeof CLOUDBK !== 'undefined' && SYNC_STATE.tr && SYNC_STATE.companyId); }
@@ -1413,8 +1415,18 @@ var GM_XLSX = (function () {
         return { error: String(e.message || e) };
       });
   }
+  /* النسخة اليومية اللي ماحصلتش: علامة محلية بتظهر في الإعدادات وفي الشريط */
+  function cloudDailyFailMark() {
+    try {
+      var fk = 'gm_cloud_daily_fail', prevF = JSON.parse(localStorage.getItem(fk) || 'null');
+      var todayF = CLOUDBK.dayOf(new Date().toISOString());
+      if (!prevF || prevF.day !== todayF) localStorage.setItem(fk, JSON.stringify({ day: todayF, at: new Date().toISOString(), reason: 'cloud-not-ready' }));
+    } catch (eDF) { }
+  }
   function cloudBackupDaily() {
     try {
+      /* السحابة مفتوحة بس مش جاهزة: بنسجل إن النسخة اليومية ماحصلتش، عشان تبان بدل ما تعدي في صمت */
+      if (syncOn() && !cloudReady()) cloudDailyFailMark();
       if (!syncOn() || hidePrices() || !cloudReady() || !bookHasData(db)) return;
       var last = cloudbkLast(), today = CLOUDBK.dayOf(new Date().toISOString());
       if (last && last.day === today) return;
@@ -1640,9 +1652,20 @@ var GM_XLSX = (function () {
           'لو المشكلة اتصلحت على السيرفر هترجع تترفع لوحدها، ولو لسه دوس «حاول تاني». ولو فضلت واقفة ابعتلي صورة الرسالة دي وأنا أظبطها.</p>' +
           '<div class="qa wrap"><button class="btn primary" data-stuck-retry-all="1">حاول تاني للكل</button></div></div></div>';
       })() +
+      (function () {
+        /* النسخة اليومية اللي ماحصلتش: بند صريح في الكارت بدل السكوت */
+        var f = null;
+        try { f = JSON.parse(localStorage.getItem('gm_cloud_daily_fail') || 'null'); } catch (eDF) { f = null; }
+        if (!f || !f.day) return '';
+        return '<div class="warnbar" style="margin:0 0 10px">آخر محاولة للنسخة السحابية اليومية كانت <b dir="ltr">' + esc(String(f.day)) + '</b> وماحصلتش، لأن السحابة مش جاهزة. الشغل على الجهاز سليم، بس مفيش نسخة بتطلع بره.</div>';
+      })() +
       '<div class="card"><div class="card-h"><h3>النسخة اليومية والاسترجاع</h3>' +
       (isPrimaryDevice() ? '<span class="pill ok">الجهاز الأساسي</span>' : '') +
-      (last ? '<span class="pill ok">آخر نسخة <span dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</span></span>' : '<span class="pill rev">لسه مفيش نسخة</span>') + '</div>' +
+      (last
+        ? (ready
+          ? '<span class="pill ok">آخر نسخة <span dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</span></span>'
+          : '<span class="pill rev">آخر نسخة <span dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</span> — قديمة، السحابة واقفة</span>')
+        : '<span class="pill rev">لسه مفيش نسخة</span>') + '</div>' +
       '<div style="padding:0 16px 14px">' +
       '<p class="muted" style="line-height:1.9"><b>الجهاز الأساسي</b> هو اللي فيه شغلك: عليه بتترفع النسخة اليومية، ومنه بتاخد الكود.</p>' +
       (last ? '<div class="kv"><span>آخر نسخة سحابية</span><b dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</b></div>' +
@@ -2589,6 +2612,24 @@ var GM_XLSX = (function () {
       '<div class="muted" style="font-size:12.5px;line-height:1.7;margin-top:4px">التعديلات محفوظة على الجهاز ومش هتضيع. ' +
       'ابعتلي صورة الرسالة دي وأنا أظبطها.</div>' +
       '<div class="qa" style="margin-top:8px"><button class="btn sm ghost" data-go="#/settings">الإعدادات</button></div></div>';
+  }
+  /* ---------- شريط السحابة الواقفة ----------
+     المزامنة مفتوحة على الجهاز، بس السحابة نفسها مش جاهزة (مش بترد أو المشروع واقف).
+     في الحالة دي مفيش أي نسخة بتطلع بره الجهاز، ولازم تبان فوق أي شاشة مش مستخبية في الإعدادات. */
+  function cloudIsDown() {
+    try { return !!(syncOn() && !cloudReady()); } catch (e) { return false; }
+  }
+  function cloudDownBar() {
+    if (!cloudIsDown()) return '';
+    var last = null;
+    try { last = cloudbkLast(); } catch (e) { last = null; }
+    var when = last
+      ? ('آخر نسخة سحابية ناجحة كانت <b dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</b> — أي شغل بعد التاريخ ده على الجهاز بس.')
+      : 'ومفيش أي نسخة سحابية اتعملت قبل كده.';
+    return '<div class="warnbar" id="cloudDownBar" style="margin:0 0 12px;background:#fff1f1;border:1px solid #e6b3b3;color:#8a1c1c;line-height:1.9">' +
+      '<b>السحابة مش شغالة دلوقتي.</b> شغلك محفوظ على الجهاز ده ومش هيضيع، بس مفيش نسخة بتطلع بره، ومفيش مزامنة بين الأجهزة. ' +
+      when + ' ' +
+      '<a href="#/settings" data-go="#/settings" style="color:inherit;text-decoration:underline;font-weight:700">افتح الإعدادات</a></div>';
   }
   R.alerts = function () {
     var all = alertsList();
@@ -6041,6 +6082,9 @@ var GM_XLSX = (function () {
       return;
     }
     $('#view').innerHTML = v();
+    /* السحابة الواقفة: شريط أحمر فوق أي شاشة — قبل أي حاجة تانية */
+    var cdb = cloudDownBar();
+    if (cdb) $('#view').insertAdjacentHTML('afterbegin', cdb);
     var gc = guideCard(canonRoute(hh));
     if (gc) {
       var ph = $('#view').querySelector('.page-head');
