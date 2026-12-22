@@ -1,0 +1,142 @@
+name: GM ERP — إبقاء سوبابيز صاحي + نسخة أسبوعية
+
+# ليه الملف ده:
+# خطة سوبابيز المجانية بتوقف المشروع لو النشاط قل عن أسبوع، ومفيهاش نسخ احتياطي خالص.
+# المهمة دي بتضرب المشروع كل 6 ساعات (نشاط كفاية عشان مايتوقفش)، وبترفع تنبيه لو وقع،
+# وبتحاول تعمل نسخة كاملة أسبوعية بره المشروع.
+#
+# ملاحظة مهمة: مهام جيتهاب المجدولة مابيشتغلوش غير لما الملف ده يبقى على الفرع الافتراضي.
+# يعني مفيش أي حاجة هتشتغل قبل ما الـPR ده يتعمل merge.
+
+on:
+  schedule:
+    # كل 6 ساعات
+    - cron: '17 */6 * * *'
+    # نسخة كاملة كل يوم حد الساعة 3:23 صباحًا UTC
+    - cron: '23 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_URL: https://waxggskhblwpkvezeoxk.supabase.co
+  # المفتاح العام — نفس اللي موجود في البرنامج، مش سر
+  ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndheGdnc2toYmx3cGt2ZXplb3hrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzAyMTAsImV4cCI6MjExMjE0NjIxMH0.LYjIk18LYylwemP-0Ae0Xnywok_CKPdmcfYaskSdpd4
+
+jobs:
+  keepalive:
+    name: فحص إن المشروع شغال
+    runs-on: ubuntu-latest
+    steps:
+      - name: المصادقة (GoTrue)
+        run: |
+          code=$(curl -s -o /tmp/health.txt -w '%{http_code}' --max-time 20 \
+            -H "apikey: $ANON_KEY" "$PROJECT_URL/auth/v1/health")
+          echo "auth health: $code"
+          cat /tmp/health.txt || true
+          if [ "$code" != "200" ]; then
+            echo "::error::مشروع سوبابيز مش بيرد على فحص الصحة (HTTP $code) — احتمال إنه متوقف أو اتمسح"
+            exit 1
+          fi
+
+      - name: قاعدة البيانات (PostgREST)
+        run: |
+          code=$(curl -s -o /tmp/rest.txt -w '%{http_code}' --max-time 20 \
+            -H "apikey: $ANON_KEY" "$PROJECT_URL/rest/v1/companies?select=id&limit=1")
+          echo "rest: $code"
+          cat /tmp/rest.txt || true
+          # 401 هنا معناه إن الطلب وصل قاعدة البيانات واترفض بالصلاحيات — وده نشاط كفاية.
+          # أي 5xx أو فشل اتصال معناه إن المشروع مش سليم.
+          case "$code" in
+            200|401) ;;
+            *) echo "::error::قاعدة البيانات مش بترد زي المتوقع (HTTP $code)"; exit 1 ;;
+          esac
+
+  weekly-dump:
+    name: نسخة أسبوعية كاملة
+    if: github.event.schedule == '23 3 * * 0' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: هل مفتاح الخدمة متسجل؟
+        id: chk
+        env:
+          SERVICE_ROLE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SERVICE_ROLE" ]; then
+            echo "ready=no" >> "$GITHUB_OUTPUT"
+            echo "::warning::مفتاح الخدمة (SUPABASE_SERVICE_ROLE_KEY) مش متسجل في أسرار الريبو — النسخة اتخطّت. المفتاح العام مش كفاية لقراءة البيانات."
+          else
+            echo "ready=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: تنزيل كل الجداول
+        if: steps.chk.outputs.ready == 'yes'
+        env:
+          SERVICE_ROLE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          mkdir -p out
+          python3 - "$PROJECT_URL" "$SERVICE_ROLE" out/dump.json <<'PY'
+          import json, sys, urllib.request, datetime
+          url, key, dest = sys.argv[1], sys.argv[2], sys.argv[3]
+          tables = ["companies","company_members","warehouses","accounts","items","partners",
+                    "expense_categories","partner_accounts","documents","document_lines",
+                    "doc_payments","stock_moves","gm_slices","audit_log","numbering","inbox_commands"]
+          out = {"dumped_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "project": url, "tables": {}}
+          page = 1000
+          for t in tables:
+              rows, offset, note = [], 0, None
+              while True:
+                  q = f"{url}/rest/v1/{t}?select=*&limit={page}&offset={offset}"
+                  req = urllib.request.Request(q, headers={"apikey": key, "Authorization": "Bearer " + key,
+                                                           "Range": f"{offset}-{offset+page-1}"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=60) as r:
+                          batch = json.loads(r.read().decode() or "[]")
+                  except Exception as e:
+                      note = f"{type(e).__name__}: {e}"
+                      break
+                  rows.extend(batch)
+                  if len(batch) < page:
+                      break
+                  offset += page
+              out["tables"][t] = rows
+              print(f"{t}: {len(rows)}" + (f"  (خطأ: {note})" if note else ""))
+              if note:
+                  out.setdefault("errors", {})[t] = note
+          with open(dest, "w", encoding="utf-8") as f:
+              json.dump(out, f, ensure_ascii=False)
+          total = sum(len(v) for v in out["tables"].values())
+          print("إجمالي الصفوف:", total)
+          PY
+          ls -lh out/dump.json
+
+      - name: ضغط النسخة
+        if: steps.chk.outputs.ready == 'yes'
+        run: |
+          gzip -9 out/dump.json
+          ls -lh out/
+
+      - name: رفعها كأرشيف للمهمة
+        if: steps.chk.outputs.ready == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gm-erp-dump-${{ github.run_id }}
+          path: out/dump.json.gz
+          retention-days: 90
+
+      # الوجهة الدائمة: درايف. بتشتغل بس لو أسرار درايف متسجلة، وإلا الأرشيف فوق هو اللي بيفضل.
+      - name: رفع على درايف (لو متظبط)
+        if: steps.chk.outputs.ready == 'yes'
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+          DRIVE_DIR: ${{ secrets.GM_DRIVE_BACKUP_DIR }}
+        run: |
+          if [ -z "$RCLONE_CONF" ] || [ -z "$DRIVE_DIR" ]; then
+            echo "::warning::درايف مش متظبط (RCLONE_CONF / GM_DRIVE_BACKUP_DIR) — النسخة موجودة في أرشيف المهمة بس"
+            exit 0
+          fi
+          mkdir -p ~/.config/rclone
+          printf '%s' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          rclone copy out/dump.json.gz "$DRIVE_DIR" --verbose
+          rm -f ~/.config/rclone/rclone.conf
