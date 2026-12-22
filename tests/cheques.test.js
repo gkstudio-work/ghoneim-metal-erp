@@ -99,7 +99,7 @@ test('تاريخ الاستحقاق غلط أو قبل تاريخ الشيك ب�
 /* 7 */
 test('نفس الشيك مايتسجلش مرتين على نفس الطرف', function () {
   var b = inCheque(baseBook());
-  err(Q.addCheque(b, { dir: 'in', partnerId: 'p2', number: '123456', bank: 'بنك مصر', amount: 1500, dueDate: '2026-12-20' }), 'مسجل قبل كده');
+  err(Q.addCheque(b, { dir: 'in', partnerId: 'p2', number: '123456', bank: 'بنك مصر', amount: 1500, issueDate: '2026-11-20', dueDate: '2026-12-20' }), 'مسجل قبل كده');
 });
 
 /* 8 */
