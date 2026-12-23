@@ -1,0 +1,111 @@
+name: GM ERP — نسخة أسبوعية للدفتر (وجهة خاصة بس)
+
+# قواعد صارمة مقصودة في الملف ده:
+# 1) مافيش أي نسخة بتتحفظ في جيتهاب خالص: مفيش artifacts، مفيش releases، مفيش logs فيها بيانات.
+# 2) لو وجهة النسخ الخاصة مش متظبطة بالكامل، المهمة بتفشل قبل ما تلمس أي بيانات — مابتكتبش أي حاجة في أي مكان.
+# 3) الملف المؤقت بيتشال دايمًا في آخر المهمة، نجحت أو فشلت.
+#
+# الأسرار المطلوبة (كلها إلزامية، ولو واحد ناقص المهمة بتقف):
+#   SUPABASE_SERVICE_ROLE_KEY   مفتاح الخدمة (بيتخطى الصلاحيات، لازم يتحفظ كسر ومش في الملف)
+#   RCLONE_CONF                 إعداد rclone للوجهة الخاصة
+#   GM_BACKUP_DIR               مسار الوجهة، لازم يبقى وجهة خاصة (مثال: gdrive-private:GHONEIM-BACKUPS)
+#
+# الوجهة لازم تكون خاصة ومؤكدة من صاحب الشغل. المهمة مابتتحققش من خصوصية الوجهة بنفسها،
+# فالمسؤول هو اللي يضمن إن المسار اللي في GM_BACKUP_DIR مش مشترك مع حد.
+
+on:
+  schedule:
+    - cron: '23 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_URL: https://waxggskhblwpkvezeoxk.supabase.co
+  TMP_DUMP: ${{ runner.temp }}/ledger.json
+
+jobs:
+  backup:
+    name: تصدير الدفتر لوجهة خاصة
+    runs-on: ubuntu-latest
+    steps:
+      - name: التأكد إن كل الأسرار موجودة (وإلا نقف قبل أي حاجة)
+        id: gate
+        env:
+          SERVICE_ROLE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+          BACKUP_DIR: ${{ secrets.GM_BACKUP_DIR }}
+        run: |
+          missing=""
+          [ -z "$SERVICE_ROLE" ] && missing="$missing SUPABASE_SERVICE_ROLE_KEY"
+          [ -z "$RCLONE_CONF" ] && missing="$missing RCLONE_CONF"
+          [ -z "$BACKUP_DIR" ] && missing="$missing GM_BACKUP_DIR"
+          if [ -n "$missing" ]; then
+            echo "::error::النسخة ماتعملتش: ناقص ضبط$missing. مفيش أي بيانات اتقرت ولا اتكتبت."
+            exit 1
+          fi
+          echo "gate=open" >> "$GITHUB_OUTPUT"
+
+      - name: تنزيل الجداول لملف مؤقت على الجهاز المؤقت
+        if: steps.gate.outputs.gate == 'open'
+        env:
+          SERVICE_ROLE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          umask 077
+          python3 - "$PROJECT_URL" "$SERVICE_ROLE" "$TMP_DUMP" <<'PY'
+          import json, os, sys, urllib.request, datetime
+          url, key, dest = sys.argv[1], sys.argv[2], sys.argv[3]
+          tables = ["companies","company_members","warehouses","accounts","items","partners",
+                    "expense_categories","partner_accounts","documents","document_lines",
+                    "doc_payments","stock_moves","gm_slices","audit_log","numbering","inbox_commands"]
+          out = {"dumped_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "project": url, "tables": {}}
+          page = 1000
+          for t in tables:
+              rows, offset, note = [], 0, None
+              while True:
+                  q = f"{url}/rest/v1/{t}?select=*&limit={page}&offset={offset}"
+                  req = urllib.request.Request(q, headers={"apikey": key, "Authorization": "Bearer " + key,
+                                                           "Range": f"{offset}-{offset+page-1}"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=60) as r:
+                          batch = json.loads(r.read().decode() or "[]")
+                  except Exception as e:
+                      note = f"{type(e).__name__}"
+                      break
+                  rows.extend(batch)
+                  if len(batch) < page:
+                      break
+                  offset += page
+              out["tables"][t] = rows
+              if note:
+                  out.setdefault("errors", {})[t] = note
+          fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd, "w", encoding="utf-8") as f:
+              json.dump(out, f, ensure_ascii=False)
+          print("done")   # مفيش أي محتوى بيانات في السجل
+          PY
+          gzip -9 "$TMP_DUMP"
+          echo "ملف النسخة اتجهز"
+
+      - name: الرفع للوجهة الخاصة
+        if: steps.gate.outputs.gate == 'open'
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+          BACKUP_DIR: ${{ secrets.GM_BACKUP_DIR }}
+        run: |
+          mkdir -p ~/.config/rclone
+          printf '%s' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+          STAMP=$(date -u +%Y-%m-%d)
+          rclone copyto "${TMP_DUMP}.gz" "${BACKUP_DIR}/ledger-${STAMP}.json.gz" --no-traverse
+          # تحقق إن الملف وصل فعلًا
+          rclone lsf "${BACKUP_DIR}" | grep -q "ledger-${STAMP}.json.gz" || { echo "::error::الملف مش موجود على الوجهة بعد الرفع"; exit 1; }
+          rm -f ~/.config/rclone/rclone.conf
+          echo "النسخة اترفعت واتأكد وجودها على الوجهة"
+
+      - name: مسح الملف المؤقت دايمًا
+        if: always()
+        run: |
+          rm -f "${TMP_DUMP}" "${TMP_DUMP}.gz" || true
+          echo "الملف المؤقت اتمسح"
