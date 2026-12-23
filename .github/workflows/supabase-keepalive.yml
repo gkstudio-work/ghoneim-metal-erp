@@ -1,0 +1,50 @@
+name: GM ERP — إبقاء سوبابيز صاحي
+
+# ليه الملف ده:
+# خطة سوبابيز المجانية بتوقف المشروع لو نشاط قاعدة البيانات قل خلال أسبوع.
+# المهمة دي بتضرب المشروع كل 6 ساعات عشان يفضل صاحي، وبتبلّغ لو وقع.
+#
+# الملف ده مافيهوش أي أسرار ومافيش أي تصدير بيانات. النسخ الاحتياطي ليه ملف تاني لوحده.
+#
+# ملاحظة مهمة: مهام جيتهاب المجدولة مابيشتغلوش غير لما الملف ده يبقى على الفرع الافتراضي.
+# يعني مفيش أي حاجة هتشتغل قبل ما الـPR ده يتعمل merge.
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_URL: https://waxggskhblwpkvezeoxk.supabase.co
+  # المفتاح العام — نفس اللي موجود في البرنامج، مش سر
+  ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndheGdnc2toYmx3cGt2ZXplb3hrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzAyMTAsImV4cCI6MjExMjE0NjIxMH0.LYjIk18LYylwemP-0Ae0Xnywok_CKPdmcfYaskSdpd4
+
+jobs:
+  keepalive:
+    name: فحص إن المشروع شغال
+    runs-on: ubuntu-latest
+    steps:
+      - name: المصادقة (GoTrue)
+        run: |
+          code=$(curl -s -o /tmp/health.txt -w '%{http_code}' --max-time 20 \
+            -H "apikey: $ANON_KEY" "$PROJECT_URL/auth/v1/health")
+          echo "auth health: $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::مشروع سوبابيز مش بيرد على فحص الصحة (HTTP $code) — احتمال إنه متوقف أو اتمسح"
+            exit 1
+          fi
+
+      - name: قاعدة البيانات (PostgREST)
+        run: |
+          code=$(curl -s -o /tmp/rest.txt -w '%{http_code}' --max-time 20 \
+            -H "apikey: $ANON_KEY" "$PROJECT_URL/rest/v1/companies?select=id&limit=1")
+          echo "rest: $code"
+          # 401 هنا معناه إن الطلب وصل قاعدة البيانات واترفض بالصلاحيات — وده نشاط كفاية.
+          # أي 5xx أو فشل اتصال معناه إن المشروع مش سليم.
+          case "$code" in
+            200|401) ;;
+            *) echo "::error::قاعدة البيانات مش بترد زي المتوقع (HTTP $code)"; exit 1 ;;
+          esac
