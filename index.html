@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='236c284';</script>
+<script>window.GM_BUILD='c101f9f';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -1760,7 +1760,7 @@ var GM = (function () {
   /* ---------- تقرير آخر اليوم ---------- */
   var KIND_AR = { invoice: 'فاتورة', receipt: 'تحصيل', payment: 'دفعة لمورد', expense: 'مصروف', grn: 'استلام بضاعة',
     purchase: 'أمر شراء', sale: 'أمر بيع', delivery: 'تسليم', ret: 'مرتجع', return: 'مرتجع', transfer: 'تحويل بين مخازن',
-    production: 'أمر تشغيل', opening: 'رصيد افتتاحي', stocktake: 'جرد', cxout: 'نقل خارج', cxin: 'نقل داخل',
+    production: 'أمر تشغيل', plastics: 'تشغيلة بلاستيك', opening: 'رصيد افتتاحي', stocktake: 'جرد', cxout: 'نقل خارج', cxin: 'نقل داخل',
     /* أنواع الحركة اللي كانت بتطلع إنجليزي على جدول الأرصدة والحركات */
     in: 'إدخال مخزن', out: 'إخراج مخزن', adjust: 'تسوية مخزون', waste: 'هالك', consume: 'استهلاك',
     damage: 'تالف', otherstock: 'مخزون آخر', reversal: 'عكس حركة', income: 'إيراد', cheque: 'شيك',
@@ -9251,6 +9251,1095 @@ var GM_TEAM_SCREEN = (function () {
 
   return { create: create };
 })();
+/* GHONEIM METAL — وحدة البلاستيك (مفتاح بوتاجاز بلاستيك).
+   ملف مستقل زي fastpartner.js: من غير DOM، من غير localStorage، ومن غير أي require.
+   الدوال بتاخد الدفتر (book) وبترجّع { ok: ... } أو { error: ... }.
+
+   الفكرة اللي الكابتن شرحها بنفسه (فويس ٢٥ ديسمبر ١:٣٩ ص):
+   - البلاستيك شركة جوه نفس المجموعة، بدفتر لوحده — نفس محرك logic.js بالظبط.
+   - الأسطمبة عنده، والماكينة مش عنده: بيبعت الخامة (بولي امايد) للراجل اللي بيحقن،
+     والراجل بيرجّعله مفتاح جاهز. يعني تصنيع عند الغير (toll manufacturing).
+   - عايز يعرف: كام جرام في المفتاح، نسبة الهالك، تكلفة المفتاح، ومقارنتها بمتوسط سعر البيع.
+   - عايز يعرف الخامة اللي عنده واللي عند الراجل، والمفتاح الجاهز في مخزنه.
+   - مصاريف صيانة الأسطمبة ومصاريف التشغيل بتتحسب.
+   - الربح بيتقسم على تلاتة، وفيه تحويل أرباح بين الشركاء بسهولة.
+   - مفيش رقم ثابت في الكود: كل جرام وكل نسبة وكل سعر بييجي من الإدخال.
+
+   قرارات التصميم (مكتوبة عشان أي حد يقرا الملف يعرف ليه):
+   1) التشغيلة مستند حقيقي في دفتر الشركة (kind='plastics')، عشان تبان في «كل المستندات»
+      وفي حركات المخزون ومصدرها معروف. أثرها على المخزون حركتين بس:
+      خامة بتطلع من مخزن الراجل، ومفتاح بيدخل مخزنك بتكلفته.
+   2) تكلفة المفتاح = (كيلو الخامة × تكلفة الكيلو عند الراجل) + تكلفة التشغيل، مقسومة على
+      عدد المفاتيح. الهالك داخل في التكلفة (الخامة اللي اتحقنت وضاعت مدفوعة زي الشغّالة).
+   3) جرامات المفتاح = (الخامة المسلّمة − الهالك) × ١٠٠٠ ÷ عدد المفاتيح. لو الكابتن كتب
+      جرامات مستهدفة في إعداد المنتج، بنقارنها بالواقع ونطلع الفرق.
+   4) مصاريف الأسطمبة (صيانة/تشغيل) بتتسجل مصروف حقيقي في نفس الدفتر (kind='expense')،
+      وعشان كده **مابتتحطش تاني في تكلفة المفتاح** — لو حطيناها في الاتنين يبقى الحساب
+      غلط مرتين. الشاشة بتوري «تكلفة المفتاح بعد الأسطمبة» كرقم استرشادي بس
+      (المصاريف ÷ عدد المفاتيح المنتجة).
+   5) الربح اللي بيتقسم بيتحسب من محرك logic.js نفسه (إيراد − تكلفة مبيعة − مصروفات)
+      والشاشة هي اللي بتجيبه؛ الوحدة هنا بتقسم المبلغ على الأنصبة وتسجّل الحقوق.
+      التوزيع مش مصروف: هو تسجيل حق شريك، والفلوس اللي بتطلع من الخزنة بتتسجل في الخزنة.
+   6) تقريب الأنصبة لقرشين، والباقي بيتحمّل على آخر شريك — المجموع بيساوي المبلغ بالظبط.
+   7) مفيش أي رقم افتراضي: لحد ما الشركاء والأنصبة تتكتب، التوزيع مرفوض برسالة واضحة. */
+
+var GM_PLASTICS = (function () {
+  'use strict';
+
+  var V = 1;
+  var RUN_NO = 'PL';
+  var DIST_NO = 'PLD';
+
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function num(n) { var v = Number(n); return isFinite(v) ? v : 0; }
+  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function isDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
+  function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 9); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function fmt(n) {
+    if (n === null || n === undefined || isNaN(n)) n = 0;
+    var neg = n < 0, a = Math.abs(Number(n));
+    var s = (Math.round(a * 100) / 100).toFixed(2).split('.');
+    var ip = s[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return (neg ? '-' : '') + (s[1] === '00' ? ip : ip + '.' + s[1]);
+  }
+  function str(s) { return String(s == null ? '' : s).trim(); }
+
+  /* ---------- الهيكل ---------- */
+  function empty() {
+    return { v: V, products: [], moulds: [], runs: [], partners: [], dists: [], transfers: [], moves: [] };
+  }
+  function ensure(book) {
+    if (!book) return empty();
+    if (!book.plastics || book.plastics.v !== V) book.plastics = empty();
+    var p = book.plastics;
+    ['products', 'moulds', 'runs', 'partners', 'dists', 'transfers', 'moves'].forEach(function (k) {
+      if (!Array.isArray(p[k])) p[k] = [];
+    });
+    return p;
+  }
+  function read(book) { return (book && book.plastics && book.plastics.v === V) ? book.plastics : empty(); }
+
+  /* ---------- قراءات على الدفتر ---------- */
+  function item(book, id) {
+    return ((book && book.items) || []).filter(function (x) { return x && x.id === id; })[0] || null;
+  }
+  function itemName(book, id) { var it = item(book, id); return it ? it.name : ''; }
+  function wh(book, id) {
+    return ((book && book.whs) || []).filter(function (x) { return x && x.id === id; })[0] || null;
+  }
+  function whName(book, id) { var w = wh(book, id); return w ? (w.party || w.name) : ''; }
+  function otherWhs(book) {
+    return ((book && book.whs) || []).filter(function (w) { return w && w.kind === 'other'; });
+  }
+  function firstStore(book) {
+    var ws = ((book && book.whs) || []).filter(function (w) { return w && w.kind !== 'other'; });
+    return ws.length ? ws[0].id : ((book && book.whs && book.whs[0]) ? book.whs[0].id : 'w1');
+  }
+  function physicalAt(book, itemId, whId) {
+    return r2(((book && book.moves) || []).reduce(function (s, m) {
+      if (!m || m.itemId !== itemId || m.whId !== whId) return s;
+      return s + num(m.qty);
+    }, 0));
+  }
+  /* تكلفة الكيلو في مخزن معيّن: متوسط الحركات الداخلة اللي ليها تكلفة.
+     لو مفيش، بنرجع لسعر شراء الصنف — ولو ده كمان صفر، الشاشة بتعلّم التشغيلة
+     «تكلفتها ناقصة» بدل ما تخترع رقم. */
+  function costAt(book, itemId, whId) {
+    var q = 0, v = 0;
+    ((book && book.moves) || []).forEach(function (m) {
+      if (!m || m.itemId !== itemId || m.whId !== whId) return;
+      var qq = num(m.qty), cc = num(m.cost);
+      if (qq > 0 && cc > 0) { q += qq; v += qq * cc; }
+    });
+    if (q > 1e-9) return r2(v / q);
+    var it = item(book, itemId) || {};
+    return r2(num(it.buy) || num(it.cost) || 0);
+  }
+  function addMove(book, m) {
+    book.moves = book.moves || [];
+    var rec = Object.assign({ id: uid('m'), date: todayStr() }, m);
+    book.moves.push(rec);
+    return rec;
+  }
+  function nextSeq(book, key, prefix) {
+    book.seq = book.seq || {};
+    book.seq[key] = (Number(book.seq[key]) || 0) + 1;
+    return prefix + '-' + String(book.seq[key]).padStart(5, '0');
+  }
+
+  /* ---------- المنتج (المفتاح) ---------- */
+  function products(book) { return read(book).products.slice(); }
+  function product(book, id) {
+    var ps = read(book).products;
+    if (id) return ps.filter(function (x) { return x.id === id; })[0] || null;
+    return ps[0] || null;
+  }
+  function saveProduct(book, data) {
+    var p = ensure(book), d = data || {};
+    var name = str(d.name);
+    if (!name) return { error: 'اسم المنتج مطلوب' };
+    if (!d.valveItemId) return { error: 'اختار صنف المفتاح الجاهز' };
+    if (!d.rawItemId) return { error: 'اختار صنف الخامة (البولي امايد)' };
+    if (d.valveItemId === d.rawItemId) return { error: 'المفتاح والخامة ماينفعوش يكونوا نفس الصنف' };
+    if (!item(book, d.valveItemId)) return { error: 'صنف المفتاح مش موجود في الدفتر' };
+    if (!item(book, d.rawItemId)) return { error: 'صنف الخامة مش موجود في الدفتر' };
+    var grams = num(d.grams), waste = num(d.wastagePct);
+    if (grams < 0) return { error: 'الجرامات ماينفعش تكون سالبة' };
+    if (waste < 0) return { error: 'نسبة الهالك ماينفعش تكون سالبة' };
+    if (waste >= 100) return { error: 'نسبة الهالك لازم تكون أقل من 100%' };
+    var ex = d.id ? p.products.filter(function (x) { return x.id === d.id; })[0] : null;
+    var rec = ex || { id: uid('plp'), name: '', valveItemId: '', rawItemId: '', grams: 0, wastagePct: 0, ownWhId: '', createdAt: new Date().toISOString() };
+    rec.name = name;
+    rec.valveItemId = d.valveItemId;
+    rec.rawItemId = d.rawItemId;
+    rec.grams = grams;
+    rec.wastagePct = waste;
+    rec.ownWhId = d.ownWhId && wh(book, d.ownWhId) ? d.ownWhId : (rec.ownWhId || firstStore(book));
+    if (!ex) p.products.push(rec);
+    rec.ok = true; return rec;
+  }
+
+  /* ---------- الأسطمبة ---------- */
+  function moulds(book) { return read(book).moulds.slice(); }
+  function mould(book, id) {
+    return read(book).moulds.filter(function (x) { return x.id === id; })[0] || null;
+  }
+  function saveMould(book, data) {
+    var p = ensure(book), d = data || {};
+    var name = str(d.name);
+    if (!name) return { error: 'اسم الأسطمبة مطلوب' };
+    var cost = num(d.cost);
+    if (cost < 0) return { error: 'تكلفة الأسطمبة ماينفعش تكون سالبة' };
+    var ex = d.id ? p.moulds.filter(function (x) { return x.id === d.id; })[0] : null;
+    var rec = ex || { id: uid('plm'), name: '', cost: 0, date: '', note: '', assetId: '', costs: [] };
+    rec.name = name;
+    rec.cost = cost;
+    rec.date = isDate(d.date) ? d.date : (rec.date || todayStr());
+    rec.note = str(d.note);
+    if (!Array.isArray(rec.costs)) rec.costs = [];
+    if (!ex) p.moulds.push(rec);
+    rec.ok = true; return rec;
+  }
+  /* بند مصروف على الأسطمبة: صيانة أو تشغيل.
+     المستند نفسه (مصروف حقيقي في الخزنة) بيتعمل برّه في الشاشة، والوحدة هنا بتسجّله
+     على الأسطمبة. لو جاي من غير مستند (memo) بيتسجل كتنبيه إنه مش على الخزنة. */
+  function addMouldCost(book, data) {
+    var p = ensure(book), d = data || {};
+    var m = p.moulds.filter(function (x) { return x.id === d.mouldId; })[0];
+    if (!m) return { error: 'الأسطمبة مش موجودة' };
+    var amount = r2(d.amount);
+    if (!(amount > 0)) return { error: 'مبلغ المصروف لازم أكبر من صفر' };
+    var type = d.type === 'running' ? 'running' : 'maintenance';
+    var rec = { id: uid('plc'), date: isDate(d.date) ? d.date : todayStr(), type: type, amount: amount,
+      note: str(d.note), docId: d.docId || '', docNo: d.docNo || '' };
+    if (!Array.isArray(m.costs)) m.costs = [];
+    m.costs.push(rec);
+    rec.ok = true; return rec;
+  }
+  function mouldCosts(book, mouldId) {
+    var m = mould(book, mouldId);
+    if (!m) return { maintenance: 0, running: 0, total: 0, lines: [] };
+    var lines = (m.costs || []).slice().sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    var maintenance = r2(lines.filter(function (x) { return x.type === 'maintenance'; }).reduce(function (s, x) { return s + num(x.amount); }, 0));
+    var running = r2(lines.filter(function (x) { return x.type !== 'maintenance'; }).reduce(function (s, x) { return s + num(x.amount); }, 0));
+    return { maintenance: maintenance, running: running, total: r2(maintenance + running), lines: lines };
+  }
+
+  /* ---------- التشغيلات (تصنيع عند الغير) ---------- */
+  function runs(book, productId) {
+    return read(book).runs.filter(function (r) { return !r.reversed && (!productId || r.productId === productId); });
+  }
+  function run(book, id) { return read(book).runs.filter(function (r) { return r.id === id; })[0] || null; }
+
+  /* الخامة بتتبعت للراجل بتحويل مخزون (شاشة التحويل)، وبتتسجل «عند الغير».
+     التشغيلة بتستهلك من الرصيد اللي عند الراجل بالظبط، ومابتنقلش خامة بنفسها. */
+  function addRun(book, data) {
+    var p = ensure(book), d = data || {};
+    var prod = p.products.filter(function (x) { return x.id === d.productId; })[0];
+    if (!prod) return { error: 'اختار المنتج (المفتاح) الأول' };
+    var inj = wh(book, d.injectorWhId);
+    if (!inj) return { error: 'اختار الراجل اللي بيحقن (مخزن «عند الغير»)' };
+    if (inj.kind !== 'other') return { error: 'المحقن لازم يكون مخزن «عند الغير» — ضيفه من شاشة المخازن' };
+    var kg = num(d.kgIssued), qty = num(d.qtyProduced), wasteKg = num(d.wastageKg), runCost = num(d.runCost);
+    if (!(kg > 0)) return { error: 'كيلو الخامة المسلّمة لازم يكون أكبر من صفر' };
+    if (!(qty > 0)) return { error: 'عدد المفاتيح المنتجة لازم يكون أكبر من صفر' };
+    if (wasteKg < 0) return { error: 'الهالك ماينفعش يكون سالب' };
+    if (wasteKg >= kg) return { error: 'الهالك ' + fmt(wasteKg) + ' كجم أكبر من الخامة المسلّمة ' + fmt(kg) + ' كجم — راجع الأرقام' };
+    if (runCost < 0) return { error: 'تكلفة التشغيل ماينفعش تكون سالبة' };
+    var have = physicalAt(book, prod.rawItemId, inj.id);
+    if (have + 1e-9 < kg) {
+      return { error: 'الخامة عند ' + whName(book, inj.id) + ' أقل من كده: عندها ' + fmt(have) + ' كجم والمطلوب ' + fmt(kg) + ' — ابعت خامة الأول' };
+    }
+    var rawCost = costAt(book, prod.rawItemId, inj.id);
+    var material = r2(kg * rawCost);
+    var direct = r2(material + runCost);
+    var perValve = r2(direct / qty);
+    var grams = r2((kg - wasteKg) * 1000 / qty);
+    var wastePct = r2(wasteKg / kg * 100);
+    var date = isDate(d.date) ? d.date : todayStr();
+    var no = nextSeq(book, RUN_NO, RUN_NO);
+    var ownWhId = prod.ownWhId && wh(book, prod.ownWhId) ? prod.ownWhId : firstStore(book);
+    var doc = {
+      id: uid('d'), kind: 'plastics', no: no, date: date, status: 'posted', partnerId: d.injectorPartnerId || '',
+      lines: [{ id: uid('l'), itemId: prod.valveItemId, qty: qty, price: perValve }],
+      note: str(d.note),
+      plastics: { productId: prod.id, mouldId: d.mouldId || '', injectorWhId: inj.id, kg: kg, wasteKg: wasteKg, runCost: runCost, rawCost: rawCost }
+    };
+    book.docs = book.docs || [];
+    book.docs.push(doc);
+    var rec = {
+      id: doc.id, no: no, date: date, productId: prod.id, mouldId: d.mouldId || '', injectorWhId: inj.id,
+      kg: kg, qty: qty, wasteKg: wasteKg, runCost: runCost, rawCost: rawCost,
+      materialCost: material, directCost: direct, costPerValve: perValve,
+      gramsPerValve: grams, wastagePct: wastePct,
+      costIncomplete: !(rawCost > 0), note: str(d.note), reversed: false
+    };
+    p.runs.push(rec);
+    addMove(book, { itemId: prod.rawItemId, whId: inj.id, qty: -kg, cost: rawCost, kind: 'production', docId: doc.id, docNo: no, src: 'plastics', date: date });
+    addMove(book, { itemId: prod.valveItemId, whId: ownWhId, qty: qty, cost: perValve, kind: 'production', docId: doc.id, docNo: no, src: 'plastics', date: date });
+    rec.ok = true; return rec;
+  }
+
+  /* عكس تشغيلة: حركات معاكسة، والمستند بيتعلّم معكوس. مفيش مسح لأي حركة. */
+  function reverseRun(book, runId) {
+    var p = ensure(book), rec = p.runs.filter(function (x) { return x.id === runId; })[0];
+    if (!rec) return { error: 'التشغيلة مش موجودة' };
+    if (rec.reversed) return { error: 'التشغيلة دي معكوسة بالفعل' };
+    var prod = p.products.filter(function (x) { return x.id === rec.productId; })[0];
+    if (!prod) return { error: 'منتج التشغيلة مش موجود' };
+    var ownWhId = prod.ownWhId && wh(book, prod.ownWhId) ? prod.ownWhId : firstStore(book);
+    var valvesNow = physicalAt(book, prod.valveItemId, ownWhId);
+    if (valvesNow + 1e-9 < rec.qty) {
+      return { error: 'مش هينفع نعكس: المفاتيح اللي في المخزن ' + fmt(valvesNow) + ' والكمية المطلوب عكسها ' + fmt(rec.qty) + ' — فيه مبيعات مسحوبة من التشغيلة' };
+    }
+    addMove(book, { itemId: prod.rawItemId, whId: rec.injectorWhId, qty: rec.kg, cost: rec.rawCost, kind: 'production', docId: rec.id, docNo: rec.no, src: 'plastics', date: todayStr() });
+    addMove(book, { itemId: prod.valveItemId, whId: ownWhId, qty: -rec.qty, cost: rec.costPerValve, kind: 'production', docId: rec.id, docNo: rec.no, src: 'plastics', date: todayStr() });
+    rec.reversed = true;
+    rec.reversedAt = new Date().toISOString();
+    var doc = (book.docs || []).filter(function (d) { return d && d.id === rec.id; })[0];
+    if (doc) doc.reversed = true;
+    rec.ok = true; return rec;
+  }
+
+  /* ---------- المتوسطات ---------- */
+  function averages(book, productId) {
+    var rs = runs(book, productId);
+    var qty = 0, kg = 0, wasteKg = 0, direct = 0, gramsW = 0, wasteW = 0, costW = 0;
+    rs.forEach(function (r) {
+      qty += num(r.qty); kg += num(r.kg); wasteKg += num(r.wasteKg); direct += num(r.directCost);
+      gramsW += num(r.gramsPerValve) * num(r.qty);
+      wasteW += num(r.wastagePct) * num(r.kg);
+      costW += num(r.costPerValve) * num(r.qty);
+    });
+    return {
+      count: rs.length,
+      qty: r2(qty), kg: r2(kg), wasteKg: r2(wasteKg), direct: r2(direct),
+      grams: qty > 0 ? r2(gramsW / qty) : 0,
+      wastagePct: kg > 0 ? r2(wasteW / kg) : 0,
+      costPerValve: qty > 0 ? r2(costW / qty) : 0,
+      /* الكابتن قال: مفيش داتا مظبوطة لسه، والمتوسط بيتظبط بعد أول ٢-٣ عمليات */
+      settled: rs.length >= 2
+    };
+  }
+
+  /* ---------- المبيعات (للمقارنة بمتوسط سعر البيع) ---------- */
+  function lineBase(l) { return num(l && l.qty) * (num(l && l.factor) || 1); }
+  function sales(book, productId) {
+    var prod = product(book, productId);
+    if (!prod) return { qty: 0, revenue: 0, avgPrice: 0, invoices: 0, setQty: 0, setRevenue: 0, setNames: [] };
+    var valveId = prod.valveItemId, qty = 0, revenue = 0, invoices = 0, setQty = 0, setRevenue = 0, setNames = [];
+    ((book && book.docs) || []).forEach(function (d) {
+      if (!d || d.reversed || d.kind !== 'invoice') return;
+      var hit = false;
+      (d.lines || []).forEach(function (l) {
+        if (!l || !l.itemId) return;
+        var bq = lineBase(l);
+        if (l.itemId === valveId) {
+          qty += bq; revenue += bq * num(l.price); hit = true;
+        } else {
+          var it = item(book, l.itemId);
+          var inSet = it && (it.recipe || []).some(function (x) { return x && x.itemId === valveId; });
+          if (inSet) {
+            setQty += bq; setRevenue += bq * num(l.price); hit = true;
+            if (setNames.indexOf(it.name) < 0) setNames.push(it.name);
+          }
+        }
+      });
+      if (hit) invoices++;
+    });
+    return {
+      qty: r2(qty), revenue: r2(revenue), avgPrice: qty > 0 ? r2(revenue / qty) : 0, invoices: invoices,
+      setQty: r2(setQty), setRevenue: r2(setRevenue), setNames: setNames
+    };
+  }
+
+  /* ---------- المخزون ---------- */
+  function stock(book, productId) {
+    var prod = product(book, productId);
+    if (!prod) return { ownKg: 0, inj: [], valves: 0, valvesValue: 0, ownKgValue: 0 };
+    var ownWhId = prod.ownWhId && wh(book, prod.ownWhId) ? prod.ownWhId : firstStore(book);
+    var ownKg = physicalAt(book, prod.rawItemId, ownWhId);
+    var ownCost = costAt(book, prod.rawItemId, ownWhId);
+    var inj = otherWhs(book).map(function (w) {
+      var kg = physicalAt(book, prod.rawItemId, w.id);
+      return { whId: w.id, name: w.party || w.name, kg: kg, costPerKg: costAt(book, prod.rawItemId, w.id), value: r2(kg * costAt(book, prod.rawItemId, w.id)) };
+    }).filter(function (x) { return Math.abs(x.kg) > 1e-9; });
+    var valves = physicalAt(book, prod.valveItemId, ownWhId);
+    var av = averages(book, prod.id);
+    var valveCost = av.costPerValve || 0;
+    return {
+      ownWhId: ownWhId, ownKg: ownKg, ownCostPerKg: ownCost, ownKgValue: r2(ownKg * ownCost),
+      inj: inj, valves: valves, valvesValue: r2(valves * valveCost), costPerValve: valveCost
+    };
+  }
+  /* الخامة اللي عند الراجل بتعمل كام مفتاح تقريبًا — بالمتوسط الفعلي مش بتقدير */
+  function estimateValves(book, productId, kg) {
+    var av = averages(book, productId);
+    var prod = product(book, productId);
+    var grams = av.grams || (prod ? num(prod.grams) : 0);
+    if (!(grams > 0) || !(num(kg) > 0)) return 0;
+    var wastePct = av.count ? av.wastagePct : (prod ? num(prod.wastagePct) : 0);
+    var net = num(kg) * 1000 * (1 - wastePct / 100);
+    return Math.floor(net / grams);
+  }
+
+  /* ---------- الشركاء والتوزيع ---------- */
+  function partners(book) { return read(book).partners.slice(); }
+  function sharesTotal(book) {
+    return r2(read(book).partners.reduce(function (s, x) { return s + num(x.share); }, 0));
+  }
+  function savePartners(book, list) {
+    var p = ensure(book), arr = Array.isArray(list) ? list : [];
+    if (!arr.length) return { error: 'اكتب اسم شريك واحد على الأقل' };
+    var seen = {}, out = [];
+    for (var i = 0; i < arr.length; i++) {
+      var nm = str(arr[i].name), sh = num(arr[i].share);
+      if (!nm) return { error: 'اسم الشريك رقم ' + (i + 1) + ' فاضي' };
+      if (seen[nm]) return { error: 'الاسم «' + nm + '» مكرر — كل شريك باسم مختلف' };
+      seen[nm] = 1;
+      if (!(sh > 0)) return { error: 'نصيب ' + nm + ' لازم يكون أكبر من صفر' };
+      if (sh > 100) return { error: 'نصيب ' + nm + ' أكبر من 100%' };
+      var ex = p.partners.filter(function (x) { return x.id === arr[i].id || x.name === nm; })[0];
+      out.push({ id: ex ? ex.id : uid('pls'), name: nm, share: sh });
+    }
+    var tot = r2(out.reduce(function (s, x) { return s + x.share; }, 0));
+    if (Math.abs(tot - 100) > 0.01) return { error: 'مجموع الأنصبة لازم يكون 100% — دلوقتي ' + fmt(tot) + '%' };
+    p.partners = out;
+    return { ok: out };
+  }
+  function partner(book, id) {
+    return read(book).partners.filter(function (x) { return x.id === id; })[0] || null;
+  }
+
+  /* توزيع ربح: المبلغ جاي من حساب الشركة (إيراد − تكلفة − مصروفات) في الشاشة.
+     الوحدة بتقسمه بالأنصبة وتسجّل حق كل شريك. */
+  function distribute(book, data) {
+    var p = ensure(book), d = data || {};
+    var amount = r2(d.amount);
+    if (!(amount > 0)) return { error: 'مبلغ التوزيع لازم يكون أكبر من صفر' };
+    if (!p.partners.length) return { error: 'حدّد الشركاء وأنصبتهم الأول' };
+    var tot = sharesTotal(book);
+    if (Math.abs(tot - 100) > 0.01) return { error: 'مجموع الأنصبة ' + fmt(tot) + '% — لازم 100% قبل التوزيع' };
+    var date = isDate(d.date) ? d.date : todayStr();
+    var no = nextSeq(book, DIST_NO, DIST_NO);
+    var lines = [], left = amount;
+    p.partners.forEach(function (x, i) {
+      var amt = (i === p.partners.length - 1) ? r2(left) : r2(amount * num(x.share) / 100);
+      left = r2(left - amt);
+      lines.push({ partnerId: x.id, name: x.name, share: num(x.share), amount: amt, paid: false });
+    });
+    var rec = { id: uid('pld'), no: no, date: date, amount: amount, lines: lines,
+      basis: str(d.basis), note: str(d.note), from: d.from || '', to: d.to || '', reversed: false };
+    p.dists.push(rec);
+    lines.forEach(function (l) {
+      p.moves.push({ id: uid('plv'), date: date, partnerId: l.partnerId, amount: l.amount, kind: 'share', ref: no, note: str(d.note) });
+    });
+    rec.ok = true; return rec;
+  }
+
+  /* تحويل أرباح بين الشركاء: بيمنع التحويل أكبر من الرصيد المتاح للشريك */
+  function transfer(book, data) {
+    var p = ensure(book), d = data || {};
+    var amount = r2(d.amount);
+    if (!(amount > 0)) return { error: 'مبلغ التحويل لازم يكون أكبر من صفر' };
+    if (!d.fromId || !d.toId) return { error: 'اختار الشريك اللي بيتحوّل منه واللي بيتحوّل له' };
+    if (d.fromId === d.toId) return { error: 'نفس الشريك — اختار شريكين مختلفين' };
+    var from = p.partners.filter(function (x) { return x.id === d.fromId; })[0];
+    var to = p.partners.filter(function (x) { return x.id === d.toId; })[0];
+    if (!from || !to) return { error: 'الشريك مش موجود' };
+    var bal = balances(book).partners.filter(function (x) { return x.id === d.fromId; })[0];
+    var avail = bal ? bal.available : 0;
+    if (amount > avail + 0.005) {
+      return { error: 'المتاح لـ' + from.name + ' ' + fmt(avail) + ' ج.م بس — مش هينفع نحوّل ' + fmt(amount) };
+    }
+    var date = isDate(d.date) ? d.date : todayStr();
+    var rec = { id: uid('plt'), date: date, fromId: d.fromId, toId: d.toId, amount: amount, note: str(d.note) };
+    p.transfers.push(rec);
+    p.moves.push({ id: uid('plv'), date: date, partnerId: d.fromId, amount: -amount, kind: 'transfer_out', ref: to.name, note: str(d.note) });
+    p.moves.push({ id: uid('plv'), date: date, partnerId: d.toId, amount: amount, kind: 'transfer_in', ref: from.name, note: str(d.note) });
+    rec.ok = true; return rec;
+  }
+
+  function markPaid(book, distId, partnerId, paid) {
+    var p = ensure(book);
+    var dist = p.dists.filter(function (x) { return x.id === distId; })[0];
+    if (!dist) return { error: 'التوزيع مش موجود' };
+    var line = (dist.lines || []).filter(function (x) { return x.partnerId === partnerId; })[0];
+    if (!line) return { error: 'الشريك مش في التوزيع ده' };
+    line.paid = !!paid;
+    if (paid) line.paidAt = todayStr(); else delete line.paidAt;
+    line.ok = true; return line;
+  }
+
+  function balances(book) {
+    var p = read(book);
+    var out = (p.partners || []).map(function (x) {
+      var share = 0, tin = 0, tout = 0, paid = 0;
+      (p.dists || []).forEach(function (d) {
+        if (d.reversed) return;
+        (d.lines || []).forEach(function (l) {
+          if (l.partnerId !== x.id) return;
+          share += num(l.amount);
+          if (l.paid) paid += num(l.amount);
+        });
+      });
+      (p.moves || []).forEach(function (m) {
+        if (m.partnerId !== x.id) return;
+        if (m.kind === 'transfer_in') tin += num(m.amount);
+        else if (m.kind === 'transfer_out') tout += num(m.amount);
+      });
+      return { id: x.id, name: x.name, share: num(x.share),
+        shares: r2(share), transferIn: r2(tin), transferOut: r2(Math.abs(tout)), paid: r2(paid),
+        available: r2(share + tin + tout - paid) };
+    });
+    var tot = r2(out.reduce(function (s, x) { return s + x.available; }, 0));
+    return { partners: out, total: tot };
+  }
+
+  /* ---------- شيتات الإكسل ---------- */
+  function sheets(book) {
+    var H = function (a) { return a.map(function (t) { return { v: t, t: 'h' }; }); };
+    var X = function (v) { return { v: v == null ? '' : String(v), t: 's' }; };
+    var N = function (n) { return { v: num(n), t: 'n' }; };
+    var B = function (n) { return { v: num(n), t: 'nb' }; };
+    var D = function (d) { return { v: d || '', t: 'd' }; };
+    var prod = product(book);
+    var S = [];
+    var sum = [[{ v: 'البلاستيك — ' + (prod ? prod.name : 'لسه مفيش منتج'), t: 'ttl' }],
+      [{ v: 'من ' + ((book.meta && book.meta.startDate) || '') + ' لحد النهارده', t: 'tb' }], []];
+    if (!prod) {
+      sum.push([{ v: 'الوحدة لسه مش متظبطة: مفيش منتج ولا مخزن محقن.', t: 'tb' }]);
+      S.push({ name: 'البلاستيك', widths: [30, 16, 16, 16, 16], rows: sum, freeze: 0, filter: null });
+      return S;
+    }
+    var st = stock(book, prod.id), av = averages(book, prod.id), sl = sales(book, prod.id);
+    sum.push([{ v: 'المخزون', t: 'tb' }]);
+    sum.push(H(['البند', 'الكمية', 'الوحدة', 'القيمة']));
+    sum.push([X('خامة عندي'), N(st.ownKg), X('كجم'), B(st.ownKgValue)]);
+    st.inj.forEach(function (w) { sum.push([X('خامة عند ' + w.name), N(w.kg), X('كجم'), B(w.value)]); });
+    sum.push([X('مفتاح جاهز في مخزني'), N(st.valves), X('قطعة'), B(st.valvesValue)]);
+    sum.push([]);
+    sum.push([{ v: 'المتوسطات', t: 'tb' }]);
+    sum.push(H(['البند', 'القيمة', 'الوحدة', 'من كام تشغيلة']));
+    sum.push([X('جرام في المفتاح'), N(av.grams), X('جرام'), N(av.count)]);
+    sum.push([X('نسبة الهالك'), N(av.wastagePct), X('%'), N(av.count)]);
+    sum.push([X('تكلفة المفتاح المباشرة'), N(av.costPerValve), X('ج.م'), N(av.count)]);
+    sum.push([X('متوسط سعر البيع'), N(sl.avgPrice), X('ج.م'), N(sl.invoices)]);
+    sum.push([X('الفرق في المفتاح'), N(r2(sl.avgPrice - av.costPerValve)), X('ج.م'), '']);
+    sum.push([]);
+    var mo = (read(book).moulds || []).map(function (m) {
+      var c = mouldCosts(book, m.id);
+      return { m: m, c: c };
+    });
+    if (mo.length) {
+      sum.push([{ v: 'الأسطمبة', t: 'tb' }]);
+      sum.push(H(['الأسطمبة', 'تكلفتها', 'صيانة', 'تشغيل', 'إجمالي المصاريف']));
+      mo.forEach(function (x) { sum.push([X(x.m.name), B(x.m.cost), B(x.c.maintenance), B(x.c.running), B(x.c.total)]); });
+      sum.push([]);
+    }
+    var bl = balances(book);
+    if (bl.partners.length) {
+      sum.push([{ v: 'الشركاء', t: 'tb' }]);
+      sum.push(H(['الشريك', 'النصيب %', 'حقّه من التوزيع', 'تحويل داخل', 'تحويل خارج', 'اتصرف', 'المتاح']));
+      bl.partners.forEach(function (x) { sum.push([X(x.name), N(x.share), B(x.shares), B(x.transferIn), B(x.transferOut), B(x.paid), B(x.available)]); });
+      sum.push([{ v: 'الإجمالي', t: 'hn' }, '', '', '', '', '', B(bl.total)]);
+    }
+    S.push({ name: 'البلاستيك', widths: [30, 16, 16, 16, 16, 14, 14], rows: sum, freeze: 0, filter: null });
+
+    var rr = [[{ v: 'تشغيلات البلاستيك', t: 'ttl' }], []];
+    rr.push(H(['الرقم', 'التاريخ', 'المنتج', 'عند مين', 'خامة (كجم)', 'هالك (كجم)', 'هالك %', 'مفاتيح', 'جرام/مفتاح', 'تكلفة تشغيل', 'تكلفة المفتاح', 'إجمالي التكلفة']));
+    var list = read(book).runs.slice().reverse();
+    list.forEach(function (r) {
+      rr.push([X(r.no), D(r.date), X(itemName(book, prod.valveItemId)), X(whName(book, r.injectorWhId)),
+        N(r.kg), N(r.wasteKg), N(r.wastagePct), N(r.qty), N(r.gramsPerValve), B(r.runCost), B(r.costPerValve), B(r.directCost)]);
+    });
+    S.push({ name: 'تشغيلات البلاستيك', widths: [13, 12, 22, 18, 12, 12, 10, 10, 12, 14, 14, 16], rows: rr, freeze: 1, filter: null });
+    return S;
+  }
+
+  return {
+    V: V, empty: empty, ensure: ensure, read: read,
+    fmt: fmt, r2: r2, isDate: isDate,
+    products: products, product: product, saveProduct: saveProduct,
+    moulds: moulds, mould: mould, saveMould: saveMould, addMouldCost: addMouldCost, mouldCosts: mouldCosts,
+    runs: runs, run: run, addRun: addRun, reverseRun: reverseRun,
+    averages: averages, sales: sales, stock: stock, estimateValves: estimateValves,
+    physicalAt: physicalAt, costAt: costAt, otherWhs: otherWhs, firstStore: firstStore,
+    partners: partners, partner: partner, savePartners: savePartners, sharesTotal: sharesTotal,
+    distribute: distribute, transfer: transfer, markPaid: markPaid, balances: balances,
+    sheets: sheets
+  };
+})();
+if (typeof module !== 'undefined') module.exports = GM_PLASTICS;
+/* GHONEIM METAL — شاشة البلاستيك.
+   زي team-screen.js: الشاشة بتاخد أدوات البرنامج (db/save/render/toast/formModal...) من app.js
+   ومابتعملش أي حساب لوحدها — كل الحساب في plastics.js. */
+var GM_PLASTICS_SCREEN = (function () {
+  'use strict';
+
+  function create(deps) {
+    var D = deps, GM = deps.GM, PL = GM_PLASTICS;
+
+    function db() { return D.db(); }
+    function esc(s) { return D.esc(s == null ? '' : s); }
+    function fmt(n) { return GM.fmt(n); }
+    function money(n) { return GM.money(n); }
+
+    function tabOf() {
+      var h = String(location.hash || '');
+      if (h.indexOf('#/plastics/runs') === 0) return 'runs';
+      if (h.indexOf('#/plastics/mould') === 0) return 'mould';
+      if (h.indexOf('#/plastics/partners') === 0) return 'partners';
+      return 'home';
+    }
+    function plasticsCo() {
+      var cos = D.cos() || [];
+      return cos.filter(function (c) { return c && c.kind === 'plastics'; })[0] || null;
+    }
+    function isPlasticsOpen() {
+      var c = plasticsCo();
+      return !!(c && D.coActive() === c.id);
+    }
+
+    /* ---------- شاشة الشركة مش متعمولة / مش مفتوحة ---------- */
+    function noCompany() {
+      return D.pageHead('البلاستيك', 'خط مفتاح البوتاجاز البلاستيك — شركة جوه نفس المجموعة بدفتر لوحدها',
+        D.isOwner() ? '<button class="btn primary" data-act="plMakeCo">اعمل شركة البلاستيك</button>' : '') +
+        '<div class="card"><div class="card-h"><h3>لسه مفيش شركة بلاستيك</h3></div><div style="padding:4px 16px 16px">' +
+        '<p class="muted" style="line-height:1.9;margin:0 0 10px">البلاستيك بيشتغل على نفس البرنامج، بس بدفتره لوحده: خزنته ومخزنه وأصنافه وعملاءه وتقاريره. ' +
+        'مفيش رقم بيتجمع بينه وبين غنيم ميتل، والشركات التانية ماتتفتحش معاه.</p>' +
+        '<p class="muted" style="line-height:1.9;margin:0">دوس الزرار اللي فوق، وهيتعمل فاضي تمامًا من غير أي رقم — الأرقام إنت اللي تدخّلها.</p>' +
+        '</div></div>' +
+        (D.isOwner() ? '' : '<div class="card"><p class="empty">إنشاء الشركة للمالك بس.</p></div>');
+    }
+    function switchCard() {
+      var c = plasticsCo();
+      var b = D.readBook(c.id);
+      var line = '';
+      if (b) {
+        var st = PL.stock(b);
+        line = '<p class="muted" style="line-height:1.9;margin:8px 0 0">اللي فيها دلوقتي: مفتاح جاهز ' + fmt(st.valves) + ' قطعة، وخامة عندك ' + fmt(st.ownKg) + ' كجم.</p>';
+      }
+      return D.pageHead('البلاستيك', 'الشركة موجودة بس مش مفتوحة', '') +
+        '<div class="card"><div class="card-h"><h3>افتح شركة البلاستيك</h3></div><div style="padding:4px 16px 16px">' +
+        '<p class="muted" style="line-height:1.9;margin:0">عشان تشتغل على البلاستيك، لازم تكون شركة البلاستيك هي المفتوحة — كده كل حركة بتتسجل عليها لوحدها، وماتلخبطش أرقام الشركات التانية.</p>' +
+        line +
+        '<div class="qa" style="margin-top:12px"><button class="btn primary" data-act="plOpenCo">افتح شركة ' + esc(c.name) + '</button>' +
+        '<button class="btn ghost" data-go="#/companies">شاشة الشركات</button></div>' +
+        '</div></div>';
+    }
+
+    /* ---------- رأس الشاشة والتابات ---------- */
+    function head(b, active) {
+      var t = tabOf();
+      var tab = function (h, key, label) {
+        return '<button class="btn sm ' + (t === key ? 'primary' : 'ghost') + '" data-go="' + h + '">' + label + '</button>';
+      };
+      var acts = '';
+      if (t === 'runs') acts = '<button class="btn" data-act="plSendRaw">ابعت خامة للراجل</button><button class="btn primary" data-act="plNewRun">+ تشغيلة</button>';
+      if (t === 'mould') acts = '<button class="btn" data-act="plMouldCost">+ مصروف أسطمبة</button><button class="btn primary" data-act="plSetupMould">+ أسطمبة</button>';
+      if (t === 'partners') acts = '<button class="btn" data-act="plTransfer">تحويل أرباح</button><button class="btn primary" data-act="plDist">وزّع ربح</button>';
+      if (t === 'home') acts = '<button class="btn primary" data-act="plNewRun">+ تشغيلة</button>';
+      return D.pageHead('البلاستيك — ' + esc(D.coName ? D.coName() : ''), 'مفتاح بوتاجاز بلاستيك: خامة عند الراجل، مفتاح جاهز في مخزني، وربح بيتقسم على الشركاء', acts) +
+        '<div class="card" style="margin-bottom:10px"><div class="qa wrap" style="padding:10px 12px">' +
+        tab('#/plastics', 'home', 'لوحة البلاستيك') +
+        tab('#/plastics/runs', 'runs', 'التشغيلات') +
+        tab('#/plastics/mould', 'mould', 'الأسطمبة') +
+        tab('#/plastics/partners', 'partners', 'الشركاء والتوزيع') +
+        '</div></div>';
+    }
+
+    function kpi(label, val, unit, cls) {
+      return '<div class="kpi ' + (cls || '') + '"><span>' + label + '</span><b>' + val + '</b><i>' + (unit == null ? 'ج.م' : unit) + '</i></div>';
+    }
+
+    /* ---------- لوحة البلاستيك ---------- */
+    function homeTab(b) {
+      var prod = PL.product(b);
+      var setup = [];
+      if (!prod) setup.push(['المنتج', 'حدّد صنف المفتاح وصنف الخامة', 'plSetupProduct', 'اظبط المنتج']);
+      else {
+        if (!(prod.grams > 0)) setup.push(['جرامات المفتاح', 'لسه مش مكتوبة — المتوسط بيتحسب من التشغيلات لحد ما تكتبها', 'plSetupProduct', 'اكتب الجرامات']);
+        if (!(prod.wastagePct > 0)) setup.push(['نسبة الهالك', 'لسه مش مكتوبة — بتتحسب من التشغيلات برضه', 'plSetupProduct', 'اكتب النسبة']);
+      }
+      if (!PL.otherWhs(b).length) setup.push(['المحقن', 'مفيش مخزن «عند الغير» للراجل اللي بيحقن', 'plNewInjector', 'ضيف المحقن']);
+      if (!PL.moulds(b).length) setup.push(['الأسطمبة', 'مسجّلة عندك كأصل؟ مصاريف الصيانة والتشغيل بتتحسب عليها', 'plSetupMould', 'ضيف الأسطمبة']);
+      if (!PL.partners(b).length) setup.push(['الشركاء', 'حدّد التلاتة ونصيب كل واحد — من غيرهم مفيش توزيع', 'plPartners', 'حدّد الشركاء']);
+
+      var setupCard = setup.length ? '<div class="card" style="border:2px solid var(--border)"><div class="card-h"><h3>ناقص ' + setup.length + ' حاجة عشان الحساب يبقى مظبوط</h3></div>' +
+        '<div style="padding:4px 16px 14px">' + setup.map(function (s) {
+          return '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)">' +
+            '<div><b>' + esc(s[0]) + '</b><div class="muted" style="font-size:12px;line-height:1.7">' + esc(s[1]) + '</div></div>' +
+            '<button class="btn sm" data-act="' + s[2] + '">' + s[3] + '</button></div>';
+        }).join('') + '</div></div>' : '';
+
+      if (!prod) return setupCard + '<div class="card"><p class="empty">ابدأ بالمنتج: اختار صنف المفتاح الجاهز وصنف الخامة، وبعدها التشغيلات.</p></div>';
+
+      var st = PL.stock(b, prod.id);
+      var av = PL.averages(b, prod.id);
+      var sl = PL.sales(b, prod.id);
+      var margin = sl.avgPrice > 0 ? PL.r2(sl.avgPrice - av.costPerValve) : 0;
+      var marginPct = sl.avgPrice > 0 ? PL.r2(margin / sl.avgPrice * 100) : 0;
+      var injKg = st.inj.reduce(function (s, x) { return s + x.kg; }, 0);
+      var est = PL.estimateValves(b, prod.id, injKg);
+
+      var avgNote = av.count === 0
+        ? 'لسه مفيش تشغيلة واحدة — مفيش متوسط. سجّل أول تشغيلة والأرقام هتتحسب من الواقع مش من تقدير.'
+        : (av.settled
+          ? 'المتوسط محسوب من ' + av.count + ' تشغيلة و' + fmt(av.qty) + ' مفتاح — رقم فعلي من شغلك.'
+          : 'الرقم ده من تشغيلة واحدة بس (' + fmt(av.qty) + ' مفتاح). المتوسط بيثبت بعد 2-3 عمليات زي ما قلت.');
+
+      return setupCard +
+        '<div class="card"><div class="card-h"><h3>الأرقام دلوقتي</h3><span class="muted" style="font-size:12px">' + esc(prod.name) + '</span></div>' +
+        '<div style="padding:12px 16px"><div class="kpis small" style="margin:0">' +
+        kpi('مفتاح جاهز في مخزني', fmt(st.valves), 'قطعة', 'blue') +
+        kpi('خامة عندي', fmt(st.ownKg), 'كجم') +
+        kpi('خامة عند الراجل', fmt(injKg), 'كجم') +
+        kpi('تكلفة المفتاح', fmt(av.costPerValve), 'ج.م') +
+        kpi('متوسط سعر البيع', sl.avgPrice > 0 ? fmt(sl.avgPrice) : '—', 'ج.م', 'green') +
+        kpi('الفرق في المفتاح', sl.avgPrice > 0 ? fmt(margin) : '—', 'ج.م', margin < 0 ? 'red' : 'green') +
+        '</div>' +
+        '<p class="muted" style="font-size:12px;line-height:1.9;margin:10px 0 0">' + esc(avgNote) + '</p>' +
+        (sl.avgPrice > 0 ? '<p class="muted" style="font-size:12px;line-height:1.9;margin:4px 0 0">الهامش ' + fmt(marginPct) + '% — من ' + sl.invoices + ' فاتورة فيها ' + fmt(sl.qty) + ' مفتاح.</p>' : '') +
+        (est > 0 ? '<p class="muted" style="font-size:12px;line-height:1.9;margin:4px 0 0">الخامة اللي عند الراجل تعمل حوالي <b>' + fmt(est) + '</b> مفتاح بالمتوسط الحالي.</p>' : '') +
+        '</div></div>' +
+        '<div class="card"><div class="card-h"><h3>المخزون بالتفصيل</h3></div><div style="padding:4px 16px 14px">' +
+        '<div class="tblwrap"><table class="tbl"><thead><tr><th>الحاجة</th><th>فين</th><th>الكمية</th><th>تكلفة الوحدة</th></tr></thead><tbody>' +
+        '<tr><td><b>' + esc(PL.product(b) ? (b.items.filter(function (i) { return i.id === prod.rawItemId; })[0] || {}).name : '') + '</b></td><td>مخزني</td><td>' + fmt(st.ownKg) + ' كجم</td><td>' + fmt(st.ownCostPerKg) + '</td></tr>' +
+        st.inj.map(function (w) {
+          return '<tr><td><b>خامة</b></td><td>' + esc(w.name) + '</td><td>' + fmt(w.kg) + ' كجم</td><td>' + fmt(w.costPerKg) + '</td></tr>';
+        }).join('') +
+        '<tr><td><b>' + esc(prod.name) + '</b></td><td>مخزني</td><td>' + fmt(st.valves) + ' قطعة</td><td>' + fmt(st.costPerValve) + '</td></tr>' +
+        '</tbody></table></div>' +
+        '<p class="muted" style="font-size:11.5px;line-height:1.8;margin:8px 0 0">الخامة اللي عند الراجل ملكك وبتتحسب في قيمة مخزونك — بتشوفها كمان في شاشة «مخزون عند الغير».</p>' +
+        '</div></div>' +
+        '<div class="card"><div class="card-h"><h3>الشيت والإكسل</h3></div><div style="padding:4px 16px 14px">' +
+        '<p class="muted" style="line-height:1.9;margin:0 0 10px">شيتات البلاستيك بقت جوه تصدير الإكسل بتاع البرنامج (شيت «البلاستيك» وشيت «تشغيلات البلاستيك»). ' +
+        'الشيت الأونلاين اللي بيتحدّث لوحده للشركاء متعطّل لحد ما اتصال جوجل يرجع — ساعتها الشيت ده هو اللي هيتبعت.</p>' +
+        '<button class="btn" data-act="plExcel">نزّل شيت الإكسل دلوقتي</button>' +
+        '</div></div>';
+    }
+
+    /* ---------- التشغيلات ---------- */
+    function runsTab(b) {
+      var prod = PL.product(b);
+      if (!prod) return '<div class="card"><p class="empty">اظبط المنتج الأول من لوحة البلاستيك.</p></div>';
+      var list = PL.read(b).runs.slice().reverse();
+      var rows = list.map(function (r) {
+        var st = r.reversed ? '<span class="pill rev">معكوس</span>' : '<span class="pill ok">محسوب</span>';
+        return '<tr><td class="mono">' + esc(r.no) + '<div class="muted" style="font-size:11px">' + esc(r.date) + '</div></td>' +
+          '<td>' + esc(D.whName ? D.whName(r.injectorWhId) : '') + '</td>' +
+          '<td>' + fmt(r.kg) + ' كجم</td>' +
+          '<td>' + fmt(r.wasteKg) + ' كجم<div class="muted" style="font-size:11px">' + fmt(r.wastagePct) + '%</div></td>' +
+          '<td>' + fmt(r.qty) + '</td>' +
+          '<td>' + fmt(r.gramsPerValve) + ' جم</td>' +
+          '<td>' + fmt(r.costPerValve) + (r.costIncomplete ? '<div class="muted" style="font-size:11px;color:var(--danger)">تكلفة الخامة مش مسجّلة</div>' : '') + '</td>' +
+          '<td>' + st + '</td>' +
+          '<td class="row-act">' + (r.reversed ? '' : '<button class="btn sm ghost" data-act="plRevRun" data-pl-id="' + r.id + '">عكس</button>') + '</td></tr>';
+      });
+      var av = PL.averages(b, prod.id);
+      return '<div class="card"><div class="card-h"><h3>المتوسطات</h3><span class="muted" style="font-size:12px">' + av.count + ' تشغيلة</span></div>' +
+        '<div style="padding:12px 16px"><div class="kpis small" style="margin:0">' +
+        kpi('جرام في المفتاح', fmt(av.grams), 'جرام') +
+        kpi('نسبة الهالك', fmt(av.wastagePct), '%') +
+        kpi('تكلفة المفتاح', fmt(av.costPerValve), 'ج.م') +
+        kpi('خامة مستهلكة', fmt(av.kg), 'كجم') +
+        '</div></div></div>' +
+        D.cardTable(['الرقم', 'عند مين', 'خامة', 'هالك', 'مفاتيح', 'جرام/مفتاح', 'تكلفة المفتاح', 'الحالة', ''],
+          rows, 'مفيش تشغيلات لسه. أول تشغيلة بتتسجل بزرار «+ تشغيلة».') +
+        '<div class="card"><div class="card-h"><h3>إزاي بتتسجل</h3></div><div style="padding:4px 16px 14px">' +
+        '<p class="muted" style="line-height:1.9;margin:0">1) بتبعت الخامة للراجل بزرار «ابعت خامة للراجل» — الخامة بتسيب مخزنك وتتسجل عنده (ملكك لسه).<br>' +
+        '2) لما ترجعلك المفاتيح، بتسجّل تشغيلة: الكيلو اللي اتحقن، عدد المفاتيح، الهالك، وتكلفة التشغيل. البرنامج بيطلع الجرامات وتكلفة المفتاح لوحده.<br>' +
+        '3) تكلفة الخامة بتيجي من سعر الكيلو اللي اشترت بيه فعلاً — مش رقم مكتوب في البرنامج.</p>' +
+        '</div></div>';
+    }
+
+    /* ---------- الأسطمبة ---------- */
+    function mouldTab(b) {
+      var ms = PL.moulds(b);
+      if (!ms.length) return '<div class="card"><p class="empty">مفيش أسطمبة مسجّلة. سجّل الأسطمبة كأصل، وبعدها مصاريف الصيانة والتشغيل بتتحسب عليها.</p></div>';
+      var av = PL.averages(b, PL.product(b) ? PL.product(b).id : '');
+      var produced = av.qty;
+      var blocks = ms.map(function (m) {
+        var c = PL.mouldCosts(b, m.id);
+        var perValve = produced > 0 ? PL.r2(c.total / produced) : 0;
+        var rows = c.lines.map(function (x) {
+          return '<tr><td>' + esc(x.date) + '</td><td>' + (x.type === 'maintenance' ? 'صيانة' : 'تشغيل') + '</td>' +
+            '<td>' + fmt(x.amount) + '</td><td>' + esc(x.note || '—') + '</td>' +
+            '<td class="mono">' + esc(x.docNo || '—') + '</td></tr>';
+        });
+        return '<div class="card"><div class="card-h"><h3>' + esc(m.name) + '</h3>' +
+          '<span class="muted" style="font-size:12px">تكلفة الأصل: ' + fmt(m.cost) + ' ج.م</span></div>' +
+          '<div style="padding:12px 16px"><div class="kpis small" style="margin:0">' +
+          kpi('صيانة', fmt(c.maintenance), 'ج.م', 'red') +
+          kpi('تشغيل', fmt(c.running), 'ج.م', 'red') +
+          kpi('إجمالي المصاريف', fmt(c.total), 'ج.م') +
+          kpi('نصيب المفتاح', produced > 0 ? fmt(perValve) : '—', 'ج.م') +
+          '</div>' +
+          '<p class="muted" style="font-size:11.5px;line-height:1.8;margin:10px 0 0">' +
+          'المصاريف دي مسجّلة مصروف حقيقي في الدفتر، فمابتتحطش تاني في تكلفة المفتاح — كده الحساب مبيتحسبش مرتين. ' +
+          '«نصيب المفتاح» رقم استرشادي: المصاريف ÷ ' + fmt(produced) + ' مفتاح منتج.</p></div>' +
+          (rows.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>البيان</th><th>المستند</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
+            : '<p class="muted" style="padding:0 16px 14px;margin:0">مفيش مصاريف على الأسطمبة دي لسه.</p>') +
+          '</div>';
+      }).join('');
+      return blocks;
+    }
+
+    /* ---------- الشركاء والتوزيع ---------- */
+    function partnersTab(b) {
+      var ps = PL.partners(b);
+      var bal = PL.balances(b);
+      var pr = GM.profitFor(b, (b.meta && b.meta.startDate) || '0000-01-01', '9999-12-31');
+      var dists = PL.read(b).dists.slice().reverse();
+      var distributed = PL.r2(dists.reduce(function (s, d) { return s + (d.reversed ? 0 : d.amount); }, 0));
+      var remaining = PL.r2(pr.profit - distributed);
+
+      var shareRows = bal.partners.map(function (x) {
+        return '<tr><td><b>' + esc(x.name) + '</b></td><td>' + fmt(x.share) + '%</td>' +
+          '<td>' + fmt(x.shares) + '</td><td>' + fmt(x.transferIn) + '</td><td>' + fmt(x.transferOut) + '</td>' +
+          '<td>' + fmt(x.paid) + '</td><td><b>' + fmt(x.available) + '</b></td></tr>';
+      });
+      var distRows = dists.map(function (d) {
+        return '<tr><td class="mono">' + esc(d.no) + '<div class="muted" style="font-size:11px">' + esc(d.date) + '</div></td>' +
+          '<td>' + fmt(d.amount) + '</td>' +
+          '<td>' + (d.lines || []).map(function (l) {
+            return esc(l.name) + ' ' + fmt(l.amount) + ' <button class="btn sm ghost" style="padding:2px 6px;font-size:11px" data-act="plPaid" data-pl-id="' + d.id + '" data-pl-pid="' + l.partnerId + '" data-pl-paid="' + (l.paid ? '0' : '1') + '">' + (l.paid ? 'اتصرف ✓' : 'علّم كمصروف') + '</button>';
+          }).join('<br>') + '</td>' +
+          '<td>' + esc(d.note || '—') + '</td></tr>';
+      });
+
+      return '<div class="card"><div class="card-h"><h3>ربح البلاستيك</h3></div><div style="padding:12px 16px">' +
+        '<div class="kpis small" style="margin:0">' +
+        kpi('الإيراد', fmt(pr.revenue), 'ج.م', 'blue') +
+        kpi('تكلفة المبيعة', fmt(pr.cogs), 'ج.م') +
+        kpi('المصروفات', fmt(pr.expenses), 'ج.م', 'red') +
+        kpi('الربح', fmt(pr.profit), 'ج.م', pr.profit < 0 ? 'red' : 'green') +
+        kpi('اتوزّع', fmt(distributed), 'ج.م') +
+        kpi('الباقي', fmt(remaining), 'ج.م', remaining < 0 ? 'red' : '') +
+        '</div>' +
+        '<p class="muted" style="font-size:11.5px;line-height:1.8;margin:10px 0 0">الربح محسوب من دفاتر شركة البلاستيك نفسها: المبيعات المفوترة − تكلفة البضاعة المبيعة − المصروفات. ' +
+        'التوزيع بيسجّل حق كل شريك، ومش مصروف — الفلوس اللي بتطلع من الخزنة بتتسجل في الخزنة.</p></div></div>' +
+        (ps.length ? '<div class="card"><div class="card-h"><h3>حقوق الشركاء</h3>' +
+          '<button class="btn sm ghost" data-act="plPartners">تعديل الأنصبة</button></div>' +
+          '<div class="tblwrap"><table class="tbl"><thead><tr><th>الشريك</th><th>النصيب</th><th>حقّه من التوزيع</th><th>تحويل داخل</th><th>تحويل خارج</th><th>اتصرف</th><th>المتاح</th></tr></thead><tbody>' +
+          shareRows.join('') + '</tbody></table></div>' +
+          '<p class="muted" style="padding:0 16px 12px;margin:0;font-size:11.5px">«المتاح» = حقه من التوزيع + اللي اتحوّل له − اللي اتحوّل منه − اللي اتصرف.</p></div>'
+          : '<div class="card"><p class="empty">حدّد الشركاء وأنصبتهم — من غيرهم مفيش توزيع ولا تحويل.</p><div style="padding:0 16px 14px"><button class="btn primary" data-act="plPartners">حدّد الشركاء</button></div></div>') +
+        '<div class="card"><div class="card-h"><h3>التوزيعات</h3></div>' +
+        (distRows.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الرقم</th><th>المبلغ</th><th>الأنصبة</th><th>ملاحظة</th></tr></thead><tbody>' + distRows.join('') + '</tbody></table></div>'
+          : '<p class="empty">مفيش توزيعات لسه.</p>') + '</div>';
+    }
+
+    /* ---------- الشاشة ---------- */
+    function screen() {
+      var co = plasticsCo();
+      if (!co) return noCompany();
+      if (!isPlasticsOpen()) return switchCard();
+      var b = db();
+      var t = tabOf();
+      var body = t === 'runs' ? runsTab(b) : t === 'mould' ? mouldTab(b) : t === 'partners' ? partnersTab(b) : homeTab(b);
+      return head(b, t) + body;
+    }
+
+    /* ---------- الأدوات ---------- */
+    function done(msg) { D.save(); D.render(); if (msg) D.toast(msg); }
+    function fail(res) {
+      if (res && res.error) { D.toast(res.error, true); return true; }
+      return false;
+    }
+    function itemOpts(kind) {
+      var b = db();
+      var list = (b.items || []).filter(function (i) { return i && i.name; });
+      return list.map(function (i) { return { value: i.id, label: i.name + (i.unit ? ' — ' + i.unit : '') }; });
+    }
+    function whOpts(onlyOther) {
+      var b = db();
+      return (b.whs || []).filter(function (w) { return onlyOther ? w.kind === 'other' : w.kind !== 'other'; })
+        .map(function (w) { return { value: w.id, label: w.party || w.name }; });
+    }
+    function accOpts() {
+      var b = db();
+      return (b.accounts || []).map(function (a) { return { value: a.id, label: a.name }; });
+    }
+    function expCatFor(type) {
+      var b = db();
+      GM.ensureExpCats(b);
+      var name = type === 'running' ? 'تشغيل الأسطمبة' : 'صيانة الأسطمبة';
+      var found = b.expCats.filter(function (c) { return c.name === name; })[0];
+      if (!found) { found = { id: GM.uid('ec'), name: name }; b.expCats.push(found); }
+      return found;
+    }
+
+    /* ---------- الأفعال ---------- */
+    function act(t) {
+      var a = t.dataset ? t.dataset.act : '';
+      if (!a || a.indexOf('pl') !== 0) return false;
+      var b = db();
+
+      if (a === 'plMakeCo') {
+        if (!D.isOwner()) { D.toast('إنشاء شركة للمالك بس', true); return true; }
+        D.formModal('شركة البلاستيك', [{ name: 'name', label: 'اسم الشركة', value: 'غنيم بلاستيك' }], 'إنشاء', function (d) {
+          var nm = String(d.name || '').trim();
+          if (!nm) return D.toast('اكتب اسم الشركة', true);
+          D.coAdd(nm, 'plastics');
+        });
+        return true;
+      }
+      if (a === 'plOpenCo') {
+        var co = plasticsCo();
+        if (co) D.coSwitch(co.id);
+        return true;
+      }
+      if (!isPlasticsOpen()) { D.toast('افتح شركة البلاستيك الأول', true); return true; }
+
+      if (a === 'plMakeItems') {
+        var nmV = 'مفتاح بوتاجاز بلاستيك', nmR = 'بولي امايد';
+        b.items = b.items || [];
+        b.units = b.units || [];
+        if (!b.items.some(function (i) { return i.name === nmV; })) b.items.push({ id: GM.uid('i'), code: '', name: nmV, unit: 'قطعة', cat: 'product', catName: '', min: 0, buy: 0, price: 0, cost: 0, types: [], costRows: [], vendors: [], customers: [], units: [], lead: 0, terms: '', termDays: 0, moq: 0, waste: null, tax: false });
+        if (!b.items.some(function (i) { return i.name === nmR; })) b.items.push({ id: GM.uid('i'), code: '', name: nmR, unit: 'كجم', cat: 'product', catName: '', min: 0, buy: 0, price: 0, cost: 0, types: [], costRows: [], vendors: [], customers: [], units: [], lead: 0, terms: '', termDays: 0, moq: 0, waste: null, tax: false });
+        ['قطعة', 'كجم'].forEach(function (u) { if (b.units.indexOf(u) < 0) b.units.push(u); });
+        done('اتعملوا الصنفين — من غير أي سعر، إنت اللي تكتبه');
+        return true;
+      }
+      if (a === 'plSetupProduct') {
+        var prod = PL.product(b);
+        var opts = itemOpts();
+        if (opts.length < 2) {
+          D.confirmBox('الصنفين مش موجودين', 'محتاج صنف للمفتاح الجاهز وصنف للخامة (بولي امايد). أعملك الاتنين فاضيين من غير أسعار؟', 'اعملهم', function () { act({ dataset: { act: 'plMakeItems' } }); });
+          return true;
+        }
+        D.formModal(prod ? 'إعداد المنتج' : 'منتج جديد', [
+          { name: 'name', label: 'اسم المنتج', value: prod ? prod.name : 'مفتاح بوتاجاز بلاستيك' },
+          { name: 'valveItemId', label: 'صنف المفتاح الجاهز', type: 'select', value: prod ? prod.valveItemId : '', options: opts },
+          { name: 'rawItemId', label: 'صنف الخامة (بولي امايد)', type: 'select', value: prod ? prod.rawItemId : '', options: opts },
+          { name: 'ownWhId', label: 'المخزن اللي المفتاح بيدخله', type: 'select', value: prod ? prod.ownWhId : '', options: whOpts(false) },
+          { name: 'grams', label: 'جرامات المفتاح (لو معروفة — سيبها فاضية والمتوسط بيتحسب)', type: 'number', step: '0.01', value: prod ? (prod.grams || '') : '' },
+          { name: 'wastagePct', label: 'نسبة الهالك % (لو معروفة)', type: 'number', step: '0.01', value: prod ? (prod.wastagePct || '') : '' }
+        ], 'حفظ', function (d) {
+          d.id = prod ? prod.id : '';
+          if (fail(PL.saveProduct(b, d))) return;
+          done('اتحفظ المنتج');
+        });
+        return true;
+      }
+      if (a === 'plNewInjector') {
+        D.formModal('المحقن (اللي بيحقن عندنا)', [
+          { name: 'name', label: 'اسم المخزن', value: 'عند المحقن' },
+          { name: 'party', label: 'اسم الراجل أو الورشة' }
+        ], 'حفظ', function (d) {
+          var nm = String(d.name || '').trim();
+          if (!nm) return D.toast('الاسم مطلوب', true);
+          b.whs.push({ id: GM.uid('w'), name: nm, kind: 'other', party: String(d.party || '').trim() });
+          GM.log(b, 'مخزن عند الغير', nm);
+          done('اتضاف المخزن — الخامة اللي هتبعتهاله بتتسجل «عند الغير»');
+        });
+        return true;
+      }
+      if (a === 'plSetupMould') {
+        var m = t.dataset.plId ? PL.mould(b, t.dataset.plId) : null;
+        D.formModal(m ? 'تعديل الأسطمبة' : 'أسطمبة جديدة', [
+          { name: 'name', label: 'اسم الأسطمبة', value: m ? m.name : 'أسطمبة مفتاح بوتاجاز' },
+          { name: 'cost', label: 'تكلفتها (الأصل)', type: 'number', step: '0.01', value: m ? m.cost : 0 },
+          { name: 'date', label: 'تاريخ الشراء', type: 'date', value: m ? m.date : GM.today() },
+          { name: 'note', label: 'ملاحظات', value: m ? m.note : '' }
+        ], 'حفظ', function (d) {
+          d.id = m ? m.id : '';
+          var r = PL.saveMould(b, d);
+          if (fail(r)) return;
+          /* الأسطمبة أصل في الدفتر كمان — من غير ما تتسجل مصروف (الأصل مش مصروف) */
+          if (!m) {
+            b.assets = b.assets || [];
+            var asset = { id: GM.uid('as'), name: 'أسطمبة: ' + String(d.name || '').trim(), cost: Number(d.cost) || 0, date: d.date || GM.today(), note: String(d.note || '') };
+            b.assets.push(asset);
+            r.assetId = asset.id;
+          }
+          done('اتحفظت الأسطمبة');
+        });
+        return true;
+      }
+      if (a === 'plMouldCost') {
+        var ms = PL.moulds(b);
+        if (!ms.length) { D.toast('ضيف الأسطمبة الأول', true); return true; }
+        if (!accOpts().length) { D.toast('مفيش خزنة أو حساب — ضيفه من شاشة الخزنة الأول', true); return true; }
+        D.formModal('مصروف على الأسطمبة', [
+          { name: 'mouldId', label: 'الأسطمبة', type: 'select', options: ms.map(function (x) { return { value: x.id, label: x.name }; }) },
+          { name: 'type', label: 'النوع', type: 'select', options: [{ value: 'maintenance', label: 'صيانة' }, { value: 'running', label: 'تشغيل' }] },
+          { name: 'amount', label: 'المبلغ', type: 'number', step: '0.01', value: 0 },
+          { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() },
+          { name: 'accountId', label: 'اتدفع من', type: 'select', options: accOpts() },
+          { name: 'note', label: 'البيان' }
+        ], 'حفظ', function (d) {
+          var amount = Number(d.amount) || 0;
+          if (!(amount > 0)) return D.toast('المبلغ لازم يكون أكبر من صفر', true);
+          var cat = expCatFor(d.type);
+          var doc = GM.addExpense(b, { date: d.date, amount: amount, note: String(d.note || '') || (d.type === 'maintenance' ? 'صيانة أسطمبة' : 'تشغيل أسطمبة'), accountId: d.accountId, cat: cat.id });
+          if (!doc || doc.error) return D.toast((doc && doc.error) || 'مش هينفع نسجّل المصروف', true);
+          var r = PL.addMouldCost(b, { mouldId: d.mouldId, type: d.type, amount: amount, date: d.date, note: d.note, docId: doc.id, docNo: doc.no });
+          if (fail(r)) return;
+          done('اتسجل المصروف ' + doc.no);
+        });
+        return true;
+      }
+      if (a === 'plSendRaw') {
+        var prod0 = PL.product(b);
+        if (!prod0) { D.toast('اظبط المنتج الأول', true); return true; }
+        var injs = PL.otherWhs(b);
+        if (!injs.length) { D.toast('ضيف المحقن الأول (مخزن عند الغير)', true); return true; }
+        var stores = whOpts(false);
+        if (!stores.length) { D.toast('مفيش مخزن عندك', true); return true; }
+        D.formModal('ابعت خامة للراجل', [
+          { name: 'fromWh', label: 'من مخزني', type: 'select', options: stores },
+          { name: 'toWh', label: 'عند', type: 'select', options: injs.map(function (w) { return { value: w.id, label: w.party || w.name }; }) },
+          { name: 'kg', label: 'الكيلو', type: 'number', step: '0.01', value: 0 },
+          { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() }
+        ], 'تحويل', function (d) {
+          var kg = Number(d.kg) || 0;
+          if (!(kg > 0)) return D.toast('الكيلو لازم يكون أكبر من صفر', true);
+          var have = PL.physicalAt(b, prod0.rawItemId, d.fromWh);
+          if (have + 1e-9 < kg) return D.toast('الخامة في المخزن ده ' + fmt(have) + ' كجم بس', true);
+          var tr = GM.createTransfer(b, { fromWh: d.fromWh, toWh: d.toWh, date: d.date, lines: [{ itemId: prod0.rawItemId, qty: kg }] });
+          if (!tr || tr.error) return D.toast((tr && tr.error) || 'مش هينفع التحويل', true);
+          done('اتبعت ' + fmt(kg) + ' كجم — ' + tr.no);
+        });
+        return true;
+      }
+      if (a === 'plNewRun') {
+        var prod1 = PL.product(b);
+        if (!prod1) { D.toast('اظبط المنتج الأول', true); return true; }
+        var injs1 = PL.otherWhs(b);
+        if (!injs1.length) { D.toast('ضيف المحقن الأول (مخزن عند الغير)', true); return true; }
+        var mouldOpts = [{ value: '', label: 'من غير أسطمبة' }].concat(PL.moulds(b).map(function (x) { return { value: x.id, label: x.name }; }));
+        D.formModal('تشغيلة جديدة', [
+          { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() },
+          { name: 'injectorWhId', label: 'عند مين', type: 'select', options: injs1.map(function (w) { return { value: w.id, label: w.party || w.name }; }) },
+          { name: 'mouldId', label: 'الأسطمبة', type: 'select', options: mouldOpts },
+          { name: 'kgIssued', label: 'خامة اتحقنت (كجم)', type: 'number', step: '0.01', value: 0 },
+          { name: 'qtyProduced', label: 'عدد المفاتيح الطالعة', type: 'number', step: '1', value: 0 },
+          { name: 'wastageKg', label: 'الهالك (كجم)', type: 'number', step: '0.01', value: 0 },
+          { name: 'runCost', label: 'تكلفة التشغيل (اللي بيدفعه للراجل)', type: 'number', step: '0.01', value: 0 },
+          { name: 'note', label: 'ملاحظات' }
+        ], 'حفظ التشغيلة', function (d) {
+          d.productId = prod1.id;
+          var r = PL.addRun(b, d);
+          if (fail(r)) return;
+          done('اتسجلت ' + r.no + ' — تكلفة المفتاح ' + fmt(r.costPerValve) + ' ج.م');
+        });
+        return true;
+      }
+      if (a === 'plRevRun') {
+        var id = t.dataset.plId;
+        D.confirmBox('عكس التشغيلة', 'هيترجع المخزون زي ما كان، والمستند بيتعلّم «معكوس». مفيش حاجة بتتمسح.', 'اعكس', function () {
+          var r = PL.reverseRun(b, id);
+          if (fail(r)) return;
+          done('اتعكست');
+        }, true);
+        return true;
+      }
+      if (a === 'plPartners') {
+        var ps = PL.partners(b);
+        var rows = [0, 1, 2, 3].map(function (i) {
+          var p = ps[i] || {};
+          return '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+            '<input class="pl-pn" data-i="' + i + '" placeholder="اسم الشريك" value="' + esc(p.name || '') + '" style="flex:2;padding:8px">' +
+            '<input class="pl-ps" data-i="' + i + '" type="number" step="0.01" placeholder="%" value="' + (p.share == null ? '' : p.share) + '" style="flex:1;padding:8px">' +
+            '</div>';
+        }).join('');
+        D.openModal('الشركاء وأنصبتهم',
+          '<p class="muted" style="line-height:1.8;margin:0 0 10px">اكتب اسم كل شريك ونصيبه في المية. لازم المجموع 100%. اللي بيفضل فاضي بيتشال.</p>' + rows +
+          '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:0">مفيش نصيب ثابت في البرنامج — إنت اللي بتكتبه.</p>',
+          '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="plPSave">حفظ</button>');
+        document.getElementById('plPSave').onclick = function () {
+          var names = document.querySelectorAll('.pl-pn'), shares = document.querySelectorAll('.pl-ps');
+          var list = [];
+          for (var i = 0; i < names.length; i++) {
+            var nm = String(names[i].value || '').trim(), sh = String(shares[i].value || '').trim();
+            if (!nm && !sh) continue;
+            list.push({ name: nm, share: Number(sh) || 0 });
+          }
+          var r = PL.savePartners(b, list);
+          if (fail(r)) return;
+          D.closeModal(); done('اتحفظ الشركاء');
+        };
+        return true;
+      }
+      if (a === 'plDist') {
+        var bal1 = PL.balances(b);
+        if (!bal1.partners.length) { D.toast('حدّد الشركاء الأول', true); return true; }
+        var pr1 = GM.profitFor(b, (b.meta && b.meta.startDate) || '0000-01-01', '9999-12-31');
+        var dist0 = PL.read(b).dists.reduce(function (s, d) { return s + (d.reversed ? 0 : d.amount); }, 0);
+        var left = PL.r2(pr1.profit - dist0);
+        D.formModal('توزيع ربح', [
+          { name: 'amount', label: 'المبلغ (الباقي من الربح ' + fmt(left) + ' ج.م)', type: 'number', step: '0.01', value: left > 0 ? left : 0 },
+          { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() },
+          { name: 'note', label: 'ملاحظة' }
+        ], 'وزّع', function (d) {
+          var r = PL.distribute(b, { amount: Number(d.amount) || 0, date: d.date, note: d.note, basis: 'profit' });
+          if (fail(r)) return;
+          done('اتوزّع ' + fmt(r.amount) + ' ج.م على ' + r.lines.length + ' شريك — ' + r.no);
+        });
+        return true;
+      }
+      if (a === 'plTransfer') {
+        var ps2 = PL.partners(b);
+        if (ps2.length < 2) { D.toast('محتاج شريكين على الأقل', true); return true; }
+        var opts2 = ps2.map(function (x) { return { value: x.id, label: x.name }; });
+        D.formModal('تحويل أرباح بين الشركاء', [
+          { name: 'fromId', label: 'من', type: 'select', options: opts2 },
+          { name: 'toId', label: 'إلى', type: 'select', options: opts2 },
+          { name: 'amount', label: 'المبلغ', type: 'number', step: '0.01', value: 0 },
+          { name: 'date', label: 'التاريخ', type: 'date', value: GM.today() },
+          { name: 'note', label: 'ملاحظة' }
+        ], 'حوّل', function (d) {
+          var r = PL.transfer(b, d);
+          if (fail(r)) return;
+          done('اتحوّل ' + fmt(r.amount));
+        });
+        return true;
+      }
+      if (a === 'plPaid') {
+        var paid = t.dataset.plPaid === '1';
+        var r2 = PL.markPaid(b, t.dataset.plId, t.dataset.plPid, paid);
+        if (fail(r2)) return true;
+        done(paid ? 'اتعلّم كمصروف' : 'اتشال علامة الصرف');
+        return true;
+      }
+      if (a === 'plExcel') {
+        if (D.hidePrices()) { D.toast('حساب الإدخال ممنوع يصدّر أسعار', true); return true; }
+        D.exportWorkbook();
+        return true;
+      }
+      return false;
+    }
+
+    return { screen: screen, act: act };
+  }
+
+  return { create: create };
+})();
+if (typeof module !== 'undefined') module.exports = GM_PLASTICS_SCREEN;
 /* GHONEIM METAL — UI layer */
 var GM_XLSX = (function () {
   var CRC = (function () {
@@ -10270,7 +11359,7 @@ var GM_XLSX = (function () {
     toast('فتحت شركة ' + coName(id));
     if (typeof CLOUD !== 'undefined' && CLOUD && !hidePrices()) CLOUD.boot();
   }
-  function coAdd(name) {
+  function coAdd(name, kind) {
     name = String(name || '').trim();
     if (!name) return toast('اكتب اسم الشركة', true);
     var a = coList() || [];
@@ -10282,7 +11371,7 @@ var GM_XLSX = (function () {
     nb.users = JSON.parse(JSON.stringify(db.users || []));
     if (db.rolesCfg) nb.rolesCfg = JSON.parse(JSON.stringify(db.rolesCfg));
     if (db.settings) nb.settings = JSON.parse(JSON.stringify(db.settings));
-    a.push({ id: id, name: name, createdAt: new Date().toISOString() });
+    a.push({ id: id, name: name, createdAt: new Date().toISOString(), kind: kind || '' });
     if (!coSaveList(a)) return toast('تعذر حفظ الشركة الجديدة', true);
     if (!writeBook(id, nb)) { coSaveList(a.filter(function (c) { return c.id !== id; })); return toast('مساحة الجهاز مش كفاية لشركة جديدة', true); }
     var us = usersEnsure();
@@ -11077,6 +12166,7 @@ var GM_XLSX = (function () {
     quotation: { label: 'عرض سعر' }, ret: { label: 'مرتجع' },
     transfer: { label: 'تحويل مخزون' }, stocktake: { label: 'جرد' }, damage: { label: 'تالف' },
     production: { label: 'أمر تشغيل' }, prodorder: { label: 'أمر إنتاج' },
+    plastics: { label: 'تشغيلة بلاستيك' },
     acctransfer: { label: 'تحويل بين الحسابات' }, opening: { label: 'رصيد افتتاحي' }, income: { label: 'إيراد' }
   };
   var QUOTE_ST_AR = { draft: 'مسودة', sent: 'مرسل', accepted: 'مقبول', rejected: 'مرفوض', expired: 'منتهي', cancelled: 'ملغي', converted: 'محوّل' };
@@ -11908,6 +12998,9 @@ var GM_XLSX = (function () {
       screens: ['#/users', '#/roles'], kinds: [] },
     { id: 'sync', name: 'المزامنة والنسخ الاحتياطي', files: ['sync.js', 'backup.js', 'cloudbackup.js'],
       screens: ['#/settings'], kinds: [], status: 'تحت التجهيز', note: 'النسخ والاسترجاع شغالين. المزامنة بين جهازين لسه تحت التجربة.' },
+    { id: 'plastics', name: 'البلاستيك', files: ['plastics.js (الحساب والتشغيلات والتوزيع)', 'plastics-screen.js (الشاشة)'],
+      screens: ['#/plastics', '#/plastics/runs', '#/plastics/mould', '#/plastics/partners'], kinds: ['plastics'],
+      note: 'شركة البلاستيك بدفتر لوحدها: تصنيع عند الغير، تكلفة المفتاح، وتوزيع الربح.' },
     { id: 'print', name: 'الطباعة والإكسل', files: ['app.js (printDoc / xlsx)'],
       screens: ['كل شاشة مستند'], kinds: [] }
   ];
@@ -13896,6 +14989,10 @@ var GM_XLSX = (function () {
     '#/group': ['admin'],
     '#/otherstock': ['admin', 'store', 'accountant'],
     '#/crossco': ['admin', 'accountant'],
+    '#/plastics': ['admin', 'accountant', 'store'],
+    '#/plastics/runs': ['admin', 'accountant', 'store'],
+    '#/plastics/mould': ['admin', 'accountant'],
+    '#/plastics/partners': ['admin'],
     '#/items': ['admin', 'store', 'sales', 'accountant', 'dataentry'],
     '#/consumables': ['admin', 'store', 'dataentry'],
     '#/stock': ['admin', 'store'],
@@ -13941,7 +15038,7 @@ var GM_XLSX = (function () {
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/team','#/companies','#/group','#/otherstock','#/crossco'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/team','#/companies','#/group','#/otherstock','#/crossco','#/plastics','#/plastics/runs','#/plastics/mould','#/plastics/partners'];
   var ROLES_KEY = 'gm_roles';
   var PARTNER_VIEW_ONLY = ['#/partners', '#/customers', '#/suppliers'];
   /* شاشات إدارة النظام: للمالك بس. المحاسب بيدخل كل شاشات الشغل ما عداها. */
@@ -14262,7 +15359,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/team': 'التيم', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/plastics': 'البلاستيك', '#/plastics/runs': 'تشغيلات البلاستيك', '#/plastics/mould': 'أسطمبة البلاستيك', '#/plastics/partners': 'شركاء البلاستيك', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/team': 'التيم', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -14701,6 +15798,8 @@ var GM_XLSX = (function () {
       ai.push([]);
     });
     S.push({ name: 'غنيم AI', widths: [60, 44], rows: ai, freeze: 0, filter: null });
+    /* شيتات البلاستيك بتتضاف لو الشركة دي فيها خط بلاستيك — نفس التصدير، ونفس الشيت الأونلاين لما يرجع */
+    try { if (typeof GM_PLASTICS !== 'undefined' && db.plastics) GM_PLASTICS.sheets(db).forEach(function (sh) { S.push(sh); }); } catch (ePL) { }
     return S;
   }
   function accName(id) { var a = (db.accounts || []).filter(function (x) { return x.id === id; })[0]; return a ? a.name : '—'; }
@@ -15063,6 +16162,25 @@ var GM_XLSX = (function () {
   R.team = function () { return TEAM.screen(); };
   window.GM_TEAM_API = TEAM;   /* مقبض للتجربة والفحص — مابيغيّرش أي بيانات */
 
+  /* ---------- البلاستيك: خط مفتاح البوتاجاز ----------
+     الحساب كله في plastics.js (من غير DOM وبيتختبر لوحده)، والشاشة في plastics-screen.js.
+     البلاستيك شركة جوه نفس المجموعة بدفتر لوحدها — نفس محرك logic.js، مفيش جمع بين الشركات. */
+  var PLASTICS = GM_PLASTICS_SCREEN.create({
+    db: function () { return db; },
+    esc: esc, save: save, render: render, toast: toast,
+    formModal: formModal, confirmBox: confirmBox, openModal: openModal, closeModal: closeModal,
+    pageHead: pageHead, cardTable: cardTable,
+    isOwner: isOwner, hidePrices: hidePrices, exportWorkbook: exportWorkbook, GM: GM,
+    cos: function () { return coList() || []; },
+    coActive: coActive,
+    coName: function () { return coName(coActive()); },
+    coSwitch: switchCompany,
+    coAdd: coAdd,
+    readBook: readBook,
+    whName: function (id) { var w = (db.whs || []).filter(function (x) { return x.id === id; })[0]; return w ? (w.party || w.name) : ''; }
+  });
+  R.plastics = function () { return PLASTICS.screen(); };
+
   /* ---------- router ---------- */
   function route() {
     var h = canonRoute(location.hash || '#/');
@@ -15075,7 +16193,8 @@ var GM_XLSX = (function () {
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
       '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/auditcheck': R.auditCheck, '#/users': R.users, '#/whatsapp': R.whatsapp,
-      '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/ownerAcc': R.ownerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/team': R.team, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco };
+      '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/ownerAcc': R.ownerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/team': R.team, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco,
+      '#/plastics': R.plastics, '#/plastics/runs': R.plastics, '#/plastics/mould': R.plastics, '#/plastics/partners': R.plastics };
     return map[h] || R.dashboard;
   }
   function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -15084,6 +16203,7 @@ var GM_XLSX = (function () {
 
   var NAV = [
     { g: 'الرئيسية', items: [{ h: '#/', t: 'لوحة التحكم' }, { h: '#/team', t: 'التيم' }, { h: '#/alerts', t: 'التنبيهات' }, { h: '#/modules', t: 'الموديولات' }, { h: '#/insights', t: 'غنيم AI' }, { h: '#/reports', t: 'التقارير' }, { h: '#/dayreport', t: 'تقرير آخر اليوم' }] },
+    { g: 'البلاستيك', items: [{ h: '#/plastics', t: 'لوحة البلاستيك' }, { h: '#/plastics/runs', t: 'التشغيلات' }, { h: '#/plastics/mould', t: 'الأسطمبة' }, { h: '#/plastics/partners', t: 'الشركاء والتوزيع' }] },
     { g: 'المبيعات', items: [{ h: '#/sales', t: 'أوامر البيع' }, { h: '#/quotations', t: 'عروض الأسعار' }, { h: '#/deliveries', t: 'التسليمات' }, { h: '#/invoices', t: 'الفواتير' }, { h: '#/returns', t: 'المرتجعات' }] },
     { g: 'المشتريات', items: [{ h: '#/purchases', t: 'أوامر الشراء' }, { h: '#/grn', t: 'إذن استلام البضاعة' }] },
     { g: 'المخزون', items: [{ h: '#/items', t: 'المنتجات' }, { h: '#/consumables', t: 'المستهلكات' }, { h: '#/warehouses', t: 'المخازن' }, { h: '#/otherstock', t: 'مخزون عند الغير' }, { h: '#/crossco', t: 'نقل بين الشركات' }, { h: '#/transfer', t: 'تحويل بين المخازن' }, { h: '#/stocktake', t: 'الجرد المستقل' }, { h: '#/damage', t: 'التالف والمرفوض' }, { h: '#/movements', t: 'الأرصدة والحركات' }, { h: '#/truecost', t: 'التكلفة الحقيقية' }] },
@@ -15314,7 +16434,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/team': 'التيم', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
+      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/team': 'التيم', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/plastics': 'البلاستيك', '#/plastics/runs': 'تشغيلات البلاستيك', '#/plastics/mould': 'أسطمبة البلاستيك', '#/plastics/partners': 'شركاء البلاستيك', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
       '#/ghoneimShare': 'قسمة غنيم', '#/partnerAcc': 'حساب الشراكة', '#/settings': 'الإعدادات' };
     /* الهيدر بياخد عنوان الصفحة نفسه — أي مسار جديد يبان باسمه، مش «لوحة التحكم» */
     var h1el = $('#view').querySelector('h1');
@@ -15363,6 +16483,8 @@ var GM_XLSX = (function () {
       syncPushSoon(); render(); return;
     }
     if (!permLoaded()) { toast(permDeadMsg(), true); return; }
+    /* أفعال شاشة البلاستيك بتبدأ بـpl وبتتنفذ جوه الشاشة نفسها */
+    if (t.dataset.act && String(t.dataset.act).indexOf('pl') === 0 && typeof PLASTICS !== 'undefined' && PLASTICS && PLASTICS.act) { if (PLASTICS.act(t)) return; }
     if (t.dataset.rev || t.dataset.delDoc) {
       var pd = db.docs.find(function (x) { return x.id === (t.dataset.rev || t.dataset.delDoc); });
       if (pd && pd.kind === 'quotation') { toast('عرض السعر بيتلغي أو يتحول — مفيش عكس على عرض', true); return; }
