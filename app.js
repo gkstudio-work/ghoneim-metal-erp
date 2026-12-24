@@ -6018,6 +6018,9 @@ var GM_XLSX = (function () {
     return out.slice(0, 3);
   }
   function guideCard(h) {
+    /* شاشات البلاستيك عندها شريط «الناقص» بتاعها جوه الشاشة نفسها، وشريط البرنامج العام
+       بيقول «مفيش موردين» وهو مش ناقص للبلاستيك — فمابنعرضوش هنا. */
+    if (String(h || '').indexOf('#/plastics') === 0) return '';
     var next = null, f = GUIDE[h] || GUIDE[canonRoute(h)];
     if (f) { try { next = f(); } catch (e) { next = null; } }
     /* الزرار مش بيتعرض غير لو الشاشة مفتوحة للدور ده — النص بيفضل، الزرار بيتشال */
