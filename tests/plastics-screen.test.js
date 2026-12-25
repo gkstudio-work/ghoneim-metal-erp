@@ -24,6 +24,8 @@ function clean(html) {
 }
 
 global.location = { hash: '#/plastics' };
+/* مودال الشركاء بيستخدم document مباشرة — في node بنحط أبسط بديل */
+global.document = { getElementById: function () { return { onclick: null }; }, querySelectorAll: function () { return []; } };
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 function pageHead(t, sub, actions) { return '<div class="page-head"><h1>' + t + '</h1>' + (sub ? '<p>' + sub + '</p>' : '') + '<div class="qa">' + (actions || '') + '</div></div>'; }
@@ -37,8 +39,8 @@ function mkDeps(book, cos, active) {
     esc: esc, save: function () { calls.push('save'); }, render: function () { calls.push('render'); },
     toast: function (m, bad) { calls.push('toast:' + (bad ? 'bad:' : '') + m); },
     formModal: function (t, f, s, cb) { calls.push('form:' + t); if (cb) cb({}); },
-    confirmBox: function (t, m, ok2, cb) { calls.push('confirm:' + t); },
-    openModal: function (t) { calls.push('modal:' + t); },
+    confirmBox: function (t, m, ok2, cb) { calls.push('confirm:' + t); if (cb) cb(); },
+    openModal: function (t, body) { calls.push('modal:' + t); this.lastBody = body || ''; },
     closeModal: function () { calls.push('close'); },
     pageHead: pageHead, cardTable: cardTable,
     isOwner: function () { return true; }, hidePrices: function () { return false; },
@@ -187,6 +189,37 @@ test('تشغيلة بأرقام غلط: الشاشة بترفض برسالة و�
   eq(PL.runs(b).length, 0);
   ok(d.calls.join(',').indexOf('bad:') >= 0, 'لازم رسالة خطأ');
   ok(d.calls.indexOf('save') < 0, 'مفيش حفظ على الفشل');
+});
+
+test('التلاتة بالتساوي: 33.34/33.33/33.33 ومجموعهم 100 بالظبط', function () {
+  var b = book(true);
+  var d = mkDeps(b, [{ id: 'co2', name: 'غنيم بلاستيك', kind: 'plastics' }], 'co2');
+  var s = SCREEN.create(d);
+  s.act({ dataset: { act: 'plPartnersEqual' } });
+  var ps = PL.partners(b);
+  eq(ps.length, 3);
+  eq(ps[0].name, 'غنيم'); eq(ps[1].name, 'رضا'); eq(ps[2].name, 'شيرين');
+  eq(PL.sharesTotal(b), 100, 'المجموع 100%');
+});
+test('فورم الشركاء بيفتح مليان بالتلاتة لو لسه مفيش شركاء', function () {
+  var b = book(true);
+  var d = mkDeps(b, [{ id: 'co2', name: 'غنيم بلاستيك', kind: 'plastics' }], 'co2');
+  var s = SCREEN.create(d);
+  s.act({ dataset: { act: 'plPartners' } });
+  has(d.lastBody, 'غنيم'); has(d.lastBody, 'رضا'); has(d.lastBody, 'شيرين');
+  has(d.lastBody, '33.34');
+});
+test('مخزن المحقن بيتعمل باسم افتراضي واسم الراجل يتساب فاضي', function () {
+  var b = book(true);
+  var d = mkDeps(b, [{ id: 'co2', name: 'غنيم بلاستيك', kind: 'plastics' }], 'co2');
+  var s = SCREEN.create(d);
+  d.formModal = function (t, f, l, cb) { cb({ name: 'المحقن', party: '' }); };
+  s.act({ dataset: { act: 'plNewInjector' } });
+  var w = b.whs.filter(function (x) { return x.kind === 'other' && x.name === 'المحقن'; })[0];
+  ok(w, 'لازم المخزن يتعمل');
+  eq(w.party, '', 'اسم الراجل فاضي');
+  eq(PL.otherWhs(b).filter(function (x) { return x.name === 'المحقن'; }).length, 1, 'المحقن اتضاف مرة واحدة');
+  clean(s.screen());
 });
 
 console.log('\n' + pass + ' عدّت، ' + fail + ' فشلت');

@@ -252,7 +252,7 @@ var GM_PLASTICS_SCREEN = (function () {
           '<div class="tblwrap"><table class="tbl"><thead><tr><th>الشريك</th><th>النصيب</th><th>حقّه من التوزيع</th><th>تحويل داخل</th><th>تحويل خارج</th><th>اتصرف</th><th>المتاح</th></tr></thead><tbody>' +
           shareRows.join('') + '</tbody></table></div>' +
           '<p class="muted" style="padding:0 16px 12px;margin:0;font-size:11.5px">«المتاح» = حقه من التوزيع + اللي اتحوّل له − اللي اتحوّل منه − اللي اتصرف.</p></div>'
-          : '<div class="card"><p class="empty">حدّد الشركاء وأنصبتهم — من غيرهم مفيش توزيع ولا تحويل.</p><div style="padding:0 16px 14px"><button class="btn primary" data-act="plPartners">حدّد الشركاء</button></div></div>') +
+          : '<div class="card"><p class="empty">حدّد الشركاء وأنصبتهم — من غيرهم مفيش توزيع ولا تحويل.</p><div class="qa wrap" style="padding:0 16px 14px"><button class="btn primary" data-act="plPartnersEqual">التلاتة بالتساوي</button><button class="btn" data-act="plPartners">اكتبهم بإيدك</button></div></div>') +
         '<div class="card"><div class="card-h"><h3>التوزيعات</h3></div>' +
         (distRows.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الرقم</th><th>المبلغ</th><th>الأنصبة</th><th>ملاحظة</th></tr></thead><tbody>' + distRows.join('') + '</tbody></table></div>'
           : '<p class="empty">مفيش توزيعات لسه.</p>') + '</div>';
@@ -353,8 +353,8 @@ var GM_PLASTICS_SCREEN = (function () {
       }
       if (a === 'plNewInjector') {
         D.formModal('المحقن (اللي بيحقن عندنا)', [
-          { name: 'name', label: 'اسم المخزن', value: 'عند المحقن' },
-          { name: 'party', label: 'اسم الراجل أو الورشة' }
+          { name: 'name', label: 'اسم المخزن جوه البرنامج', value: 'المحقن' },
+          { name: 'party', label: 'اسم الراجل أو الورشة (لو مش عارفه دلوقتي سيبه فاضي واكتبه بعدين)' }
         ], 'حفظ', function (d) {
           var nm = String(d.name || '').trim();
           if (!nm) return D.toast('الاسم مطلوب', true);
@@ -466,6 +466,9 @@ var GM_PLASTICS_SCREEN = (function () {
       }
       if (a === 'plPartners') {
         var ps = PL.partners(b);
+        /* الكابتن سمّى التلاتة بنفسه (٢:٠١ ص، «غنيم / رضا / شيرين / النسبة بتساوي على ٣»)،
+           فالفورم بيفتح مليان بيهم بالتساوي. الأنصبة قابلة للتعديل. */
+        if (!ps.length) ps = [{ name: 'غنيم', share: 33.34 }, { name: 'رضا', share: 33.33 }, { name: 'شيرين', share: 33.33 }];
         var rows = [0, 1, 2, 3].map(function (i) {
           var p = ps[i] || {};
           return '<div style="display:flex;gap:8px;margin-bottom:8px">' +
@@ -489,6 +492,16 @@ var GM_PLASTICS_SCREEN = (function () {
           if (fail(r)) return;
           D.closeModal(); done('اتحفظ الشركاء');
         };
+        return true;
+      }
+      if (a === 'plPartnersEqual') {
+        D.confirmBox('الشركاء بالتساوي',
+          'هيتحفظوا: غنيم 33.34% · رضا 33.33% · شيرين 33.33% — المجموع 100% بالظبط. تقدر تعدّل الأنصبة بعدين من «تعديل الأنصبة».',
+          'حفظ', function () {
+            var r = PL.savePartners(b, [{ name: 'غنيم', share: 33.34 }, { name: 'رضا', share: 33.33 }, { name: 'شيرين', share: 33.33 }]);
+            if (fail(r)) return;
+            done('اتحفظوا بالتساوي — الفرق 0.01% على غنيم عشان المجموع 100%');
+          });
         return true;
       }
       if (a === 'plDist') {
