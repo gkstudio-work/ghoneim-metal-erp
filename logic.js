@@ -1145,7 +1145,7 @@ var GM = (function () {
   /* ---------- تقرير آخر اليوم ---------- */
   var KIND_AR = { invoice: 'فاتورة', receipt: 'تحصيل', payment: 'دفعة لمورد', expense: 'مصروف', grn: 'استلام بضاعة',
     purchase: 'أمر شراء', sale: 'أمر بيع', delivery: 'تسليم', ret: 'مرتجع', return: 'مرتجع', transfer: 'تحويل بين مخازن',
-    production: 'أمر تشغيل', opening: 'رصيد افتتاحي', stocktake: 'جرد', cxout: 'نقل خارج', cxin: 'نقل داخل',
+    production: 'أمر تشغيل', plastics: 'تشغيلة بلاستيك', opening: 'رصيد افتتاحي', stocktake: 'جرد', cxout: 'نقل خارج', cxin: 'نقل داخل',
     /* أنواع الحركة اللي كانت بتطلع إنجليزي على جدول الأرصدة والحركات */
     in: 'إدخال مخزن', out: 'إخراج مخزن', adjust: 'تسوية مخزون', waste: 'هالك', consume: 'استهلاك',
     damage: 'تالف', otherstock: 'مخزون آخر', reversal: 'عكس حركة', income: 'إيراد', cheque: 'شيك',
