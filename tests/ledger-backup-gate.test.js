@@ -103,6 +103,29 @@ test('الخطوات التانية كلها مربوطة بالبوابة (مف
   });
 });
 
+test('مفيش تعبير GitHub في env بتاع الوركفلو (ده اللي كان بيخلي الملف غير صالح)', function () {
+  /* الخطأ اللي حصل فعلًا: TMP_DUMP: ${{ runner.temp }}/ledger.json على مستوى الوركفلو.
+     سياق runner مش متاح هناك، فجيتهاب بيرفض الملف كله («Invalid workflow file»)
+     والمهمة بتفشل قبل ما تعمل أي job — يعني مفيش خطوة واحدة بتشتغل. */
+  var start = lines.findIndex(function (l) { return /^env:\s*$/.test(l); });
+  ok(start >= 0, 'مفيش بلوك env على مستوى الوركفلو');
+  for (var i = start + 1; i < lines.length; i++) {
+    if (/^\S/.test(lines[i])) break;                       /* خلص البلوك */
+    if (/^\s*#/.test(lines[i])) continue;                    /* الكومنت مابيكسرش الملف */
+    ok(lines[i].indexOf('${{') < 0, 'تعبير في env بتاع الوركفلو: ' + lines[i].trim());
+  }
+  ok(WF.indexOf('runner.temp') < 0, 'runner.temp مش متاح على مستوى الوركفلو — استخدم RUNNER_TEMP جوه الخطوات');
+});
+
+test('الملف المؤقت بيتحدد من RUNNER_TEMP جوه الخطوات', function () {
+  var dl = scriptOf(stepBlock('تنزيل الجداول لملف مؤقت على الجهاز المؤقت'));
+  ok(dl.indexOf('RUNNER_TEMP') >= 0, 'خطوة التنزيل لازم تحدد الملف المؤقت من RUNNER_TEMP');
+  var up = scriptOf(stepBlock('الرفع للوجهة الخاصة'));
+  ok(up.indexOf('RUNNER_TEMP') >= 0, 'خطوة الرفع لازم تقرا من نفس المكان');
+  var cl = scriptOf(stepBlock('مسح الملف المؤقت دايمًا'));
+  ok(cl.indexOf('RUNNER_TEMP') >= 0, 'التنظيف لازم يمسح نفس الملف');
+});
+
 test('مفيش أي رفع للنسخة على جيتهاب (artifacts/releases)', function () {
   ok(WF.indexOf('upload-artifact') < 0, 'ممنوع upload-artifact — النسخة بتروح لوجهة خاصة بس');
   ok(WF.indexOf('create-release') < 0, 'ممنوع release');

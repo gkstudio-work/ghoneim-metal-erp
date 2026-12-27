@@ -24,7 +24,9 @@ permissions:
 
 env:
   PROJECT_URL: https://waxggskhblwpkvezeoxk.supabase.co
-  TMP_DUMP: ${{ runner.temp }}/ledger.json
+  # ممنوع أي تعبير ديناميكي هنا: سياق runner مش متاح على مستوى الوركفلو،
+  # ووجوده هنا بيخلي الملف «Invalid workflow file» والمهمة تفشل قبل ما تعمل أي job.
+  # الملف المؤقت بيتحدد جوه الخطوات من RUNNER_TEMP.
 
 jobs:
   backup:
@@ -66,6 +68,7 @@ jobs:
           SERVICE_ROLE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           umask 077
+          TMP_DUMP="${RUNNER_TEMP}/ledger.json"
           python3 - "$PROJECT_URL" "$SERVICE_ROLE" "$TMP_DUMP" <<'PY'
           import json, os, sys, urllib.request, datetime
           url, key, dest = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -111,7 +114,7 @@ jobs:
           printf '%s' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
           chmod 600 ~/.config/rclone/rclone.conf
           STAMP=$(date -u +%Y-%m-%d)
-          rclone copyto "${TMP_DUMP}.gz" "${BACKUP_DIR}/ledger-${STAMP}.json.gz" --no-traverse
+          rclone copyto "${RUNNER_TEMP}/ledger.json.gz" "${BACKUP_DIR}/ledger-${STAMP}.json.gz" --no-traverse
           # تحقق إن الملف وصل فعلًا
           rclone lsf "${BACKUP_DIR}" | grep -q "ledger-${STAMP}.json.gz" || { echo "::error::الملف مش موجود على الوجهة بعد الرفع"; exit 1; }
           rm -f ~/.config/rclone/rclone.conf
@@ -120,5 +123,5 @@ jobs:
       - name: مسح الملف المؤقت دايمًا
         if: always()
         run: |
-          rm -f "${TMP_DUMP}" "${TMP_DUMP}.gz" || true
+          rm -f "${RUNNER_TEMP}/ledger.json" "${RUNNER_TEMP}/ledger.json.gz" || true
           echo "الملف المؤقت اتمسح"
