@@ -713,6 +713,19 @@ var GM = (function () {
     if (!isSet(it)) return avgCost(db, itemId);
     return it.recipe.reduce(function (s, r) { return s + (Number(r.qty) || 0) * avgCost(db, r.itemId); }, 0);
   }
+  /* قيمة سطر الصنف في شاشة الأصناف والتصدير.
+     الطقم مابيتحركش لوحده في المخزون: الشراء والتسليم والتالف بيتفكّوا لمكوّناته،
+     فمكوّناته محسوبة في سطورها. عشان كده قيمة سطر الطقم صفر — لو اتضربت الكمية
+     في التكلفة كمان، العمود بيتضاعف والمجموع يطلع أكبر من قيمة المخزون الحقيقية. */
+  function rowValue(db, itemId, opts) {
+    var it = db.items.find(function (x) { return x.id === itemId; });
+    if (!it) return { qty: 0, unitCost: 0, value: 0, inComponents: false };
+    var s = isSet(it);
+    var rawSets = !!(opts && opts.rawSets);
+    var qty = s ? (rawSets ? setPhysical(db, itemId) : setWhole(db, itemId)) : physical(db, itemId);
+    var unitCost = s ? setCost(db, itemId) : avgCost(db, itemId);
+    return { qty: qty, unitCost: unitCost, value: s ? 0 : qty * unitCost, inComponents: s };
+  }
   function createPO(db, data) {
     var badLines = checkLines(data.lines, 'purchase'); if (badLines) return { error: 'مش هينفع نحفظ: ' + badLines };
     var d = { id: uid('d'), kind: 'purchase', no: nextNo(db, 'PO'), date: data.date || today(), partnerId: data.partnerId, lines: normLines(data.lines), note: data.note || '', status: 'open', payMode: data.payMode || settingsOf(db).defaultPayMode };
@@ -1758,7 +1771,7 @@ var GM = (function () {
   }
   function needsCorrection(d) { return !!(d && !d.reversed && SALE_KINDS[d.kind] && (d.lines || []).some(function (l) { return l && l.itemId && !(Number(l.price) > 0) && (Number(l.qty) > 0 || Number(l.pieces) > 0); })); }
 
-  return { estPrices: estPrices, zeroSaleLines: zeroSaleLines, needsCorrection: needsCorrection, setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, reconcile: reconcile, trace: trace, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
+  return { estPrices: estPrices, zeroSaleLines: zeroSaleLines, needsCorrection: needsCorrection, setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, rowValue: rowValue, reconcile: reconcile, trace: trace, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
     physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
