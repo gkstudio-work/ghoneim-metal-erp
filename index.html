@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='275cf9c';</script>
+<script>window.GM_BUILD='b353c5a';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -10523,6 +10523,13 @@ var GM_XLSX = (function () {
     return id;
   }
   function coName(id) { var c = coFind(id || coActive()); return c ? c.name : ''; }
+  /* نوع الشركة اللي مفتوحة دلوقتي: شركة البلاستيك نوعها 'plastics' */
+  function coKindNow() { var c = coFind(coActive()); return c ? String(c.kind || '') : ''; }
+  /* شاشات حاسبة الشريك السريع بتاعة خط الحديد: 50% للشريك و50% علينا.
+     جوه شركة البلاستيك مابتدخلش خالص — شركاء البلاستيك بالتساوي ونسبهم في سجلهم،
+     وحاسبة 50/50/0 جنب شغل بالتساوي بتلبّس الرقم. */
+  var METAL_PARTNER_ROUTES = ['#/partnerCalc', '#/ghoneimShare', '#/partnerAcc'];
+  function metalPartnerBlocked(h) { return METAL_PARTNER_ROUTES.indexOf(h) >= 0 && coKindNow() === 'plastics'; }
   /* اسم الشركة بيتعرض بالعربي دايمًا على الشاشة */
   function arCo(n) { var t = String(n || '').trim(); if (/^ghoneim\s*metal$/i.test(t) || /^gm$/i.test(t)) return 'غنيم ميتل'; return t; }
   function bookKey(id) { return KEY + ':co:' + id; }
@@ -16194,9 +16201,19 @@ var GM_XLSX = (function () {
   });
   R.plastics = function () { return PLASTICS.screen(); };
 
+  /* شاشة بتشرح بدل حاسبة الشريك السريع لما تكون الشركة المفتوحة هي البلاستيك */
+  R.metalPartnerOff = function () {
+    return '<div class="page-head"><div><h1>حاسبة الشريك السريع</h1><p class="muted">لخط الحديد</p></div></div>' +
+      '<div class="card"><p style="padding:16px 14px;margin:0;line-height:1.9">' +
+      'الشاشة دي بتاعة خط الحديد: بتقسم ربح الشريك السريع <b>50% ليه و50% علينا</b>.<br>' +
+      'شركة البلاستيك شركاؤها بالتساوي (غنيم / رضا / شيرين)، ونسبهم محفوظة في سجل البلاستيك — التوزيع بيتم من شاشة «الشركاء والتوزيع».</p>' +
+      '<p style="padding:0 14px 16px;margin:0"><button class="btn primary" data-go="#/plastics/partners">الشركاء والتوزيع</button></p></div>';
+  };
+
   /* ---------- router ---------- */
   function route() {
     var h = canonRoute(location.hash || '#/');
+    if (metalPartnerBlocked(h)) return R.metalPartnerOff;
     var map = { '#/': R.dashboard, '#/alerts': R.alerts, '#/modules': R.modules, '#/items': R.items, '#/consumables': R.consumables, '#/partners': R.partners,
       '#/customers': R.customers, '#/suppliers': R.suppliers, '#/purchases': R.purchases, '#/grn': R.grn,
       '#/sales': R.sales, '#/deliveries': R.deliveries, '#/invoices': R.invoices, '#/quotations': R.quotations,
@@ -16229,7 +16246,7 @@ var GM_XLSX = (function () {
     var cur = location.hash || '#/';
     var sb = $('#navSide');
     sb.innerHTML = NAV.map(function (grp) {
-      var items = grp.items.filter(function (i) { if ((i.h === '#/companies' || i.h === '#/group') && myCompanies().length < 2 && !isOwner()) return false; return allowed(i.h); });
+      var items = grp.items.filter(function (i) { if ((i.h === '#/companies' || i.h === '#/group') && myCompanies().length < 2 && !isOwner()) return false; if (metalPartnerBlocked(i.h)) return false; return allowed(i.h); });
       if (!items.length) return '';
       return '<div class="ng"><span>' + grp.g + '</span>' + items.map(function (i) {
         return '<a href="' + i.h + '" class="' + (cur === i.h ? 'on' : '') + '">' + i.t + '</a>';
