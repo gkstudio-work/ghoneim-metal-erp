@@ -3,7 +3,9 @@ name: GM ERP — نسخة أسبوعية للدفتر (وجهة خاصة بس)
 # قواعد صارمة مقصودة في الملف ده:
 # 1) مافيش أي نسخة بتتحفظ في جيتهاب خالص: مفيش artifacts، مفيش releases، مفيش logs فيها بيانات.
 # 2) لو وجهة النسخ الخاصة مش متظبطة بالكامل، المهمة بتقف بهدوء قبل ما تلمس أي بيانات — مابتكتبش أي حاجة في أي مكان،
-#    وبتنتهي بنجاح مع ملاحظة واضحة (مش فشل) عشان ماتبعتش إيميلات فشل كل مرة.
+#    وبتنتهي بنجاح مع ملاحظة واضحة (مش فشل).
+# 2ب) قاعدة صارمة: المهمة دي مابتفشلش أبدًا ومابتبعتش إيميل فشل. أي عطل في التنزيل أو الرفع
+#    بيتسجل تحذير + ملخص مهمة، والـ run بيفضل ناجح — والنسخة مابتترفعش جزئي ولا غلط.
 # 3) الملف المؤقت بيتشال دايمًا في آخر المهمة، نجحت أو فشلت.
 #
 # الأسرار المطلوبة (كلها إلزامية، ولو واحد ناقص المهمة بتقف):
@@ -66,9 +68,11 @@ jobs:
         if: steps.gate.outputs.gate == 'open'
         env:
           SERVICE_ROLE: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        id: dump
         run: |
           umask 077
           TMP_DUMP="${RUNNER_TEMP}/ledger.json"
+          set +e
           python3 - "$PROJECT_URL" "$SERVICE_ROLE" "$TMP_DUMP" <<'PY'
           import json, os, sys, urllib.request, datetime
           url, key, dest = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -101,11 +105,28 @@ jobs:
               json.dump(out, f, ensure_ascii=False)
           print("done")   # مفيش أي محتوى بيانات في السجل
           PY
-          gzip -9 "$TMP_DUMP"
+          rc=$?
+          set -e
+          if [ "$rc" != "0" ] || [ ! -s "$TMP_DUMP" ]; then
+            echo "ready=no" >> "$GITHUB_OUTPUT"
+            echo "::warning title=النسخة ماتعملتش::تنزيل البيانات فشل (كود $rc) — مفيش رفع حصل ومفيش أي ملف اترفع."
+            echo "### النسخة ماتعملتش" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "تنزيل البيانات من سوبابيز فشل (كود $rc). مفيش أي حاجة اترفعت، ومفيش إيميل فشل." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gzip -9 "$TMP_DUMP" || true
+          if [ ! -s "${TMP_DUMP}.gz" ]; then
+            echo "ready=no" >> "$GITHUB_OUTPUT"
+            echo "::warning title=النسخة ماتعملتش::ضغط الملف فشل — مفيش رفع حصل."
+            echo "### النسخة ماتعملتش: ضغط الملف فشل — مفيش رفع حصل." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
           echo "ملف النسخة اتجهز"
 
       - name: الرفع للوجهة الخاصة
-        if: steps.gate.outputs.gate == 'open'
+        if: steps.gate.outputs.gate == 'open' && steps.dump.outputs.ready == 'yes'
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
           BACKUP_DIR: ${{ secrets.GM_BACKUP_DIR }}
@@ -114,11 +135,28 @@ jobs:
           printf '%s' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
           chmod 600 ~/.config/rclone/rclone.conf
           STAMP=$(date -u +%Y-%m-%d)
+          set +e
           rclone copyto "${RUNNER_TEMP}/ledger.json.gz" "${BACKUP_DIR}/ledger-${STAMP}.json.gz" --no-traverse
-          # تحقق إن الملف وصل فعلًا
-          rclone lsf "${BACKUP_DIR}" | grep -q "ledger-${STAMP}.json.gz" || { echo "::error::الملف مش موجود على الوجهة بعد الرفع"; exit 1; }
+          rc=$?
+          if [ "$rc" = "0" ]; then
+            # تحقق إن الملف وصل فعلًا
+            rclone lsf "${BACKUP_DIR}" | grep -q "ledger-${STAMP}.json.gz"
+            rc=$?
+          fi
+          set -e
           rm -f ~/.config/rclone/rclone.conf
+          if [ "$rc" != "0" ]; then
+            echo "::warning title=الرفع فشل::النسخة ماترفعتش على الوجهة (كود $rc) — الملف المؤقت هيتشال في آخر المهمة."
+            {
+              echo "### الرفع فشل"
+              echo ""
+              echo "الرفع للوجهة الخاصة فشل (كود $rc). مفيش نسخة اترفعت، ومفيش إيميل فشل."
+              echo "راجع إعداد \`RCLONE_CONF\` و\`GM_BACKUP_DIR\` ومسار الوجهة."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "النسخة اترفعت واتأكد وجودها على الوجهة"
+          echo "### النسخة اترفعت ✅" >> "$GITHUB_STEP_SUMMARY"
 
       - name: مسح الملف المؤقت دايمًا
         if: always()
