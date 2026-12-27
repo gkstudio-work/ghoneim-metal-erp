@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='5a00dcf';</script>
+<script>window.GM_BUILD='e3fec96';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -7372,6 +7372,14 @@ if (typeof module !== 'undefined') module.exports = CLOUDBK;
 
   function near(a, b, eps) { return Math.abs((Number(a) || 0) - (Number(b) || 0)) <= (eps || 0.005); }
 
+  /* خامة تشغيلة البلاستيك: بتخرج من مخزن «عند الغير» ومالهاش سطر في المستند
+     (سطر المستند هو المفتاح المنتج). بترجّع صنف الخامة من سجل منتجات البلاستيك. */
+  function plasticsRawItem(db, productId) {
+    var ps = (db && db.plastics && db.plastics.products) || [];
+    for (var i = 0; i < ps.length; i++) if (ps[i].id === productId) return ps[i].rawItemId || '';
+    return '';
+  }
+
   function docSign(d) {
     /* إشارة تأثير المستند على رصيد الطرف: موجب = الطرف مدين لنا */
     if (d.reversed) return 0;
@@ -7433,6 +7441,14 @@ if (typeof module !== 'undefined') module.exports = CLOUDBK;
           exp[l.itemId] = (exp[l.itemId] || 0) + q;
         });
         if (!(d.lines || []).length && d.kind === 'production' && d.itemId) exp[d.itemId] = Number(d.qty) || 0;
+        /* تشغيلة بلاستيك: الخامة المسلّمة للراجل بتخرج بحركة مخزون من غير سطر مستند،
+           فبنحسبها من الكيلو المسجّل في التشغيلة نفسها. لو الحركة اتغيّرت عن الكيلو،
+           الفرق بيظهر عادي زي أي مستند تاني. */
+        if (d.kind === 'plastics' && d.plastics) {
+          var rawId = plasticsRawItem(db, d.plastics.productId);
+          var kgOut = Number(d.plastics.kg) || 0;
+          if (rawId && kgOut > 0) exp[rawId] = (exp[rawId] || 0) - kgOut;
+        }
         Object.keys(per).forEach(function (itemId) {
           var want = (exp[itemId] || 0) * sign;
           if (d.reversed) want = 0;
