@@ -7743,7 +7743,12 @@ var GM_XLSX = (function () {
     var opts = function (sel) { return cos.map(function (c) { return '<option value="' + c.id + '"' + (c.id === sel ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join(''); };
     var itemsOf = function (id) {
       var b = cxBook(id) || { items: [] };
-      return (b.items || []).map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + ' — رصيد ' + GM.fmt(GM.physical(b, i.id)) + ' ' + esc(i.unit || '') + '</option>'; }).join('');
+      /* بنوري المتاح جنب الرصيد: الكمية المحجوزة لأوامر بيع مفتوحة مش بتنقل */
+      return (b.items || []).map(function (i) {
+        var have = GM.physical(b, i.id), av = GM.available(b, i.id);
+        return '<option value="' + i.id + '">' + esc(i.name) + ' — رصيد ' + GM.fmt(have) + ' ' + esc(i.unit || '') +
+          (av < have - 1e-9 ? ' (المتاح ' + GM.fmt(av) + ')' : '') + '</option>';
+      }).join('');
     };
     var html = '<label class="fld"><span>من شركة (بتطلع منها)</span><select id="cxFrom">' + opts(cos[0].id) + '</select></label>' +
       '<label class="fld"><span>إلى شركة (بتدخل فيها)</span><select id="cxTo">' + opts(cos[1].id) + '</select></label>' +

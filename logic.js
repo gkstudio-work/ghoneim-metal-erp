@@ -1298,7 +1298,13 @@ var GM = (function () {
     var srcItem = (srcDb.items || []).filter(function (i) { return i.id === data.itemId; })[0];
     if (!srcItem) return { error: 'الصنف مش موجود في الشركة اللي بيطلع منها' };
     var have = physical(srcDb, srcItem.id);
-    if (have < qty - 1e-9) return { error: 'الرصيد غير كافي: ' + srcItem.name + ' — على الشركة ' + fmt(have) + '، المطلوب ' + fmt(qty) };
+    /* التحقق من المتاح مش من الفعلي: الكمية المحجوزة لأوامر بيع مفتوحة مش بتاعتنا ننقلها */
+    var held = reserved(srcDb, srcItem.id);
+    var free = Math.max(0, have - held);
+    if (free < qty - 1e-9) {
+      return { error: 'الكمية غير متاحة للنقل: ' + srcItem.name + ' — على المخزن ' + fmt(have) + '، محجوز لأوامر بيع ' + fmt(held) +
+        '، المتاح ' + fmt(free) + '، المطلوب ' + fmt(qty) };
+    }
     var srcWh = data.fromWh || ((srcDb.whs || [])[0] || {}).id;
     var fp = fifoPortions(srcDb, srcItem.id, qty, srcWh);
     if (fp.short > 1e-9) {
