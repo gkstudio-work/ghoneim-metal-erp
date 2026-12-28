@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='d8c45ad';</script>
+<script>window.GM_BUILD='a1c7eb1';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -1913,7 +1913,13 @@ var GM = (function () {
     var srcItem = (srcDb.items || []).filter(function (i) { return i.id === data.itemId; })[0];
     if (!srcItem) return { error: 'الصنف مش موجود في الشركة اللي بيطلع منها' };
     var have = physical(srcDb, srcItem.id);
-    if (have < qty - 1e-9) return { error: 'الرصيد غير كافي: ' + srcItem.name + ' — على الشركة ' + fmt(have) + '، المطلوب ' + fmt(qty) };
+    /* التحقق من المتاح مش من الفعلي: الكمية المحجوزة لأوامر بيع مفتوحة مش بتاعتنا ننقلها */
+    var held = reserved(srcDb, srcItem.id);
+    var free = Math.max(0, have - held);
+    if (free < qty - 1e-9) {
+      return { error: 'الكمية غير متاحة للنقل: ' + srcItem.name + ' — على المخزن ' + fmt(have) + '، محجوز لأوامر بيع ' + fmt(held) +
+        '، المتاح ' + fmt(free) + '، المطلوب ' + fmt(qty) };
+    }
     var srcWh = data.fromWh || ((srcDb.whs || [])[0] || {}).id;
     var fp = fifoPortions(srcDb, srcItem.id, qty, srcWh);
     if (fp.short > 1e-9) {
@@ -18171,7 +18177,12 @@ var GM_XLSX = (function () {
     var opts = function (sel) { return cos.map(function (c) { return '<option value="' + c.id + '"' + (c.id === sel ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join(''); };
     var itemsOf = function (id) {
       var b = cxBook(id) || { items: [] };
-      return (b.items || []).map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + ' — رصيد ' + GM.fmt(GM.physical(b, i.id)) + ' ' + esc(i.unit || '') + '</option>'; }).join('');
+      /* بنوري المتاح جنب الرصيد: الكمية المحجوزة لأوامر بيع مفتوحة مش بتنقل */
+      return (b.items || []).map(function (i) {
+        var have = GM.physical(b, i.id), av = GM.available(b, i.id);
+        return '<option value="' + i.id + '">' + esc(i.name) + ' — رصيد ' + GM.fmt(have) + ' ' + esc(i.unit || '') +
+          (av < have - 1e-9 ? ' (المتاح ' + GM.fmt(av) + ')' : '') + '</option>';
+      }).join('');
     };
     var html = '<label class="fld"><span>من شركة (بتطلع منها)</span><select id="cxFrom">' + opts(cos[0].id) + '</select></label>' +
       '<label class="fld"><span>إلى شركة (بتدخل فيها)</span><select id="cxTo">' + opts(cos[1].id) + '</select></label>' +
