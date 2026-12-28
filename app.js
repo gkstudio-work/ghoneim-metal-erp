@@ -3931,12 +3931,17 @@ var GM_XLSX = (function () {
     var body = '<div class="doc-meta"><div><span>النوع</span><b>' + (KIND[d.kind] ? KIND[d.kind].label : d.kind) + '</b></div><div><span>التاريخ</span><b>' + dmy(d.date) + '</b></div>' + payLine +
       '<div><span>الطرف</span><b>' + esc(d.partnerId ? partner(d.partnerId).name : '—') + '</b></div><div><span>الحالة</span><b>' + statusLabel(d) + '</b></div>' +
       (d.ref ? '<div><span>مرجع</span><b class="mono">' + esc(d.ref) + '</b></div>' : '') + '</div>' +
-      '<table class="tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + lines + '</tbody></table>' +
+      ((d.kind === 'production' && !(d.lines || []).length) ? '' : '<table class="tbl"><thead><tr><th>الصنف</th><th>النوع</th><th>الكمية</th><th>القطع</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' + lines + '</tbody></table>') +
+      ((d.kind === 'production' && (d.mats || []).length) ? '<p class="muted" style="font-size:12.5px;margin:8px 0 0">الخامات المستهلكة: ' + d.mats.map(function (m) { return esc(item(m.itemId).name) + ' ' + GM.fmt(m.qty) + (GM.lineUnit(db, { itemId: m.itemId }) ? ' ' + esc(GM.lineUnit(db, { itemId: m.itemId })) : ''); }).join(' · ') + '</p>' : '') +
       '<div class="tot">' +
         (d.kind === 'invoice' && !hidePrices() ? '<div class="tot-sub">المحصّل: <b>' + GM.fmt(collected) + '</b> — المتبقي: <b>' + GM.fmt(Math.max(0, GM.docTotal(d) - collected)) + '</b></div>' : '') +
         taxBox +
         ((Number(d.extra) || 0) !== 0 && !hidePrices() ? '<div class="tot-sub">قبل الخصم: <b>' + GM.money(GM.netTotal(d) - (Number(d.extra) || 0)) + '</b> — الخصم: <b>' + GM.money(Math.abs(Number(d.extra) || 0)) + '</b></div>' : '') +
-        'الإجمالي: <b>' + money2(GM.docTotal(d)) + '</b></div>' +
+        (d.kind === 'production'
+          ? '<div class="tot-sub">مواد: <b>' + GM.money(Number(d.materials) || 0) + '</b> — عمالة: <b>' + GM.money(GM.labourTotal(d)) + '</b>' +
+            (d.qty > 0 ? ' — تكلفة الوحدة: <b>' + GM.money(((Number(d.materials) || 0) + GM.labourTotal(d)) / d.qty) + '</b>' : '') + '</div>'
+          : '') +
+        'الإجمالي: <b>' + money2(d.kind === 'production' ? (Number(d.materials) || 0) + GM.labourTotal(d) : GM.docTotal(d)) + '</b></div>' +
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
     var corrP = (GM.needsCorrection && GM.needsCorrection(d))
@@ -4007,12 +4012,32 @@ var GM_XLSX = (function () {
     if (!permCan('add', 'production')) return toast(permWhy('add', 'production'), true);
     if (!db.items.length) return toast('أضف صنف أول', true);
     var stages = [{ name: 'تشطيب', worker: '', pieces: 1, rate: 15 }];
+    /* الخامات اللي الأمر بياكلها: بتتصرف من المخزن عند الإنهاء بتكلفتها الحقيقية (FIFO) */
+    var mats = [];
     var html = '<label class="fld"><span>الصنف المنتج</span><select id="prItem">' + db.items.map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + '</option>'; }).join('') + '</select></label>' +
       '<label class="fld"><span>الكمية المنتجة</span><input id="prQty" type="number" min="1" step="1" value="1"></label>' +
-      '<label class="fld"><span>تكلفة المواد المستخدمة في الأمر (جنيه)</span><input id="prMat" type="number" min="0" step="0.01" value="0" placeholder="0"></label>' +
+      '<label class="fld"><span>الخامات المستهلكة (بتتصرف من المخزن وقت الإنهاء بتكلفتها الحقيقية)</span></label>' +
+      '<div class="lines" id="prMats"></div><button class="btn ghost sm" id="prAddMat">+ خامة</button>' +
+      '<label class="fld"><span>تكلفة مواد إضافية (جنيه) — لو مفيش خامات مسجلة</span><input id="prMat" type="number" min="0" step="0.01" value="0" placeholder="0"></label>' +
       '<div class="lines" id="prStages"></div><button class="btn ghost sm" id="prAdd">+ مرحلة</button>' +
       '<div class="tot">مواد: <b id="prMatOut">0</b> · عمالة: <b id="prLabOut">0</b> · إجمالي: <b id="prTotal">0</b> · تكلفة الوحدة: <b id="prUnit">0</b></div>';
     openModal('أمر تشغيل جديد', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="prSave">حفظ</button>', true);
+    function drawMats() {
+      var box = $('#prMats'); if (!box) return;
+      box.innerHTML = '';
+      mats.forEach(function (m, i) {
+        var row = el('div', 'stage');
+        row.innerHTML = '<select data-i="' + i + '" class="mi">' + db.items.filter(function (x) { return !x.isSet; }).map(function (x) {
+          return '<option value="' + x.id + '"' + (x.id === m.itemId ? ' selected' : '') + '>' + esc(x.name) + '</option>';
+        }).join('') + '</select>' +
+          '<input data-i="' + i + '" class="mq" type="number" min="0" step="0.01" value="' + (m.qty || '') + '" placeholder="الكمية">' +
+          '<button class="icon-btn" data-delmat="' + i + '">&#10005;</button>';
+        box.appendChild(row);
+      });
+      box.querySelectorAll('.mi').forEach(function (x) { x.onchange = function () { mats[+x.dataset.i].itemId = x.value; total(); }; });
+      box.querySelectorAll('.mq').forEach(function (x) { x.oninput = function () { mats[+x.dataset.i].qty = Number(x.value) || 0; total(); }; });
+      box.querySelectorAll('[data-delmat]').forEach(function (b) { b.onclick = function () { mats.splice(+b.dataset.delmat, 1); drawMats(); total(); }; });
+    }
     function draw() {
       var box = $('#prStages'); box.innerHTML = '';
       stages.forEach(function (s, i) {
@@ -4033,21 +4058,32 @@ var GM_XLSX = (function () {
     }
     function total() {
       var lab = stages.reduce(function (s, x) { return s + (x.pieces || 0) * (x.rate || 0); }, 0);
-      var mat = moneyVal($('#prMat').value);
+      var hasMats = mats.some(function (m) { return m.itemId && m.qty > 0; });
+      var mat = hasMats ? 0 : moneyVal($('#prMat').value);
       var q = Number($('#prQty').value) || 0;
-      $('#prMatOut').textContent = GM.money(mat);
+      $('#prMatOut').textContent = hasMats ? 'من الخامات (بتتحسب عند الإنهاء)' : GM.money(mat);
+      var matFld = $('#prMat'); if (matFld) matFld.disabled = hasMats;
       $('#prLabOut').textContent = GM.money(lab);
       $('#prTotal').textContent = GM.money(lab + mat);
       $('#prUnit').textContent = q > 0 ? GM.money((lab + mat) / q) : '—';
     }
     $('#prMat').oninput = total; $('#prQty').oninput = total;
     $('#prAdd').onclick = function () { stages.push({ name: '', worker: '', pieces: 1, rate: 0 }); draw(); };
+    $('#prAddMat').onclick = function () {
+      var used = mats.map(function (m) { return m.itemId; });
+      var free = db.items.filter(function (x) { return !x.isSet && used.indexOf(x.id) < 0; })[0];
+      if (!free) return toast('كل الأصناف مضافة', true);
+      mats.push({ itemId: free.id, qty: 0 }); drawMats(); total();
+    };
     $('#prSave').onclick = function () {
-      var d = { itemId: $('#prItem').value, qty: Number($('#prQty').value) || 0, date: GM.today(), materials: moneyVal($('#prMat').value), stages: stages.filter(function (s) { return s.pieces > 0; }) };
+      var d = { itemId: $('#prItem').value, qty: Number($('#prQty').value) || 0, date: GM.today(),
+        materials: moneyVal($('#prMat').value),
+        mats: mats.filter(function (m) { return m.itemId && m.qty > 0; }),
+        stages: stages.filter(function (s) { return s.pieces > 0; }) };
       if (!d.qty) return toast('الكمية مطلوبة', true);
       var pr = GM.createPR(db, d); save(); closeModal(); toast('أمر تشغيل ' + pr.no); render();
     };
-    draw();
+    draw(); drawMats(); total();
   }
 
   /* ---------- reports ---------- */
@@ -6246,6 +6282,10 @@ var GM_XLSX = (function () {
     if (t.dataset.prmat) {
       var prm = db.docs.find(function (x) { return x.id === t.dataset.prmat; });
       if (!prm) return;
+      if ((prm.mats || []).length) {
+        /* الأمر بيسجل خاماته بنفسه — التكلفة بتتحسب من اللوطات عند الإنهاء، مش رقم مكتوب */
+        return toast('الخامات مسجلة على الأمر: ' + prm.mats.map(function (m) { return GM.fmt(m.qty) + ' ' + item(m.itemId).name; }).join(' · ') + ' — التكلفة بتتحسب عند الإنهاء', true);
+      }
       formModal('مواد أمر التشغيل ' + prm.no, [
         { name: 'materials', label: 'تكلفة المواد (جنيه)', type: 'number', value: Number(prm.materials) || 0 }
       ], 'حفظ', function (v) {
@@ -6349,7 +6389,10 @@ var GM_XLSX = (function () {
     if (t.dataset.print) { var pd = db.docs.find(function (x) { return x.id === t.dataset.print; }); printDoc(pd); return; }
     if (t.dataset.finish) {
       var pr = db.docs.find(function (x) { return x.id === t.dataset.finish; });
-      confirmBox('إنهاء ' + pr.no, 'هيتضاف ' + GM.fmt(pr.qty) + ' للمخزن بتكلفة العمالة (' + GM.money(GM.labourTotal(pr)) + ').', 'إنهاء', function () {
+      var matsTxt = (pr.mats || []).length
+        ? ' هيتصرف من المخزن: ' + pr.mats.map(function (m) { return GM.fmt(m.qty) + ' ' + item(m.itemId).name; }).join(' · ') + '.'
+        : '';
+      confirmBox('إنهاء ' + pr.no, 'هيتضاف ' + GM.fmt(pr.qty) + ' ' + item(pr.itemId).name + ' للمخزن.' + matsTxt + ' أجور العمالة ' + GM.money(GM.labourTotal(pr)) + '.', 'إنهاء', function () {
         var r = act(function () { return GM.finishPR(db, pr.id); }); if (r) toast('اتقفل ودخل المخزن');
       });
       return;
