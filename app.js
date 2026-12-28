@@ -2764,7 +2764,8 @@ var GM_XLSX = (function () {
     var low = db.items.filter(function (i) { var lv0 = Number(i.min) || 0; return lv0 > 0 && GM.available(db, i.id) <= lv0; });
     var negAcc = db.accounts.filter(function (a) { return GM.accountBalance(db, a.id) < -0.009; });
     return '<div class="page-head"><div><h1>لوحة تحكم ' + esc(db.meta.company) + '</h1><p class="muted">من ' + db.meta.startDate + ' لحد النهارده</p></div>' +
-      '<div class="qa">' + (permCan('add', 'sale') ? '<button class="btn primary" data-go="#/sales/new">+ طلب بيع</button>' : '') +
+      '<div class="qa">' + (isOwner() ? '<button class="btn primary" data-act="fullbackup">نسخة كاملة</button>' : '') +
+      (permCan('add', 'sale') ? '<button class="btn primary" data-go="#/sales/new">+ طلب بيع</button>' : '') +
       (permCan('add', 'purchase') ? '<button class="btn" data-go="#/purchases/new">+ أمر شراء</button>' : '') +
       (hidePrices() ? '' : '<button class="btn" data-act="receipt">+ تحصيل</button><button class="btn" data-act="payment">+ دفع</button>') +
       (hidePrices() ? '<button class="btn primary" data-act="empExport">تنزيل شغلي للمحاسب</button>' : '') + '</div></div>' + quick6() +
@@ -3644,7 +3645,7 @@ var GM_XLSX = (function () {
       '<div class="kv"><span>الشركة المفتوحة</span><b>' + esc(coName(coActive()) || '—') + '</b></div>' +
       '<div class="qa wrap" style="margin-bottom:6px"><button class="btn" data-go="#/group">المجموعة</button><button class="btn" data-go="#/companies">الشركات</button></div>' +
       backupLine() +
-      '<div class="qa wrap"><button class="btn primary" data-act="backup">تنزيل نسخة احتياطية</button>' +
+      '<div class="qa wrap"><button class="btn primary" data-act="fullbackup">نسخة كاملة (كل حاجة في ملف واحد)</button>' +
       '<button class="btn" data-act="wbExport">تنزيل ملف إكسل (نسخة من البرنامج)</button>' +
       '<label class="btn">استرجاع نسخة<input type="file" id="restoreFile" accept="application/json" hidden></label>' +
       (hidePrices() ? '<button class="btn primary" data-act="empExport">تنزيل شغلي للمحاسب (بدون أسعار)</button>' : '<label class="btn">استيراد شغل موظف<input type="file" id="empFile" accept="application/json" hidden></label>') +
@@ -3765,6 +3766,49 @@ var GM_XLSX = (function () {
     });
   }
   /* تنزيل نسخة احتياطية كاملة على الجهاز — نفس صيغة زرار النسخة في الإعدادات */
+  /* ---------- نسخة كاملة: ملف واحد فيه كل حاجة الشركة، بيتنزّل على الجهاز بضغطة ----------
+     من غير شبكة، ومن غير أي تعديل في الدفتر: بيقرا الدفتر ويبني ملف وخلاص. */
+  function fullBackupMake() {
+    var co = null;
+    (coList() || []).forEach(function (c) { if (c.id === coActive()) co = c; });
+    if (typeof BACKUP === 'undefined' || !BACKUP.exportBook) return { error: 'موديول النسخ مش محمّل' };
+    var ex = BACKUP.exportBook(db, {
+      label: 'نسخة كاملة',
+      by: (SESSION && (SESSION.name || SESSION.user)) || '',
+      company: { id: coActive(), name: (co && co.name) || (db.meta || {}).company || '', kind: (co && co.kind) || '' }
+    });
+    if (ex.error) return { error: ex.error };
+    var coFile = String((co && co.name) || (db.meta || {}).company || 'company').replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '-').slice(0, 24);
+    var name = 'نسخة-كاملة-' + coFile + '-' + GM.today() + '.json';
+    try {
+      var blob = new Blob([ex.json], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var link = el('a');
+      link.href = url; link.download = name; link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) { } if (link.parentNode) link.parentNode.removeChild(link); }, 4000);
+    } catch (e) { return { error: 'التنزيل مافيش' }; }
+    return { ok: {
+      name: name,
+      kb: Math.max(1, Math.round((ex.fileBytes || 0) / 1024)),
+      counts: ex.counts || {},
+      hashShort: ex.hashShort || '',
+      createdAt: ex.createdAt || ''
+    } };
+  }
+  function fullBackupDone(r) {
+    var c = r.counts || {};
+    openModal('نسخة كاملة',
+      '<p style="font-size:15px;line-height:1.9;margin:0 0 12px"><b>تم ✓</b> — النسخة اتنزلت على جهازك.</p>' +
+      '<div class="kv"><span>الملف</span><b dir="ltr" style="font-family:monospace;font-size:12px;word-break:break-all">' + esc(r.name) + '</b></div>' +
+      '<div class="kv"><span>الحجم</span><b>' + GM.fmt(r.kb) + ' كيلوبايت</b></div>' +
+      '<div class="kv"><span>جواه</span><b>' + GM.fmt(c.docs || 0) + ' مستند · ' + GM.fmt(c.items || 0) + ' صنف · ' + GM.fmt(c.partners || 0) + ' طرف · ' + GM.fmt(c.moves || 0) + ' حركة مخزون</b></div>' +
+      '<div class="kv"><span>بصمة النسخة</span><b dir="ltr" style="font-family:monospace">' + esc(r.hashShort) + '</b></div>' +
+      '<p class="muted" style="font-size:12.5px;line-height:1.9;margin:12px 0 0">الملف في <b>«التنزيلات»</b> على جهازك — على الآيفون: تطبيق «الملفات» ← التنزيلات. ' +
+      'ابعتهولي على تليجرام وهحفظه بره الجهاز.</p>',
+      '<button class="btn primary" data-close>تمام</button>');
+  }
   function downloadBackupFile(label) {
     var src = hidePrices() ? sanitize(db) : db;
     var ex = (typeof BACKUP !== 'undefined') ? BACKUP.exportBook(src, { label: label || 'نسخة يدوية', by: (SESSION && (SESSION.name || SESSION.user)) || '' }) : { error: 'موديول النسخ مش محمّل' };
@@ -6669,6 +6713,13 @@ var GM_XLSX = (function () {
           save(); closeModal(); render(); toast('اتمسحت البيانات التجريبية — النسخة الاحتياطية على جهازك');
         }, true);
       }, true);
+    }
+    if (a === 'fullbackup') {
+      if (!isOwner()) return toast('النسخة الكاملة للمالك بس', true);
+      var fb = fullBackupMake();
+      if (fb.error) return toast(fb.error, true);
+      fullBackupDone(fb.ok);
+      return;
     }
     if (a === 'backup') {
       if (!isOwner()) return toast('النسخ الاحتياطي والاسترجاع للمالك بس', true);

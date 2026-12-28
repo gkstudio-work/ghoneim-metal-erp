@@ -284,6 +284,10 @@ var BACKUP = (function () {
       by: String(o.by || '').trim(),
       note: String(o.note || '').trim(),
       app: APP,
+      /* الشركة اللي النسخة بتخصها — عشان الملف يعرّف نفسه لو اتفتح لوحده بعد سنين */
+      company: (o.company && typeof o.company === 'object')
+        ? { id: String(o.company.id || ''), name: String(o.company.name || ''), kind: String(o.company.kind || '') }
+        : { id: '', name: String((payload.meta || {}).company || ''), kind: '' },
       appVersion: num(payload.v) || 1,
       size: byteLen(canonical(payload)),
       counts: countsOf(payload),
@@ -359,6 +363,7 @@ var BACKUP = (function () {
     report.hash = String(v.hash || '');
     report.hashShort = shortHash(report.hash);
     report.storedCounts = isObj(v.counts) ? v.counts : null;
+    if (isObj(v.company)) report.company = String(v.company.name || '');
 
     if (!report.formatVersion) problems.push('النسخة مالهاش إصدار (formatVersion)');
     else if (!isSupportedVersion(report.formatVersion)) {
