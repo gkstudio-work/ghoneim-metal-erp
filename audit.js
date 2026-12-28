@@ -74,6 +74,14 @@
           }
           var f = GM.lineFactor ? GM.lineFactor(db, l) : 1;
           var q = (Number(l.qty) || 0) * (Number(f) || 1);
+          /* الطقم بيتفكّ لقطعه عند التسليم والتالف والمرتجع: سطر المستند هو الطقم،
+             والحركات على المكوّنات — فبنفكّ السطر بنفس قاعدة البرنامج قبل المقارنة.
+             من غير كده المقارنة عمرها ما تتطابق وكل تسليم فيه طقم بيطلع «فيه فرق». */
+          var li = (db.items || []).filter(function (x) { return x.id === l.itemId; })[0];
+          if (li && GM.isSet && GM.isSet(li) && GM.expandQty) {
+            GM.expandQty(db, l.itemId, q).forEach(function (p) { exp[p.itemId] = (exp[p.itemId] || 0) + p.qty; });
+            return;
+          }
           exp[l.itemId] = (exp[l.itemId] || 0) + q;
         });
         if (!(d.lines || []).length && d.kind === 'production' && d.itemId) exp[d.itemId] = Number(d.qty) || 0;
