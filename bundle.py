@@ -17,15 +17,33 @@ assert b1.start() < b2.start(), 'script blocks are in an unexpected order'
 # البلوك الأول: محرك الدفتر | البلوك الثاني: باقي الموديولات + الواجهة
 rest = '\n'.join(src[f].rstrip('\n') for f in MODULES[1:])
 new = h[:b1.start(1)] + src['logic.js'].rstrip('\n') + h[b1.end(1):b2.start(1)] + rest + h[b2.end(1):]
-# بصمة الإصدار: رقم الـcommit بيتكتب في الصفحة عشان أي حد يعرف النسخة اللي شغالة عنده
-import subprocess
-try:
-    _hash = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'dev'
-except Exception:
-    _hash = 'dev'
-new = re.sub(r"window\.GM_BUILD='[^']*'", "window.GM_BUILD='%s'" % _hash, new, count=1)
+# بصمة الإصدار — حاجتين منفصلتين عن بعض:
+# ١) GM_BUILD: الكوميت اللي البيلد ده قاعد عليه، و«+dirty» لو أي موديول مختلف عن الكوميت.
+#    (الملف نفسه بيتكتب قبل الكوميت، فمستحيل يعرف رقم الكوميت اللي هيحويه — علشان كده
+#    مابندّعيش إنه نضيف: أي بيلد بيتبني من شجرة فيها تعديلات بيتعلّم +dirty.)
+# ٢) GM_BUILD_FP: بصمة محتوى المصادر. دي اللي بتتحقق بيها إن الصفحة الحيّة هي نفس الكود
+#    اللي عندك — مقارنة بصمة ببصمة، من غير أي تأخير كوميت.
+import subprocess, hashlib
+def _git(*args):
+    try:
+        return subprocess.run(['git'] + list(args), capture_output=True, text=True).stdout.strip()
+    except Exception:
+        return ''
+
+_head = _git('rev-parse', '--short', 'HEAD') or 'dev'
+_dirty = False
+for _f in MODULES:
+    _committed = _git('show', 'HEAD:' + _f)
+    if _committed and _committed.strip() != src[_f].strip():
+        _dirty = True
+        break
+_build = _head + ('+dirty' if _dirty else '')
+_fp = hashlib.sha256(''.join(src[f].rstrip('\n') + '\n' for f in MODULES).encode('utf-8')).hexdigest()[:12]
+new = re.sub(r";?window\.GM_BUILD_FP='[^']*'", '', new)
+new = re.sub(r"window\.GM_BUILD='[^']*'", "window.GM_BUILD='%s';window.GM_BUILD_FP='%s'" % (_build, _fp), new, count=1)
 open('index.html', 'w', encoding='utf-8').write(new)
 
 missing = [f for f in MODULES if src[f].rstrip('\n') not in new]
 assert not missing, 'module missing from the bundle: %s' % missing
 print('bundled ok, %d bytes, %d modules: %s' % (len(new.encode('utf-8')), len(MODULES), ', '.join(MODULES)))
+print('build stamp: %s  fingerprint: %s' % (_build, _fp))
