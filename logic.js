@@ -1122,8 +1122,19 @@ var GM = (function () {
 
   /* ---------- production / piece-rate ---------- */
   function createPR(db, data) {
+    /* الخامات اللي الأمر بياكلها: صنف + كمية. لو موجودة، بتتصرف من المخزن وقت الإنهاء
+       بتكلفتها الحقيقية (FIFO) — مش رقم مواد مكتوب بالإيد. */
+    var mats = [];
+    (data.mats || []).forEach(function (m) {
+      var it = db.items.find(function (x) { return x.id === (m && m.itemId); });
+      var q = Number(m && m.qty) || 0;
+      if (!it || !(q > 0) || it.id === data.itemId) return;
+      var ex = mats.filter(function (x) { return x.itemId === it.id; })[0];
+      if (ex) ex.qty += q; else mats.push({ itemId: it.id, qty: q });
+    });
     var d = { id: uid('d'), kind: 'production', no: nextNo(db, 'PR'), date: data.date || today(),
       itemId: data.itemId, qty: Number(data.qty) || 0, stages: data.stages || [], note: data.note || '', status: 'open',
+      mats: mats,
       /* مواد الأمر بتتخزن مع الأمر نفسه، عشان تكلفة الوحدة تبقى (مواد + عمالة) ÷ الكمية */
       materials: Math.max(0, Number(data.materials) || 0) };
     db.docs.push(d); log(db, 'أمر تشغيل', d.no); return d;
@@ -1145,6 +1156,23 @@ var GM = (function () {
     if (!d || d.kind !== 'production') return { error: 'أمر التشغيل غير موجود' };
     if (d.status === 'done') return { error: 'الأمر مقفول بالفعل' };
     if (!(d.qty > 0)) return { error: 'الكمية لازم أكبر من صفر' };
+    /* الخامات المستهلكة: بتتصرف من المخزن الرئيسي قبل ما المنتج يدخل — لو مش كفاية مابنعملش حاجة */
+    var mats = (d.mats || []).filter(function (m) { return m.itemId && Number(m.qty) > 0; });
+    var shortMats = [];
+    mats.forEach(function (m) {
+      var have = physical(db, m.itemId, 'w1');
+      if (have + 1e-9 < Number(m.qty)) shortMats.push(qtyName(db, m.itemId) + ': عندنا ' + fmt(have) + ' والمطلوب ' + fmt(m.qty));
+    });
+    if (shortMats.length) return { error: 'الخامات مش كفاية في المخزن — ' + shortMats.join('، ') + '. سجّل شراء واستلام الأول، أو قلّل الكمية.' };
+    var matsCost = 0;
+    mats.forEach(function (m) {
+      var q = Number(m.qty);
+      var fp = fifoPortions(db, m.itemId, q, 'w1');
+      matsCost += Number(fp.total) || 0;
+      addMove(db, { itemId: m.itemId, whId: 'w1', qty: -q, cost: q > 0 ? (Number(fp.total) || 0) / q : 0, kind: 'production', docId: d.id, docNo: d.no });
+    });
+    /* تكلفة المواد بقت من اللوطات الحقيقية لو الأمر بيسجل خاماته */
+    if (mats.length) d.materials = r2(matsCost);
     var lt = prTotal(d);
     var unit = lt / d.qty;
     addMove(db, { itemId: d.itemId, whId: 'w1', qty: d.qty, cost: unit, kind: 'production', docId: d.id, docNo: d.no });
