@@ -105,5 +105,52 @@ test('معاينة تكلفة الشاشة = تكلفة الإنهاء بالظ�
   eq(pr.materials, fp.total, 'اللي اتصرف = اللي اتوقعته الشاشة');
 });
 
+test('الأمر المفتوح بيعرض تكلفة خاماته من اللوطات قبل الإنهاء (مش «—»)', function () {
+  var db = GM.emptyDB('2026-12-01');
+  db.items = [
+    { id: 'a', name: 'دهان أسود', unit: 'كجم', cat: 'product', buy: 80, price: 0, cost: 0, types: [], units: [] },
+    { id: 'b', name: 'حديد خام', unit: 'كجم', cat: 'product', buy: 100, price: 0, cost: 0, types: [], units: [] },
+    { id: 'c', name: 'مسامير', unit: 'كجم', cat: 'product', buy: 50, price: 0, cost: 0, types: [], units: [] },
+    { id: 'fin', name: 'حامل أواني', unit: 'قطعة', cat: 'product', buy: 0, price: 120, cost: 0, types: [], units: [] }
+  ];
+  db.partners = [{ id: 'sup', kind: 'supplier', name: 'مورد' }];
+  var po = GM.createPO(db, { partnerId: 'sup', lines: [{ itemId: 'a', qty: 10, price: 80 }, { itemId: 'b', qty: 20, price: 100 }, { itemId: 'c', qty: 5, price: 50 }] });
+  GM.receivePO(db, po.id);
+
+  var pr = GM.createPR(db, { itemId: 'fin', qty: 12, stages: [{ name: 'تشطيب', pieces: 12, rate: 25 }, { name: 'مرحلة', pieces: 12, rate: 5 }],
+    mats: [{ itemId: 'a', qty: 6 }, { itemId: 'b', qty: 4 }, { itemId: 'c', qty: 2 }] });
+  /* الأمر لسه مفتوح: المواد مالهاش رقم مثبت، بس المتوقع من اللوطات = ٦×٨٠ + ٤×١٠٠ + ٢×٥٠ */
+  eq(pr.materials, 0, 'المستند المفتوح مالوش رقم مواد مثبت');
+  eq(GM.prMatsCost(db, pr), 980, 'المتوقع من اللوطات');
+  eq(GM.prMatsCost(db, pr) + GM.labourTotal(pr), 1340, 'الإجمالي = مواد + عمالة (٣٦٠)');
+  eq((GM.prMatsCost(db, pr) + GM.labourTotal(pr)) / pr.qty, 111.66666666666667, 'تكلفة الوحدة');
+
+  GM.finishPR(db, pr.id);
+  eq(pr.materials, 980, 'بعد الإنهاء الرقم اتثبت على المستند بنفس القيمة');
+  eq(pr.unitCost, 1340 / 12, 'تكلفة الوحدة المثبتة');
+  eq(GM.physical(db, 'a'), 4, 'دهان: ١٠ − ٦');
+  eq(GM.physical(db, 'b'), 16, 'حديد: ٢٠ − ٤');
+  eq(GM.physical(db, 'c'), 3, 'مسامير: ٥ − ٢');
+  ok(check(AUDIT.run(db), 'prmats').ok === true, 'المدقق بيعدّي الأمر لأنه سجّل خاماته');
+});
+
+test('المدقق كان هيمسك الأمر ده لو الخامات ضاعت وقت الحفظ', function () {
+  var db = GM.emptyDB('2026-12-01');
+  db.items = [
+    { id: 'a', name: 'دهان أسود', unit: 'كجم', cat: 'product', buy: 80, price: 0, cost: 0, types: [], units: [] },
+    { id: 'fin', name: 'حامل أواني', unit: 'قطعة', cat: 'product', buy: 0, price: 120, cost: 0, types: [], units: [] }
+  ];
+  db.partners = [{ id: 'sup', kind: 'supplier', name: 'مورد' }];
+  var po = GM.createPO(db, { partnerId: 'sup', lines: [{ itemId: 'a', qty: 10, price: 80 }] });
+  GM.receivePO(db, po.id);
+  var pr = GM.createPR(db, { itemId: 'fin', qty: 12, stages: [{ pieces: 12, rate: 30 }], mats: [{ itemId: 'a', qty: 6 }] });
+  /* نحاكي عيب «الخامات بتضيع وقت الحفظ»: المستند من غير خامات */
+  pr.mats = [];
+  GM.finishPR(db, pr.id);
+  var c = check(AUDIT.run(db), 'prmats');
+  ok(c.ok === false, 'المفروض المدقق يمسك الأمر');
+  ok(JSON.stringify(c.bad).indexOf(pr.no) >= 0, 'ورقم الأمر مذكور');
+});
+
 console.log('\n' + pass + ' عدّت، ' + fail + ' فشلت');
 if (fail) process.exit(1);
