@@ -1162,6 +1162,17 @@ var GM = (function () {
     log(db, 'خامات أمر تشغيل', d.no + ': ' + before + ' → ' + txt(mats));
     return { ok: d };
   }
+  /* تكلفة خامات الأمر من لوطات المخزن دلوقتي — نفس حساب الإنهاء بالظبط.
+     بتستخدم للعرض على الأمر المفتوح (متوقعة)، والإنهاء بيثبتها على المستند. */
+  function prMatsCost(db, d) {
+    var total = 0;
+    ((d && d.mats) || []).forEach(function (m) {
+      var q = Number(m && m.qty) || 0;
+      if (!m || !m.itemId || q <= 0) return;
+      total += Number(fifoPortions(db, m.itemId, q, 'w1').total) || 0;
+    });
+    return r2(total);
+  }
   function finishPR(db, id) {
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d || d.kind !== 'production') return { error: 'أمر التشغيل غير موجود' };
@@ -1825,7 +1836,7 @@ var GM = (function () {
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
     crossTransfer: crossTransfer, fifoPortions: fifoPortions, addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, ensureExpCats: ensureExpCats, expCat: expCat, expCatName: expCatName, expenseSummary: expenseSummary, reverseDoc: reverseDoc, addMove: addMove,
-    createPR: createPR, finishPR: finishPR, labourTotal: labourTotal, prTotal: prTotal, addPRMats: addPRMats,
+    createPR: createPR, finishPR: finishPR, labourTotal: labourTotal, prTotal: prTotal, addPRMats: addPRMats, prMatsCost: prMatsCost,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
     partnerDeal: partnerDeal, partnerSplit: partnerSplit, accBalances: accBalances, partnerAccCreate: partnerAccCreate, partnerAcc: partnerAcc, recordPartnerDeal: recordPartnerDeal, partnerWithdraw: partnerWithdraw, reverseAccEntry: reverseAccEntry, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,

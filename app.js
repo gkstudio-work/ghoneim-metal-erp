@@ -3984,10 +3984,12 @@ var GM_XLSX = (function () {
         taxBox +
         ((Number(d.extra) || 0) !== 0 && !hidePrices() ? '<div class="tot-sub">قبل الخصم: <b>' + GM.money(GM.netTotal(d) - (Number(d.extra) || 0)) + '</b> — الخصم: <b>' + GM.money(Math.abs(Number(d.extra) || 0)) + '</b></div>' : '') +
         (d.kind === 'production'
-          ? '<div class="tot-sub">مواد: <b>' + GM.money(Number(d.materials) || 0) + '</b> — عمالة: <b>' + GM.money(GM.labourTotal(d)) + '</b>' +
-            (d.qty > 0 ? ' — تكلفة الوحدة: <b>' + GM.money(((Number(d.materials) || 0) + GM.labourTotal(d)) / d.qty) + '</b>' : '') + '</div>'
+          ? '<div class="tot-sub">مواد: <b>' + GM.money((Number(d.materials) || 0) || (d.status !== 'done' ? GM.prMatsCost(db, d) : 0)) + '</b>' +
+            (d.status !== 'done' && !(Number(d.materials) > 0) && GM.prMatsCost(db, d) > 0 ? ' <span class="muted">(متوقعة من لوطات المخزن)</span>' : '') +
+            ' — عمالة: <b>' + GM.money(GM.labourTotal(d)) + '</b>' +
+            (d.qty > 0 ? ' — تكلفة الوحدة: <b>' + GM.money((((Number(d.materials) || 0) || (d.status !== 'done' ? GM.prMatsCost(db, d) : 0)) + GM.labourTotal(d)) / d.qty) + '</b>' : '') + '</div>'
           : '') +
-        'الإجمالي: <b>' + money2(d.kind === 'production' ? (Number(d.materials) || 0) + GM.labourTotal(d) : GM.docTotal(d)) + '</b></div>' +
+        'الإجمالي: <b>' + money2(d.kind === 'production' ? ((Number(d.materials) || 0) || (d.status !== 'done' ? GM.prMatsCost(db, d) : 0)) + GM.labourTotal(d) : GM.docTotal(d)) + '</b></div>' +
       (d.auto ? '<p class="muted">مستند تلقائي — اتعمل مع ' + esc(d.ref || '') + ' وبيتعكس معاه.</p>' : '') +
       (d.reason ? '<p class="muted">سبب العكس: ' + esc(d.reason) + '</p>' : '');
     var corrP = (GM.needsCorrection && GM.needsCorrection(d))
@@ -4047,12 +4049,22 @@ var GM_XLSX = (function () {
     return '<div class="page-head"><div><h1>أوامر التشغيل</h1><p class="muted">أجور بالقطعة على أمر التشغيل، مش مصروف عام</p></div><div class="qa"><button class="btn primary" data-act="newPR">+ أمر تشغيل</button></div></div>' +
       '<div class="card">' + (docs.length ? '<table class="tbl"><thead><tr>' + head + '</tr></thead><tbody>' +
         docs.map(function (d) {
-          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + dmy(d.date) + '</td><td>' + esc(item(d.itemId).name) + '</td><td>' + GM.fmt(d.qty) + '</td>' +
-            (hp ? '' : '<td>' + (Number(d.materials) ? GM.fmt(d.materials) : '—') + '</td>' +
-            '<td><b>' + GM.fmt(GM.labourTotal(d)) + '</b></td><td>' + GM.fmt(GM.prTotal(d)) + '</td><td>' + (d.unitCost ? GM.fmt(d.unitCost) : '—') + '</td>') + '<td>' + statusLabel(d) + '</td>' +
+          /* المواد: الرقم المثبت على المستند بعد الإنهاء، وقبل كده تكلفة لوطات المخزن المتوقعة
+             لنفس الخامات المسجلة — عشان الأمر المفتوح مايبانش «مواد —» وهو مسجّل عليه خامات */
+          var mc = Number(d.materials) || 0, planned = false;
+          if (!mc && d.status !== 'done') { mc = GM.prMatsCost(db, d); planned = mc > 0; }
+          var mtot = mc + GM.labourTotal(d);
+          var munit = d.unitCost ? d.unitCost : (Number(d.qty) > 0 ? mtot / d.qty : 0);
+          return '<tr><td class="mono">' + esc(d.no) + '</td><td>' + dmy(d.date) + '</td><td>' + esc(item(d.itemId).name) +
+            ((d.mats || []).length ? '<span class="muted" title="' + esc((d.mats || []).map(function (m) { return GM.fmt(m.qty) + ' ' + item(m.itemId).name; }).join(' + ')) + '" style="font-size:10.5px;display:block;max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (d.mats || []).map(function (m) { return GM.fmt(m.qty) + ' ' + esc(item(m.itemId).name); }).join(' + ') + '</span>' : '') + '</td><td>' + GM.fmt(d.qty) + '</td>' +
+            (hp ? '' : '<td>' + (mc ? GM.fmt(mc) + (planned ? '<span class="muted" style="font-size:10.5px"> متوقع</span>' : '') : '—') + '</td>' +
+            '<td><b>' + GM.fmt(GM.labourTotal(d)) + '</b></td><td>' + GM.fmt(mtot) + '</td><td>' + (munit ? GM.fmt(munit) : '—') + '</td>') + '<td>' + statusLabel(d) + '</td>' +
             '<td class="row-act"><span class="desk-only">' + (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm" data-prmat="' + d.id + '">مواد</button> <button class="btn sm" data-finish="' + d.id + '">إنهاء وإدخال للمخزن</button>' : revBtn(d))) + '</span>' +
             (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm primary only-mobile" data-finish="' + d.id + '">إنهاء</button>' : revBtn(d, 'btn sm primary only-mobile'))) + '</td></tr>';
-        }).join('') + '</tbody></table>' : '<p class="empty">مفيش أوامر تشغيل.</p>') + '</div>';
+        }).join('') + '</tbody></table>' +
+        (docs.some(function (d) { return d.status !== 'done' && !d.reversed && (d.mats || []).length; })
+          ? '<p class="muted" style="font-size:11px;line-height:1.7;margin:8px 12px 0">«متوقع» = تكلفة لوطات المخزن للخامات المسجلة على الأمر. بتتثبت على المستند بالتكلفة الحقيقية وقت الإنهاء.</p>' : '')
+        : '<p class="empty">مفيش أوامر تشغيل.</p>') + '</div>';
   };
   /* محرّر خامات الأمر: صنف + كمية، وتحت كل سطر بيبان المتاح في المخزن.
      مشترك بين إنشاء أمر جديد وتعديل خامات أمر مفتوح. */
