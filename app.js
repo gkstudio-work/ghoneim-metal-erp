@@ -752,8 +752,10 @@ var GM_XLSX = (function () {
           if (location.hash === '#/settings') render();
           return { blocked: 'conflict' };
         }
-        /* أول مرة على جهاز فيه شغل والسحابة فاضية: الكتاب كله بيترفع */
-        try { SYNCX.capture(db); } catch (e) { }
+        /* أول مرة على جهاز فيه شغل والسحابة فاضية: الكتاب كله بيترفع.
+           pushAll مش capture: السحب اللي فوق كتب «آخر صورة» من الصفوف، فأي فرق كان بيطلع فاضي
+           والكتاب ماكانش بيترفع أصلاً — والأجهزة التانية كانت بتشوف صفر. */
+        try { SYNCX.pushAll(db); } catch (e) { }
         return SYNCX.push().then(function (r1) {
           if (r1 && r1.ok) { try { localStorage.setItem(pushedFlag, '1'); } catch (e) { } }
           return SYNCX.pull(db).then(function (r2) {
