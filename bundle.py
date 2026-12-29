@@ -30,20 +30,29 @@ def _git(*args):
     except Exception:
         return ''
 
-_head = _git('rev-parse', '--short', 'HEAD') or 'dev'
+_head = _git('rev-parse', '--short', 'HEAD')
 _dirty = False
 for _f in MODULES:
     _committed = _git('show', 'HEAD:' + _f)
     if _committed and _committed.strip() != src[_f].strip():
         _dirty = True
         break
-_build = _head + ('+dirty' if _dirty else '')
 _fp = hashlib.sha256(''.join(src[f].rstrip('\n') + '\n' for f in MODULES).encode('utf-8')).hexdigest()[:12]
+# الختم = البصمة نفسها. الملف ده هو اللي بيتكومت، فمستحيل يحتوي رقم الكوميت بتاعه
+# (رقم الكوميت بيتحسب من الشجرة اللي جواه) — والبصمة بتتطابق بالظبط مع الكود اللي شغال،
+# ومستحيل تتأخر كوميت، ومستحيل تقول +dirty.
+_build = _fp
+_gitref = '' if (_dirty or not _head) else _head
+_stamp_at = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 new = re.sub(r";?window\.GM_BUILD_FP='[^']*'", '', new)
-new = re.sub(r"window\.GM_BUILD='[^']*'", "window.GM_BUILD='%s';window.GM_BUILD_FP='%s'" % (_build, _fp), new, count=1)
+new = re.sub(r";?window\.GM_BUILD_GIT='[^']*'", '', new)
+new = re.sub(r";?window\.GM_BUILD_AT='[^']*'", '', new)
+new = re.sub(r"window\.GM_BUILD='[^']*'",
+             "window.GM_BUILD='%s';window.GM_BUILD_FP='%s';window.GM_BUILD_GIT='%s';window.GM_BUILD_AT='%s'"
+             % (_build, _fp, _gitref, _stamp_at), new, count=1)
 open('index.html', 'w', encoding='utf-8').write(new)
 
 missing = [f for f in MODULES if src[f].rstrip('\n') not in new]
 assert not missing, 'module missing from the bundle: %s' % missing
 print('bundled ok, %d bytes, %d modules: %s' % (len(new.encode('utf-8')), len(MODULES), ', '.join(MODULES)))
-print('build stamp: %s  fingerprint: %s' % (_build, _fp))
+print('build stamp: %s  (git: %s)  built: %s' % (_build, _gitref or 'تعديلات مش متكومتة', _stamp_at))

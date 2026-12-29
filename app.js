@@ -3669,6 +3669,8 @@ var GM_XLSX = (function () {
         ' <button class="btn ghost sm" data-act="appUpdate" style="margin-inline-start:8px">نزّل آخر نسخة</button>' +
         (isOwner() ? ' <button class="btn ghost sm" data-act="wipeTest" style="margin-inline-start:8px;color:var(--danger)">مسح كل البيانات التجريبية</button>' : '') + '</p>' +
         '<p class="muted" style="line-height:1.9">الإصدار اللي شغال عندك دلوقتي: <b dir="ltr" style="font-family:monospace">' + esc((typeof window !== 'undefined' && window.GM_BUILD) || 'غير معروف') + '</b>' +
+        ((typeof window !== 'undefined' && window.GM_BUILD_GIT) ? ' — كوميت <b dir="ltr" style="font-family:monospace">' + esc(window.GM_BUILD_GIT) + '</b>' : '') +
+        ((typeof window !== 'undefined' && window.GM_BUILD_AT) ? ' — اتبنى <b dir="ltr">' + esc(String(window.GM_BUILD_AT).slice(0, 16).replace('T', ' ')) + '</b>' : '') +
         '<br>لو حد قال إن حاجة مش شغالة، الرقم ده هو اللي بيقول إذا كان عنده آخر نسخة ولا نسخة قديمة محفوظة في المتصفح. لو مش آخر إصدار: افتح اللينك ومعاه <span dir="ltr" style="font-family:monospace">?gmclean=1</span> مرة واحدة.</p></div></div>' +
       '<div class="card"><div class="card-h"><h3>المخازن</h3></div><table class="tbl"><thead><tr><th>المخزن</th><th>قيمة المخزون</th></tr></thead><tbody>' +
       db.whs.map(function (w) {
