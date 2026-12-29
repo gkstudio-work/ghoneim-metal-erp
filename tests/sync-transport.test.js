@@ -41,9 +41,26 @@ global.fetch = function (url, opt) {
   calls.length = 0;
   var r2 = await t.pull('co-1', 42);
   ok('pull reports ok', r2.ok, true);
-  ok('pull asks only for rows newer than the last rev', calls.filter(function (c) { return c.url.indexOf('gm_slices') < 0; }).every(function (c) { return c.url.indexOf('rev=gt.42') > 0; }), true);
+  /* أول حاجة في السحب بيسأل عن أعلى rev على السيرفر (probe) — مش قراءة بيانات، فمش المفروض
+     يكون عليها فلتر rev. كل قراءة بيانات حقيقية لازم تكون مفلترة. */
+  var dataReads = calls.filter(function (c) { return c.url.indexOf('gm_slices') < 0 && c.url.indexOf('select=rev') < 0; });
+  ok('pull asks only for rows newer than the last rev', dataReads.length > 0 && dataReads.every(function (c) { return c.url.indexOf('rev=gt.42') > 0; }), true);
+  ok('pull checks the server head rev before trusting the mark', calls.some(function (c) { return c.url.indexOf('documents?select=rev') > 0 && c.url.indexOf('order=rev.desc') > 0; }), true);
   ok('gm_slices is read whole every pull (old rows carry rev 1)', calls.filter(function (c) { return c.url.indexOf('gm_slices') > 0; }).every(function (c) { return c.url.indexOf('rev=gt') < 0; }), true);
   ok('pull reads every synced table', calls.length >= 10, true);
+
+  /* علامة سحب أعلى من أعلى rev على السيرفر (جهاز اتزامن مع شركة تانية أو rev اتشال):
+     لازم يسحب من الأول بدل ما يفضل فاضي للأبد */
+  var realFetch = global.fetch;
+  global.fetch = function (url, opt) {
+    calls.push({ url: url, method: (opt || {}).method || 'GET', headers: (opt || {}).headers || {}, body: (opt || {}).body });
+    var body = url.indexOf('select=rev') > 0 ? '[{"rev":2017}]' : '[]';
+    return Promise.resolve({ ok: true, status: 200, text: function () { return Promise.resolve(body); } });
+  };
+  calls.length = 0;
+  var rHead = await t.pull('co-1', 3000);
+  ok('a mark above the server head falls back to a full pull', rHead.ok && calls.filter(function (c) { return c.url.indexOf('select=rev') < 0 && c.url.indexOf('gm_slices') < 0; }).every(function (c) { return c.url.indexOf('rev=gt.0') > 0; }), true);
+  global.fetch = realFetch;
 
   /* a 4xx must not lose the queue */
   status = 400;
