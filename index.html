@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='6c9618ae9784';window.GM_BUILD_FP='6c9618ae9784';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T09:17:16Z';</script>
+<script>window.GM_BUILD='dfd487bb120b';window.GM_BUILD_FP='dfd487bb120b';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T09:20:19Z';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta http-equiv="Cache-Control" content="no-store, max-age=0">
@@ -621,6 +621,10 @@ body.has-upd .bottom{inset-block-end:auto;inset-block-start:auto;display:none}
   .tm-hint2{display:none}
   .tm-zoom{width:40px;height:40px}
 }
+.tm-who{display:flex;gap:6px;flex-wrap:wrap;padding:8px 10px 2px}
+.tm-wbtn{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);background:#fff;color:#16222e;
+font:600 12px/1 "Tajawal",system-ui;border-radius:20px;padding:7px 11px;touch-action:manipulation}
+.tm-wbtn:active{transform:scale(.97)}
 </style>
 </head>
 <body>
@@ -9304,6 +9308,12 @@ var GM_TEAM_SCREEN = (function () {
         '<div class="tm-tabs">' + ZT.map(function (z) {
           return '<button type="button" class="tm-tab' + (z[0] === zone ? ' on' : '') + '" data-tm-zone="' + z[0] + '">' + z[1] + '</button>';
         }).join('') + '<button type="button" class="tm-meet" data-team-meet>اجتماع سريع</button></div>' +
+        /* كل واحد زرار: لوحة الموظف كانت مالهاش مدخل في الشاشة بعد ما المشهد بقى إطار */
+        '<div class="tm-who">' + roster().map(function (e) {
+          var s2 = T.stateOf(e, H);
+          return '<button type="button" class="tm-wbtn s-' + s2.s + '" data-act="teamPerson" data-emp="' + H.esc(e.id) + '">' +
+            '<i class="tm-dot s-' + s2.s + '"></i>' + H.esc(e.name) + '</button>';
+        }).join('') + '</div>' +
         '<div class="tm-stage"><iframe id="tm3f" class="tm3f" src="team-scene.html?embed=1" title="مكتب الشركة" allow="fullscreen"></iframe></div>' +
         '<div class="tm-ctrl">' +
           '<button type="button" class="tm-zoom" data-tm-zoom="in" aria-label="تكبير">+</button>' +
@@ -17565,6 +17575,10 @@ var GM_XLSX = (function () {
       toast('بنشغّل المزامنة…'); syncStart();
       setTimeout(function () { if (location.hash === '#/settings') render(); }, 3000);
       render(); return;
+    }
+    if (a === 'teamPerson') {
+      try { TEAM.panel(t.getAttribute('data-emp') || ''); } catch (eTP) { }
+      return;
     }
     if (a === 'goCloudCard') {
       var scEl = document.getElementById('syncCard');

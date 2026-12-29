@@ -6986,6 +6986,10 @@ var GM_XLSX = (function () {
       setTimeout(function () { if (location.hash === '#/settings') render(); }, 3000);
       render(); return;
     }
+    if (a === 'teamPerson') {
+      try { TEAM.panel(t.getAttribute('data-emp') || ''); } catch (eTP) { }
+      return;
+    }
     if (a === 'goCloudCard') {
       var scEl = document.getElementById('syncCard');
       if (!scEl) return toast('كارت النسخة السحابية مش في الشاشة دي — افتح الإعدادات', true);
