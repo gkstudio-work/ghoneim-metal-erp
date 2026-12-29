@@ -8,6 +8,7 @@ html,body{margin:0;height:100%;background:#e9eef3;overflow:hidden;font-family:"T
   padding:3px 7px 4px;max-width:112px;box-shadow:0 2px 8px rgba(16,28,40,.2);white-space:nowrap;direction:rtl;will-change:left,top}
 .lb b{display:block;font-size:10px;color:#16222e;line-height:1.15;font-weight:700}
 .lb i{display:block;font-size:8.5px;color:#7a8794;font-style:normal;margin-top:1px}
+.lb{pointer-events:auto;cursor:pointer}
 .lb s{position:absolute;top:6px;inset-inline-start:5px;width:6px;height:6px;border-radius:50%;text-decoration:none}
 .chip-meet,.chip-meet2{position:absolute;top:8px;left:50%;transform:translateX(-50%);background:#16222e;color:#fff;font-size:11px;padding:5px 11px;border-radius:20px;z-index:15;box-shadow:0 3px 10px rgba(0,0,0,.25)}
 #meet{position:absolute;top:8px;left:50%;transform:translateX(-50%);background:#16222e;color:#fff;font-size:11px;padding:5px 11px;border-radius:20px;z-index:15;box-shadow:0 3px 10px rgba(0,0,0,.25)}
@@ -342,8 +343,13 @@ function seatPerson(o){
   const el=document.createElement('div');el.className='lb';
   el.innerHTML='<b>'+o.title+'</b><i>'+o.who+'</i>';
   labelHost.appendChild(el);
-  people.push({p:per.root,el:el,tick:makeTick(per.J,Math.random()*6.28),
-    anchor:new THREE.Vector3(o.ax,o.ay,o.az)});
+  const homeAnchor=new THREE.Vector3(o.ax,o.ay,o.az);
+  const rec={p:per.root,el:el,tick:makeTick(per.J,Math.random()*6.28),
+    anchor:homeAnchor,homeAnchor:homeAnchor,
+    home:{x:o.x,z:o.z,ry:o.ry||0},id:null,title:o.title,who:o.who,status:'',place:'desk'};
+  el.setAttribute('data-pid','');
+  rec.el=el;
+  people.push(rec);
   return per;}
 function cabinet(x,z,ry,w,h){
   const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry||0;scene.add(g);
@@ -397,8 +403,9 @@ ROOMS.forEach(function(r){
   }
 })();
 /* استراحة في الركن الرابع */
+const LXS=COLX[1],LROW=ROWS[2],LXC=(LXS[0]+LXS[1])/2,LZC=(LROW[0]+LROW[1])/2;
 (function lounge(){
-  const xs=COLX[1],row=ROWS[2],xc=(xs[0]+xs[1])/2,zc=(row[0]+row[1])/2;
+  const xs=LXS,row=LROW,xc=LXC,zc=LZC;
   const rug=new THREE.Mesh(new THREE.PlaneGeometry(1.95,1.75),new THREE.MeshStandardMaterial({color:0xcbb79c,roughness:.98}));
   rug.rotation.x=-Math.PI/2;rug.position.set(xc,.008,zc-.1);rug.receiveShadow=true;scene.add(rug);
   box(1.55,.26,.60,mat.sofa,xc,.26,zc-1.0);
@@ -422,6 +429,75 @@ ROOMS.forEach(function(r){
 })();
 /* نباتات على الممر */
 plant(COR.x0-.34,-3.6,.85);plant(COR.x1+.34,-.2,.9);plant(COR.x0-.34,3.2,.8);
+/* ===== الحضور: مصدر واحد للحقيقة =====
+   المشهد هو اللي بيقول كل واحد فين، والشاشة اللي بره بتقرا منه بس.
+   الاجتماع بيحضّر اللي على مكاتبه فعلاً (٣ بالكتير)، ولو مفيش حد على مكتبه
+   بيحضّر أول ٣ برضه — الاجتماع مابيرفضش أبداً، والشريط بيبان على الشاشة. */
+const MEET_SPOTS=[{x:LXC-.78,z:LZC+.55,ry:Math.PI,y:.36},{x:LXC+.78,z:LZC+.55,ry:Math.PI,y:.36},{x:LXC,z:LZC-1.0,ry:0,y:.48}];
+let meetT=null;
+const ST_AR={work:'شغال',wait:'مستني بيانات',idle:'متوقف'};
+function labelOf(o){
+  const st=o.status?(' · '+(ST_AR[o.status]||'')):'';
+  const nm=(o.name||o.who||'');
+  const sub=(o.place==='meet')?(nm+' · في الاجتماع'):(nm+st);
+  o.el.innerHTML='<b>'+o.title+'</b><i>'+sub+'</i>';
+  o.el.style.opacity=(o.place==='meet')?'1':'';
+  const dot=document.createElement('s');
+  dot.style.background=(o.place==='meet')?'#16222e':(o.status==='work'?'#16a34a':(o.status==='wait'?'#d97706':'#94a3b8'));
+  const old=o.el.querySelector('s');if(old)old.remove();
+  o.el.appendChild(dot);
+}
+function postPresence(){
+  try{ if(window.parent&&window.parent!==window) window.parent.postMessage({type:'presence',
+    list:people.map(function(o){return {id:o.id,place:o.place};})},'*'); }catch(e){}
+}
+function endMeeting(){
+  if(meetT){clearTimeout(meetT);meetT=null;}
+  people.forEach(function(o){
+    if(o.place!=='meet')return;
+    o.place='desk';
+    o.p.position.set(o.home.x,CHAIR_H,o.home.z);o.p.rotation.y=o.home.ry;
+    o.anchor=o.homeAnchor;labelOf(o);
+  });
+  const chip=document.getElementById('meet');if(chip)chip.hidden=true;
+  postPresence();
+}
+function callMeeting(){
+  const atDesk=people.filter(function(o){return o.place==='desk';});
+  const pick=(atDesk.length?atDesk:people).slice(0,3);
+  pick.forEach(function(o,i){
+    const s=MEET_SPOTS[i];if(!s)return;
+    o.place='meet';o.p.position.set(s.x,s.y,s.z);o.p.rotation.y=s.ry;
+    o.anchor=null;o.labelY=.86;labelOf(o);
+  });
+  const chip=document.getElementById('meet');
+  if(chip){chip.hidden=false;chip.textContent='اجتماع جاري — '+pick.length;}
+  if(meetT)clearTimeout(meetT);
+  meetT=setTimeout(endMeeting,25000);
+  postPresence();
+  try{ if(window.parent&&window.parent!==window) window.parent.postMessage({type:'meeting',n:pick.length},'*'); }catch(e){}
+  return pick.length;
+}
+document.addEventListener('click',function(ev){
+  var t=ev&&ev.target; if(!t||!t.closest)return;
+  var lb=t.closest('.lb'); if(!lb)return;
+  var o=people.filter(function(x){return x.el===lb;})[0];
+  if(!o||!o.id)return;
+  try{ if(window.parent&&window.parent!==window) window.parent.postMessage({type:'pick',id:o.id},'*'); }catch(e){}
+});
+addEventListener('message',function(ev){
+  const d=ev&&ev.data;if(!d||!d.type)return;
+  if(d.type==='roster'&&d.list){
+    d.list.forEach(function(r,i){
+      const o=people[i];if(!o)return;
+      o.id=r.id;o.name=r.name;o.status=r.status||'';
+      if(r.role)o.title=r.role;
+      labelOf(o);
+    });
+    postPresence();
+  }
+  if(d.type==='meet'){ callMeeting(); }
+});
 /* ===== رسم وليبلز ===== */
 const v=new THREE.Vector3();
 function animate(now){const t=now/1000;people.forEach(function(o){if(o.tick)o.tick(t);});}

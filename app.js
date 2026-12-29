@@ -6364,7 +6364,8 @@ var GM_XLSX = (function () {
     var mt = e.target && e.target.closest ? e.target.closest('[data-team-meet]') : null;
     if (mt) {
       var n = 0; try { n = TEAM.callMeeting(); } catch (e2) { n = 0; }
-      toast(n ? ('بنستدعي ' + n + ' للاجتماع') : 'الناس كلها بره مكاتبها دلوقتي — جرّب تاني بعد شوية');
+      /* نفس الرقم اللي المشهد بيحضّره — مفيش رسالة بتقول حاجة والشاشة بتقول عكسها، ومفيش رفض */
+      toast(n ? ('بنستدعي ' + n + ' للاجتماع') : 'الاجتماع فتح — مفيش حد على مكتبه دلوقتي، فنزّلنا أول تلاتة');
       return;
     }
   });

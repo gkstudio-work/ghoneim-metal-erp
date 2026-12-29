@@ -30,6 +30,8 @@ var GM_TEAM_SCREEN = (function () {
   function create(H) {
     var T = GM_TEAM;
     var engine = null, tickT = null, clockT = null, zone = 'all', errCount = 0, errMsg = '', readyT = null;
+    /* حضور الناس: المشهد هو المصدر الوحيد. مفيش أي مكان بيتقال هنا من غير ما المشهد يقوله. */
+    var presence = {};
     try {
       window.addEventListener('error', function (ev) {
         var m = (ev && ev.message) ? String(ev.message).trim() : '';
@@ -98,6 +100,7 @@ var GM_TEAM_SCREEN = (function () {
       if (!e) return;
       var s = T.stateOf(e, H);
       var place = engine ? engine.placeOf(id) : 'desk';
+      var last = T.lastAction ? T.lastAction(e, H.db()) : null;
       var rep = e.report ? e.report() : null;
       var needs = e.needs ? e.needs(H.db(), H) : [];
       var li = function (arr) { return '<ul class="tm-ul">' + arr.map(function (x) { return '<li>' + H.esc(x) + '</li>'; }).join('') + '</ul>'; };
@@ -109,7 +112,8 @@ var GM_TEAM_SCREEN = (function () {
           '<span class="tm-p-t">' + H.esc(e.title) + '</span>' +
           '<span class="tm-pill s-' + s.s + '"><i class="tm-dot s-' + s.s + '"></i>' + T.STATE_AR[s.s] + '</span></div>' +
         '</div>' +
-        '<p class="tm-p-line"><b>فين دلوقتي:</b> ' + T.PLACE_AR[place] + '</p>' +
+        '<p class="tm-p-line"><b>فين دلوقتي:</b> ' + (T.PLACE_AR[place] || 'في الأوضة') + '</p>' +
+        '<p class="tm-p-line"><b>آخر حركة:</b> ' + (last ? (H.esc(last.text) + ' <span class="tm-none">' + H.esc(last.at) + '</span>') : '<span class="tm-none">مفيش داتا، مفيش شغل لسه</span>') + '</p>' +
         (s.why ? '<p class="tm-p-line tm-why">' + H.esc(s.why) + '</p>' : '') +
         '<div class="tm-p-sec"><b>مسؤول عن</b>' + li(e.duties) + '</div>' +
         '<div class="tm-p-sec"><b>بيراجع كل ليلة</b>' + li(e.nightly) + '</div>' +
@@ -134,16 +138,45 @@ var GM_TEAM_SCREEN = (function () {
           }) }, '*');
         } catch (x) { }
       };
-      host.addEventListener('load', function () { readyFlag = true; setTimeout(push, 900); setTimeout(push, 2600); });
+      /* الضغط على اسم أي حد في المشهد بيفتح لوحته. المشهد في إطار منفصل، فالربط بيتم
+         على عناصر الأسماء نفسها بعد ما المشهد يبقى جاهز — من غير أي وسيط. */
+      var bindLabels = function () {
+        try {
+          var doc = host.contentDocument; if (!doc) return;
+          var labels = doc.querySelectorAll('.lb');
+          Array.prototype.forEach.call(labels, function (el, i) {
+            if (el.__gmBound) return; el.__gmBound = true;
+            el.style.pointerEvents = 'auto'; el.style.cursor = 'pointer';
+            el.addEventListener('click', function () { var e2 = roster()[i]; if (e2) { try { panel(e2.id); } catch (x) { } } });
+          });
+        } catch (x) { }
+      };
+      host.addEventListener('load', function () { readyFlag = true; setTimeout(push, 900); setTimeout(push, 2600); setTimeout(bindLabels, 1200); setTimeout(bindLabels, 3000); });
+      window.addEventListener('message', function (ev) {
+        var d = ev && ev.data; if (!d || !d.type) return;
+        /* الضغط على اسم أي حد في المشهد بيفتح لوحته — المشهد هو اللي شايف الناس */
+        if (d.type === 'pick' && d.id) { try { panel(d.id); } catch (x) { try { window.__pickErr = String(x); } catch (y) { } } }
+        if (d.type === 'presence' && d.list) {
+          presence = {};
+          d.list.forEach(function (x) { if (x && x.id) presence[x.id] = x.place || 'desk'; });
+        }
+      });
       engine = {
         init: function () { return true; },
         destroy: function () { readyFlag = false; if (readyT) { clearInterval(readyT); readyT = null; } },
         isReady: function () { return readyFlag; },
-        placeOf: function () { return 'desk'; },
+        placeOf: function (id) { return presence[id] || 'desk'; },
         zoom: function (d) { try { host.contentWindow.postMessage({ type: 'zoom', dir: d < 0 ? 'in' : 'out' }, '*'); } catch (x) { } },
         resetView: function () { try { host.contentWindow.postMessage({ type: 'zoom', dir: 'reset' }, '*'); } catch (x) { } },
         setZone: function () { push(); },
-        callMeeting: function () { return 0; },
+        /* الاجتماع: بنبعت للمشهد، وبنرجّع عدد اللي على مكاتبهم فعلاً (٣ بالكتير — نفس اللي المشهد بيحضّره).
+           مفيش رفض: لو مفيش حد على مكتبه، المشهد بيحضّر أول ٣ وبرضه الاجتماع بيفتح. */
+        callMeeting: function () {
+          var atDesk = roster().filter(function (e) { return (presence[e.id] || 'desk') === 'desk'; }).length;
+          var n = Math.min(atDesk, 3);
+          try { host.contentWindow.postMessage({ type: 'meet' }, '*'); } catch (x) { }
+          return n;
+        },
         sendTo: function () { return false; }
       };
       engine.setZone(zone);
