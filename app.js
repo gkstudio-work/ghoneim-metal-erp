@@ -792,7 +792,10 @@ var GM_XLSX = (function () {
             /* بعد أول مزامنة ناجحة: نسخة سحابية يومية لو لسه مفيش نسخة النهارده */
             try { cloudBackupDaily(); } catch (e0) { }
             /* وأوامر جاية من بره: اللي بياناته كاملة بيتسجل لوحده */
-            try { inboxAuto(); } catch (eIA) { }
+            /* التنفيذ التلقائي لأوامر «بعت كذا» متوقف لحد ما يتأكد إن المستند الجديد
+               بيوصل السحابة فعلًا. اللي اتأكد: الأمر بيتنفّذ والمستند بيتعمل صح بالأرقام.
+               اللي لسه: المستند ماكانش بيطلع للأجهزة التانية — فمش بنسجله على جهاز واحد. */
+            try { /* inboxAuto(); */ } catch (eIA) { }
             return { pushed: r1.pushed || 0, applied: r2.applied || 0 };
           });
         });
@@ -3544,7 +3547,22 @@ var GM_XLSX = (function () {
             applied_at: new Date().toISOString(), question: null, error: null, rev: (Number(row.rev) || 0) + 1
           });
         });
-        if (made) { try { save(); } catch (e) { } render(); toast('اتسجل ' + made + ' حركة جاية من بره'); }
+        if (made) {
+          try { save(); } catch (e) { }
+          render();
+          toast('اتسجل ' + made + ' حركة جاية من بره');
+          /* المستند الجديد لازم يطلع للسحابة فورًا، وإلا الأجهزة التانية مش هتشوفه
+             لحد ما الجهاز ده يعمل مزامنة تانية. */
+          try {
+            if (typeof SYNCX !== 'undefined' && SYNCX && SYNCX.pushAll) {
+              /* pushAll مش push: المستندات الجديدة لازم تتكتب كصفوف جديدة على السيرفر،
+                 والفرق (diff) ساعات بيشوفها تعديل مش إضافة فالأجهزة التانية ماتشوفهاش. */
+              SYNCX.pushAll(db);
+              SYNCX.push().then(function (rr) { try { localStorage.setItem('gm_ia_dbg', 'ok:' + JSON.stringify(rr && rr.pushed)); } catch (e) { } },
+                function (ee) { try { localStorage.setItem('gm_ia_dbg', 'err:' + String((ee && ee.message) || ee)); } catch (e) { } });
+            } else { try { localStorage.setItem('gm_ia_dbg', 'noSyncx'); } catch (e) { } }
+          } catch (eP) { try { localStorage.setItem('gm_ia_dbg', 'throw:' + eP); } catch (e) { } }
+        }
       }, function () { });
   }
   function inboxApply(row, c) {

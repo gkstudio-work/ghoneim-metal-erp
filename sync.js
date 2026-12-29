@@ -645,9 +645,22 @@
           });
         });
       },
-      pull: function (companyId, since) {
+      pull: function (companyId, sinceIn) {
         var tables = ['warehouses','accounts','items','partners','expense_categories','partner_accounts','documents','document_lines','doc_payments','stock_moves','gm_slices'];
         var failed = {};
+        /* علامة السحب لو أعلى من أعلى rev موجود على السيرفر تبقى مستحيل تكون صح:
+           الجهاز بيسأل «هات اللي بعد ٣٠٠٠» والسيرفر أقصى حاجة عنده ٢٠١٧، فيفضل فاضي للأبد.
+           بنقيس أعلى rev الأول، ولو العلامة أعلى منه بنسحب من الأول. */
+        var startSince = Promise.resolve(Number(sinceIn) || 0);
+        if (Number(sinceIn) > 0) {
+          startSince = call('documents?select=rev&company_id=eq.' + companyId + '&order=rev.desc&limit=1', { headers: hdr() })
+            .then(function (txt) {
+              var rows = []; try { rows = JSON.parse(txt || '[]') || []; } catch (e) { rows = []; }
+              var mx = rows.length ? (Number(rows[0].rev) || 0) : 0;
+              return (mx && Number(sinceIn) > mx) ? 0 : Number(sinceIn);
+            }, function () { return Number(sinceIn); });
+        }
+        return startSince.then(function (since) {
         return tables.reduce(function (chain, table) {
           return chain.then(function (acc) {
             function read(withRev) {
@@ -679,6 +692,7 @@
             });
           });
         }, Promise.resolve({ rows: [], rev: Number(since || 0) })).then(function (acc) { return { ok: true, rows: acc.rows, rev: acc.rev, failed: failed }; });
+        });
       }
     };
   }
