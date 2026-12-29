@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='7e1cb0de6f9f';window.GM_BUILD_FP='7e1cb0de6f9f';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T08:14:40Z';</script>
+<script>window.GM_BUILD='7a96991e7c62';window.GM_BUILD_FP='7a96991e7c62';window.GM_BUILD_GIT='3eaa7d2';window.GM_BUILD_AT='2026-12-29T09:03:16Z';</script>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#142943">
@@ -50,6 +50,9 @@
 <script src="GLTFLoader.js"></script>
 <script src="SkeletonUtils.js"></script>
 <style>
+/* حدود الشاشة الآمنة: قيم الجهاز الحقيقية، وبتتظبط في الاختبار عشان نقدر نحاكي آيفون */
+:root{--gm-sat:env(safe-area-inset-top,0px);--gm-sab:env(safe-area-inset-bottom,0px)}
+
 :root{
   --primary:hsl(213 55% 17%); --primary-fg:#fff; --accent:hsl(213 78% 44%);
   --bg:hsl(210 24% 97%); --card:#fff; --fg:hsl(215 34% 16%); --muted:hsl(215 14% 45%);
@@ -68,7 +71,8 @@
   --ease:cubic-bezier(.22,.61,.36,1); --dur:.18s; --dur-2:.34s;
 }
 *{box-sizing:border-box}
-html,body{margin:0;padding:0}
+html{touch-action:pan-x pan-y}
+body{margin:0;padding:0;touch-action:pan-x pan-y}
 body{font-family:var(--font);background:var(--bg);color:var(--fg);font-size:15px;-webkit-font-smoothing:antialiased}
 .app{display:flex;min-height:100vh}
 .side{width:var(--side);background:var(--primary);color:hsl(210 25% 92%);position:fixed;inset-block:0;inset-inline-start:0;display:flex;flex-direction:column;padding:18px 14px;overflow-y:auto;z-index:40}
@@ -82,7 +86,7 @@ body{font-family:var(--font);background:var(--bg);color:var(--fg);font-size:15px
 .ng a:hover{background:rgba(255,255,255,.08)}
 .ng a.on{background:hsl(213 45% 24%);color:#fff;font-weight:500}
 .main{flex:1;margin-inline-start:var(--side);min-width:0;display:flex;flex-direction:column}
-.top{position:sticky;top:0;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;padding:10px 18px;padding-block-start:calc(10px + env(safe-area-inset-top,0px));z-index:30}
+.top{position:sticky;top:0;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;padding:10px 18px;padding-block-start:calc(10px + var(--gm-sat,0px));z-index:30}
 .top h2{font-size:16px;margin:0;font-weight:500}
 body.logging-in .app{visibility:hidden}
 .login-card select,.login-card option{max-width:100%;text-overflow:ellipsis}
@@ -237,7 +241,7 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
 }
 @media(max-width:767px){
   .kpis,.kpis.small{grid-template-columns:repeat(2,1fr)}
-  .side{display:none;inset-inline-start:0;inset-inline-end:auto;width:82vw;max-width:300px;padding-bottom:calc(18px + env(safe-area-inset-bottom));box-shadow:-10px 0 34px rgba(10,20,35,.28)}
+  .side{display:none;inset-inline-start:0;inset-inline-end:auto;width:82vw;max-width:300px;padding-bottom:calc(18px + var(--gm-sab,0px));box-shadow:-10px 0 34px rgba(10,20,35,.28)}
   body.nav-open .side{display:flex}
   body.nav-open .bottom{display:none}
   body.nav-open{overflow:hidden}
@@ -246,7 +250,7 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
   main{padding:14px 12px 84px}
   .tbl th,.tbl td{padding:7px 6px;font-size:12px}
   @media(max-width:430px){.tbl th,.tbl td{padding:6px 4px;font-size:11.5px}.tbl th{white-space:normal;line-height:1.25}.page-head h1{font-size:18px}}
-  .bottom{display:flex;position:fixed;inset-block-end:0;inset-inline:0;background:#fff;border-top:1px solid var(--border);z-index:35;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+  .bottom{display:flex;position:fixed;inset-block-end:0;inset-inline:0;background:#fff;border-top:1px solid var(--border);z-index:35;padding:6px 4px calc(6px + var(--gm-sab,0px))}
   .bottom a{flex:1;text-align:center;font-size:11.5px;color:var(--muted);text-decoration:none;padding:6px 2px;border-radius:9px}
   .bottom a.on{color:var(--primary);font-weight:700;background:hsl(210 24% 96%)}
   body.nav-open #navBack{display:block;position:fixed;inset:0;background:rgba(10,20,35,.35);z-index:38}
@@ -396,9 +400,9 @@ html.gm-vt #view>.page-head,html.gm-vt #view>.kpis,html.gm-vt #view>.kpis.small,
   #navBack{display:block;position:fixed;inset:0;background:rgba(10,20,35,.35);z-index:38;opacity:0;pointer-events:none;transition:opacity .25s var(--ease-out)}
   body.nav-open #navBack{opacity:1;pointer-events:auto}
   #modal{align-items:flex-end;padding:0}
-  #modal .sheet{border-radius:18px 18px 0 0;max-height:92vh;max-height:calc(100dvh - env(safe-area-inset-top,0px));padding-bottom:0;animation:gmSheetUp .3s var(--ease-out) both}
+  #modal .sheet{border-radius:18px 18px 0 0;max-height:92vh;max-height:calc(100dvh - var(--gm-sat,0px));padding-bottom:0;animation:gmSheetUp .3s var(--ease-out) both}
   /* الفوتر ثابت تحت وجوه الشريط السفلي — الأزرار ماتتغطاش ولا تتزحلق بره الشاشة */
-  #modal .sheet-foot{padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+  #modal .sheet-foot{padding-bottom:calc(12px + var(--gm-sab,0px))}
   /* الشريط السفلي مابيشوفش ولا يغطي أزرار المودال — بيتشال وهو مفتوح */
   body.modal-open .bottom{visibility:hidden}
   @keyframes gmSheetUp{from{transform:translateY(100%)}to{transform:none}}
@@ -543,7 +547,7 @@ html.gm-vt #view>.page-head,html.gm-vt #view>.kpis,html.gm-vt #view>.kpis.small,
   .tm-page .qa{flex:0 0 auto}
   .tm-page .btn{padding:6px 10px;font-size:12px}
   /* فوق الشريط السفلي بمسافة واضحة، ولون أساسي عشان مايتوهش */
-  .tm-pillbtn{inset-inline-end:10px;inset-block-end:calc(64px + env(safe-area-inset-bottom));padding:8px 13px;font-size:12px;border-color:var(--primary);box-shadow:0 8px 22px rgba(20,41,67,.28)}
+  .tm-pillbtn{inset-inline-end:10px;inset-block-end:calc(64px + var(--gm-sab,0px));padding:8px 13px;font-size:12px;border-color:var(--primary);box-shadow:0 8px 22px rgba(20,41,67,.28)}
   .tm-host{padding:5px}
   .tm-tag b{font-size:9.5px}
   .tm-tag span{font-size:8px}
@@ -19152,6 +19156,27 @@ window.gmBusy = function (on) {
   var b = document.getElementById('loadbar');
   if (b) b.classList.toggle('on', !!on);
 };
+</script>
+<script>
+/* منع تكبير/تصغير الصفحة بالإصبعين أو بالدبل تاتش. سفاري بيتجاهل user-scalable،
+   فالميكانيزم اللي بيشتغل فعلاً هو منع gesture events. مشهد التيم (المكتب 3D)
+   بيسحب ويتحرك بالإصبع، فكل حدث جوه مسرح التيم بيعدّي من غير منع. */
+(function () {
+  function isTeam(ev) {
+    var t = ev && ev.target;
+    while (t && t.nodeType === 1) {
+      if (t.id === 'tmStage' || (t.classList && (t.classList.contains('tm-stage') || t.classList.contains('tm3f') || t.classList.contains('tm3')))) return true;
+      t = t.parentNode;
+    }
+    return false;
+  }
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) {
+    document.addEventListener(n, function (e) {
+      if (isTeam(e)) return;
+      e.preventDefault();
+    }, { passive: false });
+  });
+})();
 </script>
 </body>
 </html>
