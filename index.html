@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='d330b323d776';window.GM_BUILD_FP='d330b323d776';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T07:49:44Z';</script>
+<script>window.GM_BUILD='7ea89a9a8994';window.GM_BUILD_FP='7ea89a9a8994';window.GM_BUILD_GIT='0d16e4f';window.GM_BUILD_AT='2026-12-29T08:03:12Z';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -141,12 +141,12 @@ main{padding:18px;max-width:1200px;width:100%;margin:0 auto}
 #navBack{display:none}
 #modal{position:fixed;inset:0;background:rgba(15,25,40,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:60}
 #modal.open{display:flex}
-.sheet{background:#fff;border-radius:16px;width:100%;max-width:440px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(10,20,35,.25)}
+.sheet{background:#fff;border-radius:16px;width:100%;max-width:440px;max-height:90vh;max-height:calc(100dvh - 32px);display:flex;flex-direction:column;min-height:0;overflow:hidden;box-shadow:0 20px 60px rgba(10,20,35,.25)}
 .sheet.wide{max-width:620px}
 .sheet-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--border)}
 .sheet-head h3{margin:0;font-size:16px}
-.sheet-body{padding:16px;overflow:auto}
-.sheet-foot{padding:12px 16px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start}
+.sheet-body{padding:16px;overflow-y:auto;overflow-x:hidden;flex:1 1 auto;min-height:0;-webkit-overflow-scrolling:touch}
+.sheet-foot{flex:0 0 auto;padding:12px 16px;border-top:1px solid var(--border);background:#fff;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start}
 .sheet-foot .btn{flex:0 1 auto;max-width:100%}
 .fld{display:block;margin-bottom:12px}
 .tblwrap td:first-child,.tblwrap th:first-child{position:sticky;right:0;background:#fff;z-index:2}.tblwrap td.row-act{background:#fff}.strow{display:grid;grid-template-columns:1fr 96px 34px;gap:8px;align-items:end;margin-bottom:10px}.strow label{display:block;min-width:0}.strow label>span{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}.strow select,.strow input{width:100%;font-family:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:#fff}.strow .icon-btn{align-self:end;margin-bottom:2px}
@@ -396,7 +396,11 @@ html.gm-vt #view>.page-head,html.gm-vt #view>.kpis,html.gm-vt #view>.kpis.small,
   #navBack{display:block;position:fixed;inset:0;background:rgba(10,20,35,.35);z-index:38;opacity:0;pointer-events:none;transition:opacity .25s var(--ease-out)}
   body.nav-open #navBack{opacity:1;pointer-events:auto}
   #modal{align-items:flex-end;padding:0}
-  #modal .sheet{border-radius:18px 18px 0 0;max-height:92vh;padding-bottom:env(safe-area-inset-bottom);animation:gmSheetUp .3s var(--ease-out) both}
+  #modal .sheet{border-radius:18px 18px 0 0;max-height:92vh;max-height:calc(100dvh - env(safe-area-inset-top,0px));padding-bottom:0;animation:gmSheetUp .3s var(--ease-out) both}
+  /* الفوتر ثابت تحت وجوه الشريط السفلي — الأزرار ماتتغطاش ولا تتزحلق بره الشاشة */
+  #modal .sheet-foot{padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+  /* الشريط السفلي مابيشوفش ولا يغطي أزرار المودال — بيتشال وهو مفتوح */
+  body.modal-open .bottom{visibility:hidden}
   @keyframes gmSheetUp{from{transform:translateY(100%)}to{transform:none}}
   .bottom a{min-height:44px;display:flex;align-items:center;justify-content:center}
 }

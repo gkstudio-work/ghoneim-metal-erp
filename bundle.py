@@ -37,7 +37,10 @@ for _f in MODULES:
     if _committed and _committed.strip() != src[_f].strip():
         _dirty = True
         break
-_fp = hashlib.sha256(''.join(src[f].rstrip('\n') + '\n' for f in MODULES).encode('utf-8')).hexdigest()[:12]
+# البصمة = كل الصفحة اللي بتتنشر (CSS + الماركب + كل السكربتات) ما عدا سطر الختم نفسه.
+# قبل كده كانت بتحسب الموديولات بس، فأي تعديل CSS خالص كان بيطلع MATCH وهو مش متنزّل.
+_STAMP_RE = re.compile(r"window\.GM_BUILD='[^']*';window\.GM_BUILD_FP='[^']*';window\.GM_BUILD_GIT='[^']*';window\.GM_BUILD_AT='[^']*';")
+_fp = hashlib.sha256(_STAMP_RE.sub('', new).encode('utf-8')).hexdigest()[:12]
 # الختم = البصمة نفسها. الملف ده هو اللي بيتكومت، فمستحيل يحتوي رقم الكوميت بتاعه
 # (رقم الكوميت بيتحسب من الشجرة اللي جواه) — والبصمة بتتطابق بالظبط مع الكود اللي شغال،
 # ومستحيل تتأخر كوميت، ومستحيل تقول +dirty.
