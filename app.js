@@ -901,6 +901,91 @@ var GM_XLSX = (function () {
     SYNC_STATE.started = true;
     try { syncStart(); } catch (e) { }
   }
+  /* ---------- الحساب: اسم مستخدم + باسورد — هوية الشخص مش الجهاز ----------
+     الهوية عند Supabase Auth (الباسورد بيتخزن مشفّر هناك، إحنا مابنشوفهوش ولا بنخزنه).
+     الاسم بيتحول لإيميل داخلي ثابت، فأي متصفح بيدخل بنفس الاسم والباسورد بياخد نفس الهوية. */
+  var ACC_DOMAIN = '@gm-erp.local';
+  var ACC_WEAK = ['12345678', '123456789', 'password', 'passw0rd', 'qwerty123', 'admin123', '11111111',
+    '12341234', 'abcd1234', 'gmail123', 'instinct', 'welcome1', 'iloveyou', '00000000'];
+  function accEmail(u) {
+    var n = String(u || '').trim().toLowerCase();
+    n = n.replace(/[^a-z0-9._-]/g, '');
+    return n ? (n + ACC_DOMAIN) : '';
+  }
+  function accCheckName(u) {
+    var n = String(u || '').trim();
+    if (n.length < 3) return 'اسم المستخدم لازم ٣ حروف على الأقل';
+    if (!/^[A-Za-z0-9._-]+$/.test(n)) return 'اسم المستخدم بحروف إنجليزي وأرقام بس (من غير مسافات)';
+    return '';
+  }
+  /* قوة الباسورد: ٨ حروف، حروف + أرقام، ومفيش سنوات ولا كلمات شائعة */
+  function accCheckPass(pw) {
+    pw = String(pw || '');
+    if (/^\d+$/.test(pw)) return 'الباسورد ده ضعيف — لازم حروف وأرقام، ٨ حروف على الأقل';
+    if (pw.length < 8) return 'الباسورد لازم ٨ حروف على الأقل';
+    if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'الباسورد لازم فيه حروف وأرقام';
+    if (/^(19|20)\d{2}$/.test(pw)) return 'مينفعش الباسورد يكون سنة ميلاد — اختار حاجة تانية';
+    if (ACC_WEAK.indexOf(pw.toLowerCase()) >= 0) return 'الباسورد ده شائع — اختار واحد تاني';
+    return '';
+  }
+  function accAuthCall(path, body) {
+    return fetch(SYNC_CFG.url.replace(/\/+$/, '') + '/auth/v1/' + path, {
+      method: 'POST',
+      headers: { apikey: SYNC_CFG.key, Authorization: 'Bearer ' + SYNC_CFG.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var j = {}; try { j = JSON.parse(t) || {}; } catch (e) { j = {}; }
+        if (!r.ok) {
+          var e = new Error(j.msg || j.message || j.error_description || ('خطأ ' + r.status));
+          e.status = r.status; throw e;
+        }
+        return j;
+      });
+    });
+  }
+  function accSave(r, username) {
+    var out = { token: r.access_token, userId: (r.user || {}).id || r.user_id || '', refresh: r.refresh_token || '', username: username || '' };
+    try { localStorage.setItem('gm_sync_auth', JSON.stringify(out)); localStorage.setItem('gm_sync_on', '1'); } catch (e) { }
+    return out;
+  }
+  function accSignUp(username, password) {
+    var bad = accCheckName(username) || accCheckPass(password);
+    if (bad) return Promise.reject(new Error(bad));
+    return accAuthCall('signup', { email: accEmail(username), password: password }).then(function (r) {
+      if (!r.access_token) return Promise.reject(new Error('الحساب اتعمل بس محتاج تأكيد — قوللي وأنا أظبطه'));
+      return accSave(r, username);
+    });
+  }
+  function accSignIn(username, password) {
+    return accAuthCall('token?grant_type=password', { email: accEmail(username), password: password }).then(function (r) {
+      return accSave(r, username);
+    });
+  }
+  /* بعد أي دخول: نشوف الشركة اللي الحساب عضو فيها، ونربطها بالشركة المحلية المفتوحة */
+  function accLinkCompany(au) {
+    if (!au || !au.token) return Promise.resolve('');
+    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+    return tr.get('company_members?select=company_id&user_id=eq.' + encodeURIComponent(au.userId || '')).then(function (rows) {
+      if (Array.isArray(rows) && rows.length) return rows[0].company_id;
+      /* مفيش عضوية: نجرب الربط برقم المالك لو معروف على الجهاز */
+      var ph = '';
+      try { var ou = usersEnsure().filter(function (u) { return u.owner && u.phone; })[0]; ph = ou ? String(ou.phone) : ''; } catch (e) { }
+      if (!ph) return '';
+      return fetch(SYNC_CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/claim_membership', {
+        method: 'POST',
+        headers: { apikey: SYNC_CFG.key, Authorization: 'Bearer ' + au.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_phone: ph })
+      }).then(function (r) { return r.text(); }).then(function (t) { try { return JSON.parse(t) || ''; } catch (e) { return ''; } });
+    }).then(function (cid) {
+      if (!cid) return '';
+      var map = {}; try { map = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); } catch (e) { }
+      map[coActive()] = cid;
+      try { localStorage.setItem('gm_sync_co_map', JSON.stringify(map)); } catch (e) { }
+      try { SYNC_STATE.companyId = cid; } catch (e) { }
+      return cid;
+    });
+  }
   function cloudCoId() {
     if (SYNC_STATE.companyId) return SYNC_STATE.companyId;
     try { var m = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); return m[coActive()] || ''; } catch (e) { return ''; }
