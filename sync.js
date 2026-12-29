@@ -439,11 +439,40 @@
       });
       var dels = list.filter(function (c) { return c.op === 'delete'; }).map(function (c) { return c.id; });
       var p = Promise.resolve();
+      /* المدفوعات: ممنوع «امسح وبعدين اكتب» — صلاحية الحذف للأدمن بس،
+         فالحساب العادي كان بياخد ٢٠٤ من غير ما يمسح صف واحد، وبعدها بيكتب،
+         فكل رفعة كانت بتزوّد نسخة جديدة (الخزنة اتضاعفت ٤ مرات في الشيت).
+         الحل: مطابقة صف بصف — اللي موجود بيتعدّل، واللي ناقص بيتضاف، والزيادة بتتشال لو مسموح. */
+      var payDone = false;
       if (table === 'doc_payments' && ups.length) {
-        var docIds = ups.map(function (r) { return r.document_id; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+        payDone = true;
+        var docIds = ups.map(function (r) { return r.document_id; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
         p = p.then(function () {
-          return call('doc_payments?company_id=eq.' + companyId + '&document_id=in.(' + docIds.map(encodeURIComponent).join(',') + ')',
-            { method: 'DELETE', headers: hdr() });
+          return call('doc_payments?select=id,document_id,account_id,amount&company_id=eq.' + companyId +
+            '&document_id=in.(' + docIds.map(encodeURIComponent).join(',') + ')', { headers: hdr() }).then(function (txt) {
+            var have = [];
+            try { have = JSON.parse(txt || '[]') || []; } catch (e) { have = []; }
+            var keyOf = function (d, a) { return String(d) + '|' + String(a); };
+            var H = {};
+            have.forEach(function (r) { if (!H[keyOf(r.document_id, r.account_id)]) H[keyOf(r.document_id, r.account_id)] = r; });
+            var W = {};
+            ups.forEach(function (r) { W[keyOf(r.document_id, r.account_id)] = r; });
+            var jobs = [];
+            Object.keys(W).forEach(function (k) {
+              var row = W[k], old = H[k];
+              if (old) {
+                if (Number(old.amount) !== Number(row.amount)) {
+                  jobs.push(call('doc_payments?id=eq.' + old.id, { method: 'PATCH', headers: hdr({ Prefer: 'return=minimal' }),
+                    body: JSON.stringify({ amount: Number(row.amount) }) }));
+                }
+              } else {
+                jobs.push(call('doc_payments', { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify([row]) }));
+              }
+            });
+            /* صفوف زيادة لنفس المستند: بتتشال (لو الحساب أدمن؛ غير كده بتتعامل كنسخة منسوخة) */
+            have.forEach(function (r) { if (!W[keyOf(r.document_id, r.account_id)]) jobs.push(call('doc_payments?id=eq.' + r.id, { method: 'DELETE', headers: hdr() })); });
+            return Promise.all(jobs);
+          });
         });
       }
       /* الشرائح (جرد/شيكات/أصول/مراحل...) بتترفع شريحة شريحة، مش دفعة واحدة:
@@ -467,7 +496,7 @@
           throw err;
         });
       }
-      if (ups.length && table !== 'gm_slices') p = p.then(function () {
+      if (ups.length && table !== 'gm_slices' && !payDone) p = p.then(function () {
         /* doc_payments مفيش عليه مفتاح مركّب في النسخة المنشورة، فبنكتبه إدخال عادي
            بعد ما مسحنا حركات المستند — مفيش تكرار ومفيش ON CONFLICT. */
         var path = (table === 'doc_payments') ? table : (table + '?on_conflict=company_id,id');
