@@ -8567,6 +8567,21 @@ var GM_XLSX = (function () {
   /* ESC بيقفل أي مودال مفتوح */
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && $('#modal').classList.contains('open')) closeModal(); });
   $('#menuBtn').onclick = function () { document.body.classList.toggle('nav-open'); };
+  /* الوضع الداكن: زرار في الهيدر، والاختيار محفوظ على الجهاز وبيتطبق قبل الرسم */
+  function darkOn() { try { return document.documentElement.classList.contains('gm-dark'); } catch (e) { return false; } }
+  function darkSet(on) {
+    try {
+      if (on) document.documentElement.classList.add('gm-dark'); else document.documentElement.classList.remove('gm-dark');
+      localStorage.setItem('gm_dark', on ? '1' : '0');
+    } catch (e) { }
+    var b = document.getElementById('darkBtn');
+    if (b) b.textContent = on ? '☀️' : '🌙';
+  }
+  var darkBtnEl = document.getElementById('darkBtn');
+  if (darkBtnEl) {
+    darkBtnEl.textContent = darkOn() ? '☀️' : '🌙';
+    darkBtnEl.onclick = function () { darkSet(!darkOn()); toast(darkOn() ? 'الوضع الداكن شغال' : 'رجعت للوضع الفاتح'); };
+  }
   var chipBtn = $('#coChip');
   if (chipBtn) chipBtn.onclick = function () {
     if (myCompanies().length < 2) return toast('إنت في شركة واحدة', false);
