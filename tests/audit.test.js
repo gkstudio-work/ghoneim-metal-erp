@@ -52,9 +52,9 @@ console.log('1) دفتر سليم');
 {
   const db = cleanBook();
   const r = AUDIT.run(db);
-  const EXPECTED = ['moves', 'stock', 'partners', 'accounts', 'profit', 'links', 'cashauto', 'zeroprice', 'saleprice', 'priceest', 'invslices'];
+  const EXPECTED = ['moves', 'stock', 'partners', 'accounts', 'profit', 'links', 'cashauto', 'zeroprice', 'saleprice', 'priceest', 'invslices', 'prmats'];
   ok(r.checks.map(c => c.id).join(',') === EXPECTED.join(','),
-    'المدقق بيفحص الـ10 بنود دي بالظبط وبنفس الترتيب (لو بند اتشال أو اتضاف الاختبار بيفشل)',
+    'المدقق بيفحص الـ12 بند دي بالظبط وبنفس الترتيب (لو بند اتشال أو اتضاف الاختبار بيفشل)',
     r.checks.map(c => c.id).join(','));
   ok(r.total === EXPECTED.length, 'عدد البنود = ' + EXPECTED.length, String(r.total));
   r.checks.forEach(c => ok(c.ok, 'الثابت سليم: ' + c.title, c.detail));

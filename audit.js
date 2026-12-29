@@ -345,6 +345,27 @@
         bad.length ? (bad.length + ' بند شرائحه مش متطابقة — إعادة إصدار الفاتورة هتطلع بتكلفة غلط') : 'شرائح التسليم متطابقة', bad.slice(0, 20));
     })();
 
+    /* 14) أمر تشغيل اتقفل من غير خامات: المنتج دخل المخزن من غير ما خامة تتصرف من المخزن.
+       ده اللي كان بيخلي تكلفة الأسورة صفر أو رقم مكتوب بالإيد. */
+    (function () {
+      var bad = [];
+      var nm = function (id) {
+        var it = (db.items || []).filter(function (x) { return x && x.id === id; })[0];
+        return (it && it.name) || id || '—';
+      };
+      (db.docs || []).forEach(function (d) {
+        if (!d || d.kind !== 'production' || d.reversed) return;
+        if (d.status !== 'done') return;
+        var mats = (d.mats || []).filter(function (m) { return m && m.itemId && Number(m.qty) > 0; });
+        if (mats.length) return;
+        var typed = Number(d.materials) || 0;
+        bad.push({ doc: d.no || '', item: nm(d.itemId),
+          note: 'اتقفل من غير خامة واحدة — ' + (typed > 0 ? 'تكلفة المواد ' + GM.fmt(typed) + ' ج.م مكتوبة بالإيد ومش من المخزن' : 'تكلفة المواد صفر') + ' — اعكسه واعمله بخاماته' });
+      });
+      add('prmats', 'كل أمر تشغيل اتقفل بيسجل الخامات اللي استهلكها من المخزن', bad.length === 0,
+        bad.length ? (bad.length + ' أمر تشغيل اتقفل من غير خامات — المنتج دخل المخزن من غير ما خامة تتصرف') : 'كل أوامر التشغيل المقفولة مسجّلة خاماتها', bad.slice(0, 20));
+    })();
+
     var failed = checks.filter(function (c) { return !c.ok; }).length;
     return { ranAt: new Date().toISOString(), checks: checks, failed: failed, total: checks.length };
   }

@@ -4054,36 +4054,81 @@ var GM_XLSX = (function () {
             (d.reversed ? '' : (d.status === 'open' ? '<button class="btn sm primary only-mobile" data-finish="' + d.id + '">إنهاء</button>' : revBtn(d, 'btn sm primary only-mobile'))) + '</td></tr>';
         }).join('') + '</tbody></table>' : '<p class="empty">مفيش أوامر تشغيل.</p>') + '</div>';
   };
-  function prForm() {
+  /* محرّر خامات الأمر: صنف + كمية، وتحت كل سطر بيبان المتاح في المخزن.
+     مشترك بين إنشاء أمر جديد وتعديل خامات أمر مفتوح. */
+  function matsEditor(box, mats, productId, onChange) {
+    if (!box) return;
+    var opts = db.items.filter(function (x) { return !x.isSet && x.id !== productId; });
+    box.innerHTML = '';
+    if (!opts.length) {
+      box.innerHTML = '<p class="muted" style="font-size:12px;margin:4px 0">مفيش أصناف تتسحب كخامات — أضف الخام من شاشة الأصناف الأول.</p>';
+      return;
+    }
+    mats.forEach(function (m, i) {
+      var it = opts.filter(function (x) { return x.id === m.itemId; })[0];
+      /* لو الخامة المسجلة بقت هي المنتج نفسه أو اتشالت من القايمة، السطر بيرجع لأول صنف متاح —
+         والحالة بتتظبط مع اللي معروض في الـselect، مش العكس. */
+      if (!it) { it = opts[0]; m.itemId = it.id; }
+      var row = el('div', 'stage');
+      row.innerHTML = '<select data-i="' + i + '" class="mi">' + opts.map(function (x) {
+        return '<option value="' + x.id + '"' + (x.id === m.itemId ? ' selected' : '') + '>' + esc(x.name) + '</option>';
+      }).join('') + '</select>' +
+        '<input data-i="' + i + '" class="mq" type="number" min="0" step="0.01" value="' + (m.qty || '') + '" placeholder="الكمية">' +
+        '<button class="icon-btn" data-delmat="' + i + '">&#10005;</button>' +
+        '<div class="mq-hint" data-hint="' + i + '"></div>';
+      box.appendChild(row);
+    });
+    function hints() {
+      mats.forEach(function (m, i) {
+        var h = box.querySelector('[data-hint="' + i + '"]');
+        if (!h) return;
+        var it = db.items.filter(function (x) { return x.id === m.itemId; })[0] || {};
+        var have = GM.physical(db, m.itemId, 'w1');
+        var q = Number(m.qty) || 0;
+        var u = it.unit ? ' ' + it.unit : '';
+        h.className = 'mq-hint' + (q > have + 1e-9 ? ' short' : '');
+        h.textContent = 'المتاح في المخزن: ' + GM.fmt(have) + u + (q > have + 1e-9 ? ' — ناقص ' + GM.fmt(q - have) + u : '');
+      });
+    }
+    box.querySelectorAll('.mi').forEach(function (x) { x.onchange = function () { mats[+x.dataset.i].itemId = x.value; hints(); if (onChange) onChange(); }; });
+    box.querySelectorAll('.mq').forEach(function (x) { x.oninput = function () { mats[+x.dataset.i].qty = Number(x.value) || 0; hints(); if (onChange) onChange(); }; });
+    box.querySelectorAll('[data-delmat]').forEach(function (b) { b.onclick = function () { mats.splice(+b.dataset.delmat, 1); matsEditor(box, mats, productId, onChange); if (onChange) onChange(); }; });
+    hints();
+  }
+  /* تكلفة الخامات المتوقعة من لوطات المخزن (نفس حساب الإنهاء بالظبط) */
+  function matsPreviewCost(mats) {
+    var total = 0, short = [];
+    (mats || []).forEach(function (m) {
+      var q = Number(m.qty) || 0;
+      if (!m.itemId || q <= 0) return;
+      var it = db.items.filter(function (x) { return x.id === m.itemId; })[0] || {};
+      var have = GM.physical(db, m.itemId, 'w1');
+      if (q > have + 1e-9) { short.push(esc(it.name || '') + ': عندنا ' + GM.fmt(have) + ' والمطلوب ' + GM.fmt(q)); return; }
+      var fp = GM.fifoPortions(db, m.itemId, q, 'w1');
+      total += Number(fp.total) || 0;
+    });
+    return { total: Math.round(total * 100) / 100, short: short };
+  }
+  function prForm(opts) {
+    opts = opts || {};
     if (!permCan('add', 'production')) return toast(permWhy('add', 'production'), true);
     if (!db.items.length) return toast('أضف صنف أول', true);
-    var stages = [{ name: 'تشطيب', worker: '', pieces: 1, rate: 15 }];
-    /* الخامات اللي الأمر بياكلها: بتتصرف من المخزن عند الإنهاء بتكلفتها الحقيقية (FIFO) */
-    var mats = [];
-    var html = '<label class="fld"><span>الصنف المنتج</span><select id="prItem">' + db.items.map(function (i) { return '<option value="' + i.id + '">' + esc(i.name) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="fld"><span>الكمية المنتجة</span><input id="prQty" type="number" min="1" step="1" value="1"></label>' +
-      '<label class="fld"><span>الخامات المستهلكة (بتتصرف من المخزن وقت الإنهاء بتكلفتها الحقيقية)</span></label>' +
+    var stages = opts.stages || [{ name: 'تشطيب', worker: '', pieces: 1, rate: 15 }];
+    /* الخامات اللي الأمر بياكلها: بتتصرف من المخزن عند الإنهاء بتكلفتها الحقيقية (FIFO).
+       مفيش خانة «تكلفة مواد» مكتوبة بالإيد — المبلغ بيطلع من اللوطات نفسها. */
+    var mats = (opts.mats || []).slice();
+    var prodId = opts.itemId || (db.items[0] || {}).id || '';
+    var firstRaw = db.items.filter(function (x) { return !x.isSet && x.id !== prodId; })[0];
+    if (!mats.length && firstRaw) mats.push({ itemId: firstRaw.id, qty: 0 });
+    var html = '<label class="fld"><span>الصنف المنتج</span><select id="prItem">' + db.items.map(function (i) {
+        return '<option value="' + i.id + '"' + (i.id === prodId ? ' selected' : '') + '>' + esc(i.name) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="fld"><span>الكمية المنتجة</span><input id="prQty" type="number" min="1" step="1" value="' + (Number(opts.qty) || 1) + '"></label>' +
+      '<label class="fld"><span>الخامات اللي الأمر بياكلها — بتتصرف من المخزن بتكلفة لوطاتها وقت الإنهاء</span></label>' +
       '<div class="lines" id="prMats"></div><button class="btn ghost sm" id="prAddMat">+ خامة</button>' +
-      '<label class="fld"><span>تكلفة مواد إضافية (جنيه) — لو مفيش خامات مسجلة</span><input id="prMat" type="number" min="0" step="0.01" value="0" placeholder="0"></label>' +
       '<div class="lines" id="prStages"></div><button class="btn ghost sm" id="prAdd">+ مرحلة</button>' +
-      '<div class="tot">مواد: <b id="prMatOut">0</b> · عمالة: <b id="prLabOut">0</b> · إجمالي: <b id="prTotal">0</b> · تكلفة الوحدة: <b id="prUnit">0</b></div>';
+      '<div class="tot">مواد (من لوطات المخزن): <b id="prMatOut">0</b> · عمالة: <b id="prLabOut">0</b> · إجمالي: <b id="prTotal">0</b> · تكلفة الوحدة: <b id="prUnit">0</b></div>';
     openModal('أمر تشغيل جديد', html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="prSave">حفظ</button>', true);
-    function drawMats() {
-      var box = $('#prMats'); if (!box) return;
-      box.innerHTML = '';
-      mats.forEach(function (m, i) {
-        var row = el('div', 'stage');
-        row.innerHTML = '<select data-i="' + i + '" class="mi">' + db.items.filter(function (x) { return !x.isSet; }).map(function (x) {
-          return '<option value="' + x.id + '"' + (x.id === m.itemId ? ' selected' : '') + '>' + esc(x.name) + '</option>';
-        }).join('') + '</select>' +
-          '<input data-i="' + i + '" class="mq" type="number" min="0" step="0.01" value="' + (m.qty || '') + '" placeholder="الكمية">' +
-          '<button class="icon-btn" data-delmat="' + i + '">&#10005;</button>';
-        box.appendChild(row);
-      });
-      box.querySelectorAll('.mi').forEach(function (x) { x.onchange = function () { mats[+x.dataset.i].itemId = x.value; total(); }; });
-      box.querySelectorAll('.mq').forEach(function (x) { x.oninput = function () { mats[+x.dataset.i].qty = Number(x.value) || 0; total(); }; });
-      box.querySelectorAll('[data-delmat]').forEach(function (b) { b.onclick = function () { mats.splice(+b.dataset.delmat, 1); drawMats(); total(); }; });
-    }
     function draw() {
       var box = $('#prStages'); box.innerHTML = '';
       stages.forEach(function (s, i) {
@@ -4104,32 +4149,60 @@ var GM_XLSX = (function () {
     }
     function total() {
       var lab = stages.reduce(function (s, x) { return s + (x.pieces || 0) * (x.rate || 0); }, 0);
-      var hasMats = mats.some(function (m) { return m.itemId && m.qty > 0; });
-      var mat = hasMats ? 0 : moneyVal($('#prMat').value);
       var q = Number($('#prQty').value) || 0;
-      $('#prMatOut').textContent = hasMats ? 'من الخامات (بتتحسب عند الإنهاء)' : GM.money(mat);
-      var matFld = $('#prMat'); if (matFld) matFld.disabled = hasMats;
+      var pv = matsPreviewCost(mats);
+      $('#prMatOut').textContent = pv.short.length ? 'الخامات مش كفاية' : GM.money(pv.total);
       $('#prLabOut').textContent = GM.money(lab);
-      $('#prTotal').textContent = GM.money(lab + mat);
-      $('#prUnit').textContent = q > 0 ? GM.money((lab + mat) / q) : '—';
+      $('#prTotal').textContent = pv.short.length ? '—' : GM.money(lab + pv.total);
+      $('#prUnit').textContent = (!pv.short.length && q > 0) ? GM.money((lab + pv.total) / q) : '—';
     }
-    $('#prMat').oninput = total; $('#prQty').oninput = total;
+    $('#prQty').oninput = total;
+    $('#prItem').onchange = function () { matsEditor($('#prMats'), mats, this.value, total); total(); };
     $('#prAdd').onclick = function () { stages.push({ name: '', worker: '', pieces: 1, rate: 0 }); draw(); };
     $('#prAddMat').onclick = function () {
       var used = mats.map(function (m) { return m.itemId; });
-      var free = db.items.filter(function (x) { return !x.isSet && used.indexOf(x.id) < 0; })[0];
+      var free = db.items.filter(function (x) { return !x.isSet && x.id !== $('#prItem').value && used.indexOf(x.id) < 0; })[0];
       if (!free) return toast('كل الأصناف مضافة', true);
-      mats.push({ itemId: free.id, qty: 0 }); drawMats(); total();
+      mats.push({ itemId: free.id, qty: 0 }); matsEditor($('#prMats'), mats, $('#prItem').value, total); total();
     };
     $('#prSave').onclick = function () {
-      var d = { itemId: $('#prItem').value, qty: Number($('#prQty').value) || 0, date: GM.today(),
-        materials: moneyVal($('#prMat').value),
-        mats: mats.filter(function (m) { return m.itemId && m.qty > 0; }),
-        stages: stages.filter(function (s) { return s.pieces > 0; }) };
-      if (!d.qty) return toast('الكمية مطلوبة', true);
-      var pr = GM.createPR(db, d); save(); closeModal(); toast('أمر تشغيل ' + pr.no); render();
+      var itemId = $('#prItem').value, qty = Number($('#prQty').value) || 0;
+      var use = mats.filter(function (m) { return m.itemId && Number(m.qty) > 0; });
+      if (!qty) return toast('الكمية مطلوبة', true);
+      if (!use.length) return toast('أمر التشغيل لازم يستهلك خامة واحدة على الأقل من المخزن — حدد الصنف والكمية', true);
+      var pv = matsPreviewCost(use);
+      if (pv.short.length) return toast('الخامات مش كفاية في المخزن — ' + pv.short.join('، ') + '. سجّل شراء واستلام الأول، أو قلّل الكمية.', true);
+      var pr = GM.createPR(db, { itemId: itemId, qty: qty, date: GM.today(), mats: use,
+        stages: stages.filter(function (s) { return s.pieces > 0; }) });
+      if (opts.onSaved) opts.onSaved(pr);
+      save(); closeModal(); toast('أمر تشغيل ' + pr.no); render();
     };
-    draw(); drawMats(); total();
+    draw(); matsEditor($('#prMats'), mats, prodId, total); total();
+  }
+  /* خامات أمر تشغيل مفتوح: تتعدّل قبل الإنهاء — مفيش رقم مواد مكتوب بالإيد */
+  function prMatsForm(d) {
+    var mats = (d.mats || []).slice();
+    if (!mats.length) {
+      var firstRaw = db.items.filter(function (x) { return !x.isSet && x.id !== d.itemId; })[0];
+      if (firstRaw) mats.push({ itemId: firstRaw.id, qty: 0 });
+    }
+    var html = '<label class="fld"><span>خامات ' + esc(d.no) + ' — بتتصرف من المخزن بتكلفة لوطاتها وقت الإنهاء</span></label>' +
+      '<div class="lines" id="pmMats"></div><button class="btn ghost sm" id="pmAdd">+ خامة</button>';
+    openModal('خامات أمر التشغيل ' + d.no, html, '<button class="btn ghost" data-close>إلغاء</button><button class="btn primary" id="pmSave">حفظ</button>', true);
+    function paint() { matsEditor($('#pmMats'), mats, d.itemId); }
+    $('#pmAdd').onclick = function () {
+      var used = mats.map(function (m) { return m.itemId; });
+      var free = db.items.filter(function (x) { return !x.isSet && x.id !== d.itemId && used.indexOf(x.id) < 0; })[0];
+      if (!free) return toast('كل الأصناف مضافة', true);
+      mats.push({ itemId: free.id, qty: 0 }); paint();
+    };
+    $('#pmSave').onclick = function () {
+      var use = mats.filter(function (m) { return m.itemId && Number(m.qty) > 0; });
+      if (!use.length) return toast('حدد خامة واحدة على الأقل بكمية', true);
+      var r = act(function () { return GM.addPRMats(db, d.id, use); });
+      if (r) { save(); closeModal(); render(); toast('خامات الأمر اتسجلت'); }
+    };
+    paint();
   }
 
   /* ---------- reports ---------- */
@@ -6336,16 +6409,11 @@ var GM_XLSX = (function () {
     if (t.dataset.prmat) {
       var prm = db.docs.find(function (x) { return x.id === t.dataset.prmat; });
       if (!prm) return;
-      if ((prm.mats || []).length) {
-        /* الأمر بيسجل خاماته بنفسه — التكلفة بتتحسب من اللوطات عند الإنهاء، مش رقم مكتوب */
-        return toast('الخامات مسجلة على الأمر: ' + prm.mats.map(function (m) { return GM.fmt(m.qty) + ' ' + item(m.itemId).name; }).join(' · ') + ' — التكلفة بتتحسب عند الإنهاء', true);
+      if (prm.status === 'done') {
+        return toast('الخامات المسجلة على الأمر: ' + ((prm.mats || []).length ? prm.mats.map(function (m) { return GM.fmt(m.qty) + ' ' + item(m.itemId).name; }).join(' · ') : 'مفيش'), true);
       }
-      formModal('مواد أمر التشغيل ' + prm.no, [
-        { name: 'materials', label: 'تكلفة المواد (جنيه)', type: 'number', value: Number(prm.materials) || 0 }
-      ], 'حفظ', function (v) {
-        var rr = act(function () { return GM.setPRMaterials(db, prm.id, v.materials); });
-        if (rr) { save(); render(); toast('مواد الأمر اتسجلت'); }
-      });
+      /* أمر مفتوح: بنحدد خاماته من المخزن بدل ما نكتب رقم مواد بالإيد */
+      prMatsForm(prm);
       return;
     }
     if (t.dataset.startPr) {
@@ -6354,10 +6422,13 @@ var GM_XLSX = (function () {
       var stages = (db.stages || []).length
         ? db.stages.map(function (st) { return { name: st.name, worker: '', pieces: 0, rate: st.rate || 0 }; })
         : [{ name: 'تشطيب', worker: '', pieces: 0, rate: 15 }];
-      var pr = GM.createPR(db, { itemId: po.itemId, qty: po.qty, stages: stages });
-      po.convertedTo = pr.no; po.status = 'closed';
-      GM.log(db, 'بدء تشغيل من أمر إنتاج', po.no + ' → ' + pr.no);
-      save(); render(); toast('أمر تشغيل ' + pr.no); return;
+      /* بدء التشغيل بيفتح شاشة أمر التشغيل بنفس الصنف والكمية — عشان الخامات تتحدد
+         وتتصرف من المخزن. من غير كده الأمر كان بيقفل من غير أي خامة. */
+      prForm({ itemId: po.itemId, qty: po.qty, stages: stages, onSaved: function (pr) {
+        po.convertedTo = pr.no; po.status = 'closed';
+        GM.log(db, 'بدء تشغيل من أمر إنتاج', po.no + ' → ' + pr.no);
+      } });
+      return;
     }
     if (t.dataset.whDel) {
       if (!isOwner()) { toast('حذف المخزن للمالك بس', true); return; }
