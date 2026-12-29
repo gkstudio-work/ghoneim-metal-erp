@@ -3112,8 +3112,7 @@ var GM_XLSX = (function () {
   /* ---------- حاسبة ربح الشريك ---------- */
   var PC = null;
   function pcDefaults() {
-    /* النسب دي بتاعة شاشتي «حصة غنيم ميتل من الشريك» و«حسابي الشخصي» — زي ما كانت قبل rel9.
-       حاسبة الشريك السريع لوحدها افتراضيها ٥٠/٥٠/٠ (شوف pcSplit). */
+    /* قاعدة الكابتن بنفسه: ٥٠٪ شريك / ٢٥٪ غنيم شخصي / ٢٥٪ غنيم ميتل، والخسارة على غنيم. */
     return { capital: 0, itemId: '', buyPer: 0, profitPer: 0, allInPer: 0, sellPer: 0, capitalCoversLabour: false,
       sharePct: 50, lossPct: 0, captainPct: 25, companyPct: 25, splitSet: false };
   }
@@ -3134,15 +3133,16 @@ var GM_XLSX = (function () {
     return PC;
   }
   function pcSave() { GM.settingsOf(db).pc = JSON.parse(JSON.stringify(pcState())); save(); }
-  /* نسب حاسبة الشريك السريع: افتراضيها ٥٠ ليه و٥٠ ليّ و٠ للشركة لحد ما الكابتن يعدّلها بنفسه
-     على الشاشة. الشاشتين التانين (حصة غنيم / حسابي الشخصي) مابيتغيّروش من هنا. */
+  /* نسب حاسبة الشريك السريع: الافتراضي هو قاعدة الكابتن — ٥٠ شريك / ٢٥ غنيم شخصي / ٢٥ غنيم ميتل.
+     أي نسبة يكتبها على الشاشة بتتثبت (splitSet) وبتفضل زي ما هي. */
   function pcSplit() {
     var pc = pcState();
     if (pc.splitSet === true) {
       var sh = Number(pc.sharePct) || 0, cap = Number(pc.captainPct) || 0;
       return { sharePct: sh, captainPct: cap, companyPct: Math.max(0, Math.round((100 - sh - cap) * 100) / 100) };
     }
-    return { sharePct: 50, captainPct: 50, companyPct: 0 };
+    var d = pcDefaults();
+    return { sharePct: d.sharePct, captainPct: d.captainPct, companyPct: d.companyPct };
   }
   /* مدخلات الحاسبة كاملة: أرقام الشريك + نسب الحاسبة */
   function pcCalcInput() { return Object.assign({}, pcState(), pcSplit()); }
