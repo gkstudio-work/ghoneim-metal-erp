@@ -84,6 +84,12 @@ var GM_TEAM_SCREEN = (function () {
         '<div class="tm-tabs">' + ZT.map(function (z) {
           return '<button type="button" class="tm-tab' + (z[0] === zone ? ' on' : '') + '" data-tm-zone="' + z[0] + '">' + z[1] + '</button>';
         }).join('') + '<button type="button" class="tm-meet" data-team-meet>اجتماع سريع</button></div>' +
+        /* كل واحد زرار: لوحة الموظف كانت مالهاش مدخل في الشاشة بعد ما المشهد بقى إطار */
+        '<div class="tm-who">' + roster().map(function (e) {
+          var s2 = T.stateOf(e, H);
+          return '<button type="button" class="tm-wbtn s-' + s2.s + '" data-act="teamPerson" data-emp="' + H.esc(e.id) + '">' +
+            '<i class="tm-dot s-' + s2.s + '"></i>' + H.esc(e.name) + '</button>';
+        }).join('') + '</div>' +
         '<div class="tm-stage"><iframe id="tm3f" class="tm3f" src="team-scene.html?embed=1" title="مكتب الشركة" allow="fullscreen"></iframe></div>' +
         '<div class="tm-ctrl">' +
           '<button type="button" class="tm-zoom" data-tm-zoom="in" aria-label="تكبير">+</button>' +
