@@ -1,8 +1,9 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='64545299012d';window.GM_BUILD_FP='64545299012d';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T09:47:36Z';</script>
+<script>window.GM_BUILD='2ffc14a942bb';window.GM_BUILD_FP='2ffc14a942bb';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T09:49:58Z';</script>
 <meta charset="utf-8">
+<script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta http-equiv="Cache-Control" content="no-store, max-age=0">
 <meta http-equiv="Pragma" content="no-cache">
@@ -72,6 +73,36 @@
   --shadow-1:0 1px 2px rgba(20,41,67,.05); --shadow-2:0 6px 18px rgba(20,41,67,.09); --shadow-3:0 20px 60px rgba(10,20,35,.25);
   --ease:cubic-bezier(.22,.61,.36,1); --dur:.18s; --dur-2:.34s;
 }
+/* الوضع الداكن: نفس التوكنز بتبدل قيمها — كل الشاشات بتتغير مع بعض، ومفيش لون ثابت بيتكسر */
+html.gm-dark{
+  --primary:hsl(213 38% 13%); --primary-fg:hsl(210 25% 94%);
+  --bg:hsl(215 22% 11%); --card:hsl(215 20% 15%); --fg:hsl(210 26% 93%); --muted:hsl(212 14% 68%);
+  --border:hsl(214 16% 25%);
+  --surface-2:hsl(215 20% 17%); --surface-3:hsl(215 20% 20%);
+  --ok-bg:hsl(152 32% 18%); --ok-fg:hsl(152 62% 80%); --ok-bd:hsl(152 30% 32%);
+  --warn-bg:hsl(36 42% 18%); --warn-fg:hsl(38 92% 80%); --warn-bd:hsl(36 35% 34%);
+  --info-bg:hsl(213 36% 20%); --info-fg:hsl(213 82% 85%); --info-bd:hsl(213 30% 38%);
+  --bad-bg:hsl(0 32% 20%); --bad-fg:hsl(0 72% 84%); --bad-bd:hsl(0 30% 36%);
+  --note-bg:hsl(36 36% 17%); --note-bg-2:hsl(36 30% 19%); --note-bd:hsl(35 34% 36%); --note-fg:hsl(38 92% 82%);
+  --hint-bg:hsl(207 32% 19%); --hint-bd:hsl(207 26% 36%);
+  --shadow-1:0 1px 2px rgba(0,0,0,.4); --shadow-2:0 6px 18px rgba(0,0,0,.5); --shadow-3:0 20px 60px rgba(0,0,0,.65);
+  color-scheme:dark;
+}
+html.gm-dark body{background:var(--bg);color:var(--fg)}
+html.gm-dark .card,html.gm-dark .kpi,html.gm-dark .q6,html.gm-dark .co-switch,html.gm-dark .tm-wbtn,
+html.gm-dark .btn,html.gm-dark .tbl th,html.gm-dark .sheet,html.gm-dark .modal .sheet,html.gm-dark #modal .sheet,
+html.gm-dark .bottom,html.gm-dark header.top,html.gm-dark .side,html.gm-dark .kv,html.gm-dark .fld input,
+html.gm-dark .fld select,html.gm-dark .fld textarea,html.gm-dark .chip,html.gm-dark .pill,html.gm-dark .warnbar,
+html.gm-dark .tm-bar,html.gm-dark .tm-page2,html.gm-dark .q6i{background:var(--card);color:var(--fg);border-color:var(--border)}
+html.gm-dark .btn.primary,html.gm-dark .btn.primary:hover{background:var(--accent);color:#fff}
+html.gm-dark .btn.ghost{background:transparent;color:var(--fg)}
+html.gm-dark .tbl td{border-color:var(--border)}
+html.gm-dark .co-row{border-color:var(--border);color:var(--fg)}
+html.gm-dark .co-row.on{background:hsl(213 30% 22%)}
+html.gm-dark .co-sw-tx b,html.gm-dark .co-sw-go{color:var(--fg)}
+html.gm-dark .co-sw-tx i{color:var(--muted)}
+html.gm-dark .muted{color:var(--muted)}
+
 *{box-sizing:border-box}
 html{touch-action:pan-x pan-y}
 body{margin:0;padding:0;touch-action:pan-x pan-y}
@@ -644,7 +675,7 @@ font:600 12px/1 "Tajawal",system-ui;border-radius:20px;padding:7px 11px;touch-ac
     <div id="navSide"></div>
   </aside>
   <div class="main">
-    <header class="top"><button class="icon-btn" id="menuBtn">☰</button><div class="top-t"><h2 id="topTitle">لوحة التحكم</h2><button class="co-chip" id="coChip">الشركة</button></div><button class="icon-btn" id="outBtn" title="خروج" style="display:none">⏻</button><div id="loadbar"></div></header>
+    <header class="top"><button class="icon-btn" id="menuBtn">☰</button><div class="top-t"><h2 id="topTitle">لوحة التحكم</h2><button class="co-chip" id="coChip">الشركة</button></div><button class="icon-btn" id="darkBtn" title="الوضع الداكن" aria-label="الوضع الداكن">🌙</button><button class="icon-btn" id="outBtn" title="خروج" style="display:none">⏻</button><div id="loadbar"></div></header>
     <main id="view"></main>
   </div>
   <nav class="bottom" id="navBottom"></nav>
@@ -19181,6 +19212,21 @@ var GM_XLSX = (function () {
   /* ESC بيقفل أي مودال مفتوح */
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && $('#modal').classList.contains('open')) closeModal(); });
   $('#menuBtn').onclick = function () { document.body.classList.toggle('nav-open'); };
+  /* الوضع الداكن: زرار في الهيدر، والاختيار محفوظ على الجهاز وبيتطبق قبل الرسم */
+  function darkOn() { try { return document.documentElement.classList.contains('gm-dark'); } catch (e) { return false; } }
+  function darkSet(on) {
+    try {
+      if (on) document.documentElement.classList.add('gm-dark'); else document.documentElement.classList.remove('gm-dark');
+      localStorage.setItem('gm_dark', on ? '1' : '0');
+    } catch (e) { }
+    var b = document.getElementById('darkBtn');
+    if (b) b.textContent = on ? '☀️' : '🌙';
+  }
+  var darkBtnEl = document.getElementById('darkBtn');
+  if (darkBtnEl) {
+    darkBtnEl.textContent = darkOn() ? '☀️' : '🌙';
+    darkBtnEl.onclick = function () { darkSet(!darkOn()); toast(darkOn() ? 'الوضع الداكن شغال' : 'رجعت للوضع الفاتح'); };
+  }
   var chipBtn = $('#coChip');
   if (chipBtn) chipBtn.onclick = function () {
     if (myCompanies().length < 2) return toast('إنت في شركة واحدة', false);
