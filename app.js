@@ -155,8 +155,32 @@ var GM_XLSX = (function () {
   var COS = 'gm_cos', CO_ACT = 'gm_cos_active';
 
   /* ---------- الشركات: كل شركة دفترها لوحده، ومفيش رقم بيتجمع بين شركتين ---------- */
+  /* وزن دفتر الشركة: بندور على الشغل الحقيقي مش الاسم */
+  function coWeight(id) {
+    try {
+      var raw = localStorage.getItem('gm_erp_v1:co:' + id);
+      if (!raw) return 0;
+      var b = JSON.parse(raw) || {};
+      return (b.docs || []).length * 10 + (b.moves || []).length * 2 + (b.items || []).length + (b.partners || []).length;
+    } catch (e) { return 0; }
+  }
   function coList() {
-    try { var a = JSON.parse(localStorage.getItem(COS) || 'null'); if (a && a.length) return a; } catch (e) { }
+    try {
+      var a = JSON.parse(localStorage.getItem(COS) || 'null');
+      if (a && a.length) {
+        /* الشركات الفاضية بتتخفي من الشريط لما يبقى فيه شركة فيها شغل —
+           من غير مسح أي بيانات: أول ما يبقى فيها شغل بترجع تظهر لوحدها. */
+        var anyData = false;
+        for (var i = 0; i < a.length; i++) { if (coWeight(a[i].id) > 0) { anyData = true; break; } }
+        if (anyData && a.length > 1) {
+          var act = '';
+          try { act = localStorage.getItem(CO_ACT) || ''; } catch (e2) { }
+          var vis = a.filter(function (c) { return coWeight(c.id) > 0 || c.id === act; });
+          if (vis.length) return vis;
+        }
+        return a;
+      }
+    } catch (e) { }
     return null;
   }
   function coSaveList(a) { try { localStorage.setItem(COS, JSON.stringify(a)); return true; } catch (e) { return false; } }
@@ -821,35 +845,58 @@ var GM_XLSX = (function () {
   }
   /* معرّف الشركة على السيرفر (uuid). ممنوع نرجع الـid المحلي زي «co1» هنا:
      أي نداء سيرفر بالـid المحلي بيرجع 400 invalid input syntax for type uuid. */
-  /* تشغيل المزامنة لوحده: مش معقول حد يدوس زرار عشان يشوف شغله.
-     الترتيب: (١) الشركة مربوطة على الجهاز → شغّل. (٢) الجهاز عضو في شركة على السحابة → اربطها وشغّل.
-     (٣) ولا حاجة → نسيبها مقفولة من غير أي إزعاج. */
+  /* المزامنة بتربط نفسها بالشركة الصح: اللي فيها شغل، مش اللي مفتوحة.
+     ولو الخريطة القديمة بتشاور على شركة مش موجودة، بتتصلّح لوحدها. */
+  function coTargetLocal() {
+    var list = coList() || [];
+    if (!list.length) return coActive();
+    var best = '', bestW = 0, ties = 0;
+    list.forEach(function (c) {
+      var w = coWeight(c.id);
+      if (w > bestW) { bestW = w; best = c.id; ties = 1; }
+      else if (w === bestW && w > 0) ties++;
+    });
+    if (best && ties === 1) return best;
+    return coActive();
+  }
   function autoSyncBoot() {
-    if (syncOn()) return;
-    if (cloudCoId()) {
-      try { localStorage.setItem('gm_sync_on', '1'); } catch (e) { }
-      syncStart();
-      return;
-    }
-    if (typeof GM_SYNC === 'undefined' || !coActive()) return;
+    if (typeof GM_SYNC === 'undefined') return;
     var saved = null; try { saved = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
     var getAu = (saved && saved.token) ? Promise.resolve(saved) : GM_SYNC.anonSignIn(SYNC_CFG.url, SYNC_CFG.key).then(function (r) {
       try { localStorage.setItem('gm_sync_auth', JSON.stringify(r)); } catch (e) { }
       return r;
     });
     getAu.then(function (au) {
-      if (!au || !au.token) return;
+      if (!au || !au.token) { startSyncIfOn(); return; }
       var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
       return tr.get('company_members?select=company_id&user_id=eq.' + encodeURIComponent(au.userId || '')).then(function (rows) {
-        if (!Array.isArray(rows) || !rows.length) return;
+        if (!Array.isArray(rows) || !rows.length) { startSyncIfOn(); return; }
         var ids = rows.map(function (r) { return r.company_id; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
-        if (ids.length !== 1) return;   /* عضو في أكتر من شركة: محتاج اختيار، مش تخمين */
+        if (ids.length !== 1) { startSyncIfOn(); return; }   /* عضو في أكتر من شركة: محتاج اختيار، مش تخمين */
+        var target = coTargetLocal() || coActive();
+        if (!target) return;
         var map = {}; try { map = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); } catch (e) { }
-        map[coActive()] = ids[0];
-        try { localStorage.setItem('gm_sync_co_map', JSON.stringify(map)); localStorage.setItem('gm_sync_on', '1'); } catch (e) { }
-        syncStart();
+        var changed = (map[target] !== ids[0]);
+        map[target] = ids[0];
+        try {
+          localStorage.setItem('gm_sync_co_map', JSON.stringify(map));
+          localStorage.setItem('gm_sync_on', '1');
+        } catch (e) { }
+        try { SYNC_STATE.companyId = ids[0]; } catch (e0) { }
+        if (changed && target !== coActive()) {
+          try { localStorage.setItem(CO_ACT, target); } catch (e) { }
+          try { db = load(); } catch (e) { }
+          try { render(); } catch (e) { }
+        }
+        if (changed || !SYNC_STATE.started) { SYNC_STATE.started = true; syncStart(); }
       });
-    }, function () { });
+    }, function () { startSyncIfOn(); });
+  }
+  /* أي عطل في سؤال «أنا عضو في إيه؟» مايوقفش مزامنة كانت شغالة أصلاً */
+  function startSyncIfOn() {
+    if (!syncOn() || SYNC_STATE.started) return;
+    SYNC_STATE.started = true;
+    try { syncStart(); } catch (e) { }
   }
   function cloudCoId() {
     if (SYNC_STATE.companyId) return SYNC_STATE.companyId;
@@ -8772,7 +8819,7 @@ var GM_XLSX = (function () {
   if (dataGate(BOOT_DATA_V)) return;   /* الدفتر أحدث من البرنامج: مفيش فتح، رسالة وزرار تنزيل */
   render();
   CLOUD.boot();
-  if (syncOn()) syncStart(); else { try { autoSyncBoot(); } catch (eAS) { } }
+  try { autoSyncBoot(); } catch (eAS) { }
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('gmseed=1') >= 0 && location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
