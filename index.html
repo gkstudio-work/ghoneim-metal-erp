@@ -1,9 +1,11 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='7a96991e7c62';window.GM_BUILD_FP='7a96991e7c62';window.GM_BUILD_GIT='3eaa7d2';window.GM_BUILD_AT='2026-12-29T09:03:16Z';</script>
+<script>window.GM_BUILD='a437ea10f8cf';window.GM_BUILD_FP='a437ea10f8cf';window.GM_BUILD_GIT='8bd844e';window.GM_BUILD_AT='2026-12-29T09:06:28Z';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta http-equiv="Cache-Control" content="no-store, max-age=0">
+<meta http-equiv="Pragma" content="no-cache">
 <meta name="theme-color" content="#142943">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#142943">
@@ -600,6 +602,10 @@ html.gm-vt #view>.page-head,html.gm-vt #view>.kpis,html.gm-vt #view>.kpis.small,
 /* الأحمر للحظة الخطأ بس — التحميل العادي مايخضّش */
 .tm-status.err{color:#b4232a;background:#fdeaea;border-color:#f3c9c9}
 .tm-status.err i{background:#d33}
+/* شريط «في نسخة جديدة» — فوق الشريط السفلي وعلى طول الشاشة */
+#gmUpd{position:fixed;inset-inline:0;inset-block-end:0;z-index:90;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#142943;color:#fff;padding:10px 14px calc(10px + var(--gm-sab,0px));font-size:13.5px;box-shadow:0 -6px 20px rgba(10,20,35,.25)}
+#gmUpd button{font-family:inherit;font-size:13.5px;font-weight:700;color:#142943;background:#fff;border:0;border-radius:9px;padding:8px 16px;cursor:pointer}
+body.has-upd .bottom{inset-block-end:auto;inset-block-start:auto;display:none}
 .lines .stage .mq-hint{grid-column:1/-1;font-size:11px;color:#5b6b7b;margin-top:2px}
 .lines .stage .mq-hint.short{color:#b4232a;font-weight:600}
 .tm-status b{font-weight:600}
@@ -19176,6 +19182,47 @@ window.gmBusy = function (on) {
       e.preventDefault();
     }, { passive: false });
   });
+})();
+</script>
+<script>
+/* النسخة الجديدة: الصفحة بتقارن بصمتها بملف version.json (بيتقرا بالكاش مقطوع).
+   لو مختلفين، بيطلع شريط «في نسخة جديدة — اضغط تحديث» اللي بيمسح الـSW والكاش
+   وبيعيد التحميل على نسخة نضيفة. شغال على سفاري iOS ومن لينك مشترك. */
+(function () {
+  var shown = false;
+  function clean(reloadUrl) {
+    var jobs = ('serviceWorker' in navigator) ? navigator.serviceWorker.getRegistrations().then(function (rs) {
+      return Promise.all((rs || []).map(function (r) { return r.unregister(); }));
+    }) : Promise.resolve();
+    var cj = (window.caches && caches.keys) ? caches.keys().then(function (ks) {
+      return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+    }) : Promise.resolve();
+    Promise.all([jobs, cj]).then(function () { location.replace(reloadUrl); }).catch(function () { location.replace(reloadUrl); });
+  }
+  function show() {
+    if (shown || document.getElementById('gmUpd')) return;
+    shown = true;
+    var b = document.createElement('div');
+    b.id = 'gmUpd';
+    b.innerHTML = '<span>في نسخة جديدة — اضغط تحديث</span><button type="button" id="gmUpdBtn">تحديث</button>';
+    document.body.appendChild(b);
+    document.body.classList.add('has-upd');
+    document.getElementById('gmUpdBtn').onclick = function () {
+      var u = location.pathname + '?v=' + Date.now() + (location.hash || '');
+      clean(u);
+    };
+  }
+  function check() {
+    try {
+      fetch('version.json?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (v) { if (v && v.fp && window.GM_BUILD_FP && v.fp !== window.GM_BUILD_FP) show(); })
+        .catch(function () { });
+    } catch (e) { }
+  }
+  setTimeout(check, 2500);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+  window.addEventListener('focus', check);
 })();
 </script>
 </body>
