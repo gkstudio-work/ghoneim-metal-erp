@@ -3250,10 +3250,10 @@ var GM_XLSX = (function () {
       '<div class="card"><div class="card-h"><h3>التوزيع بيني وبينه</h3></div><div style="padding:0 16px 14px">' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
           '<label class="fld"><span>نصيب الشريك %</span><input data-pc="sharePct" type="number" inputmode="decimal" step="0.1" value="' + sp.sharePct + '" placeholder="50"></label>' +
-          '<label class="fld"><span>نصيبي أنا %</span><input data-pc="captainPct" type="number" inputmode="decimal" step="0.1" value="' + sp.captainPct + '" placeholder="50"></label>' +
+          '<label class="fld"><span>نصيبي أنا %</span><input data-pc="captainPct" type="number" inputmode="decimal" step="0.1" value="' + sp.captainPct + '" placeholder="25"></label>' +
         '</div>' +
         '<p class="muted" id="pcCo" style="font-size:12px;margin:2px 0 0">' + pcCoLine() + '</p>' +
-        '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:6px 0 0">افتراضي الحاسبة ٥٠ ليه و٥٠ ليّ و٠ للشركة. لو عدّلتهم هنا، التعديل بيمشي كمان على شاشة «حصة غنيم ميتل من الشريك» و«حسابي الشخصي» — وسايب افتراضيهم ٥٠/٢٥/٢٥ لحد ما تعدّل بنفسك.</p>' +
+        '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:6px 0 0">الافتراضي ٥٠٪ للشريك و٢٥٪ ليّ و٢٥٪ لشركة غنيم ميتل. اللي بتكتبه هنا بيثبت ويفضل زي ما هو.</p>' +
       '</div></div>' +
       '<div class="card"><details id="pcExtra"><summary style="padding:13px 16px;cursor:pointer;font-weight:700;font-size:13.5px">تفاصيل إضافية (اختياري) — صنف، مكسب بالجنيه، تكليف كلي، نصيب من الخسارة</summary><div style="padding:0 16px 14px">' +
         '<label class="fld"><span>الصنف (بيجيب سعر الشراء والبيع لوحده)</span><select data-pc="itemId"><option value="">— مفيش —</option>' +
