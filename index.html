@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='6322544e1047';window.GM_BUILD_FP='6322544e1047';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T14:11:55Z';</script>
+<script>window.GM_BUILD='2361810095ec';window.GM_BUILD_FP='2361810095ec';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T14:15:55Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -11518,6 +11518,36 @@ var GM_XLSX = (function () {
   }
   /* معرّف الشركة على السيرفر (uuid). ممنوع نرجع الـid المحلي زي «co1» هنا:
      أي نداء سيرفر بالـid المحلي بيرجع 400 invalid input syntax for type uuid. */
+  /* تشغيل المزامنة لوحده: مش معقول حد يدوس زرار عشان يشوف شغله.
+     الترتيب: (١) الشركة مربوطة على الجهاز → شغّل. (٢) الجهاز عضو في شركة على السحابة → اربطها وشغّل.
+     (٣) ولا حاجة → نسيبها مقفولة من غير أي إزعاج. */
+  function autoSyncBoot() {
+    if (syncOn()) return;
+    if (cloudCoId()) {
+      try { localStorage.setItem('gm_sync_on', '1'); } catch (e) { }
+      syncStart();
+      return;
+    }
+    if (typeof GM_SYNC === 'undefined' || !coActive()) return;
+    var saved = null; try { saved = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
+    var getAu = (saved && saved.token) ? Promise.resolve(saved) : GM_SYNC.anonSignIn(SYNC_CFG.url, SYNC_CFG.key).then(function (r) {
+      try { localStorage.setItem('gm_sync_auth', JSON.stringify(r)); } catch (e) { }
+      return r;
+    });
+    getAu.then(function (au) {
+      if (!au || !au.token) return;
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+      return tr.get('company_members?select=company_id&user_id=eq.' + encodeURIComponent(au.userId || '')).then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length) return;
+        var ids = rows.map(function (r) { return r.company_id; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+        if (ids.length !== 1) return;   /* عضو في أكتر من شركة: محتاج اختيار، مش تخمين */
+        var map = {}; try { map = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); } catch (e) { }
+        map[coActive()] = ids[0];
+        try { localStorage.setItem('gm_sync_co_map', JSON.stringify(map)); localStorage.setItem('gm_sync_on', '1'); } catch (e) { }
+        syncStart();
+      });
+    }, function () { });
+  }
   function cloudCoId() {
     if (SYNC_STATE.companyId) return SYNC_STATE.companyId;
     try { var m = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); return m[coActive()] || ''; } catch (e) { return ''; }
@@ -16057,6 +16087,7 @@ var GM_XLSX = (function () {
       cards;
   };
   R.users = function () {
+    setTimeout(teamLoad, 40);
     var ul = usersEnsure(), cos = coList() || [];
     var rows = ul.map(function (u) {
       var mine = cos.filter(function (c) { return u.owner || u.co[c.id]; });
@@ -16067,6 +16098,9 @@ var GM_XLSX = (function () {
         (!u.owner ? '<button class="btn sm ghost" data-del-user="' + u.id + '">حذف</button>' : '') + '</td></tr>';
     }).join('');
     return '<div class="page-head"><div><h1>المستخدمون</h1><p class="muted">' + ul.length + ' مستخدم — الشخص الواحد ممكن يكون له دور مختلف في كل شركة</p></div><div class="qa"><button class="btn primary" data-act="newUser">+ مستخدم</button></div></div>' +
+      '<div class="card"><div class="card-h"><h3>الأعضاء في السحابة</h3></div>' +
+      '<p class="muted">اللي دخلوا الشركة بكود الدعوة على أجهزتهم — دي القايمة الحقيقية.</p>' +
+      '<div id="teamList"><p class="muted">بنجيب الأعضاء…</p></div></div>' +
       permCard() +
       '<div class="card">' + (ul.length ? '<table class="tbl"><thead><tr><th>الاسم</th><th>الشركات والدور</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p class="empty">مفيش مستخدمين — النظام مفتوح من غير دخول.</p>') + '</div>';
   };
@@ -19435,7 +19469,7 @@ var GM_XLSX = (function () {
   if (dataGate(BOOT_DATA_V)) return;   /* الدفتر أحدث من البرنامج: مفيش فتح، رسالة وزرار تنزيل */
   render();
   CLOUD.boot();
-  if (syncOn()) syncStart();
+  if (syncOn()) syncStart(); else { try { autoSyncBoot(); } catch (eAS) { } }
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('gmseed=1') >= 0 && location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
