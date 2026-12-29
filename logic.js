@@ -1142,13 +1142,24 @@ var GM = (function () {
   function labourTotal(d) { return (d.stages || []).reduce(function (s, x) { return s + (Number(x.pieces) || 0) * (Number(x.rate) || 0); }, 0); }
   /* تكلفة الأمر كلها: مواد + عمالة */
   function prTotal(d) { return r2(labourTotal(d) + (Number(d.materials) || 0)); }
-  function setPRMaterials(db, id, amount) {
+  /* خامات أمر تشغيل مفتوح: تتحدد قبل الإنهاء. مفيش رقم مواد مكتوب بالإيد —
+     تكلفة المواد بتيجي من لوطات المخزن وقت الإنهاء بس (FIFO). */
+  function addPRMats(db, id, list) {
     var d = (db.docs || []).filter(function (x) { return x.id === id && x.kind === 'production'; })[0];
     if (!d) return { error: 'أمر التشغيل غير موجود' };
-    if (d.status === 'done') return { error: 'الأمر مقفول — اعكسه واعمله من جديد لو التكلفة غلط' };
-    var v = Math.max(0, Number(amount) || 0), before = Number(d.materials) || 0;
-    d.materials = v;
-    log(db, 'مواد أمر تشغيل', d.no + ': ' + fmt(before) + ' → ' + fmt(v));
+    if (d.status === 'done') return { error: 'الأمر مقفول — اعكسه واعمله من جديد لو الخامات غلط' };
+    var mats = [];
+    (list || []).forEach(function (m) {
+      var it = db.items.find(function (x) { return x.id === (m && m.itemId); });
+      var q = Number(m && m.qty) || 0;
+      if (!it || !(q > 0) || it.id === d.itemId) return;
+      var ex = mats.filter(function (x) { return x.itemId === it.id; })[0];
+      if (ex) ex.qty += q; else mats.push({ itemId: it.id, qty: q });
+    });
+    var txt = function (arr) { return arr.length ? arr.map(function (m) { return fmt(m.qty) + ' ' + qtyName(db, m.itemId); }).join(' · ') : 'مفيش'; };
+    var before = txt(d.mats || []);
+    d.mats = mats;
+    log(db, 'خامات أمر تشغيل', d.no + ': ' + before + ' → ' + txt(mats));
     return { ok: d };
   }
   function finishPR(db, id) {
@@ -1808,13 +1819,13 @@ var GM = (function () {
   return { estPrices: estPrices, zeroSaleLines: zeroSaleLines, needsCorrection: needsCorrection, setWhole: setWhole, setWholeAvailable: setWholeAvailable, setLeftover: setLeftover, setRecipeBuy: setRecipeBuy, componentNeed: componentNeed, setPhysical: setPhysical, setReserved: setReserved, isSet: isSet, expandQty: expandQty, setAvailable: setAvailable, setCost: setCost, rowValue: rowValue, reconcile: reconcile, trace: trace, setActor: setActor, stockValueFor: stockValueFor, lots: lots,
 
     uid: uid, today: today, fmt: fmt, money: money, emptyDB: emptyDB, nextNo: nextNo, log: log,
-    physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue,
+    physical: physical, reserved: reserved, available: available, availableFor: availableFor, priceFor: priceFor, typesOf: typesOf, partnerPrice: partnerPrice, normLines: normLines, taxRate: taxRate, taxInfo: taxInfo, lineTaxRate: lineTaxRate, netTotal: netTotal, unitsOf: unitsOf, factorFor: factorFor, lineFactor: lineFactor, baseQty: baseQty, lineUnit: lineUnit, defaultUnit: defaultUnit, avgCost: avgCost, stockValue: stockValue, fifoPortions: fifoPortions,
     checkLines: checkLines, overpayGuard: overpayGuard, reserveGuard: reserveGuard, accountBalance: accountBalance, partnerBalance: partnerBalance, docTotal: docTotal, kpis: kpis, coProfit: coProfit, profitFor: profitFor, lineCost: lineCost, dayReport: dayReport, dayReportText: dayReportText, kindAr: kindAr,
     addOpening: addOpening, openingFor: openingFor, accountLedger: accountLedger,
     poRemaining: poRemaining, soRemaining: soRemaining, soToInvoice: soToInvoice,
     createPO: createPO, receivePO: receivePO, createSO: createSO, deliverSO: deliverSO, invoiceSO: invoiceSO,
     crossTransfer: crossTransfer, fifoPortions: fifoPortions, addReceipt: addReceipt, addPayment: addPayment, addExpense: addExpense, ensureExpCats: ensureExpCats, expCat: expCat, expCatName: expCatName, expenseSummary: expenseSummary, reverseDoc: reverseDoc, addMove: addMove,
-    createPR: createPR, finishPR: finishPR, labourTotal: labourTotal, prTotal: prTotal, setPRMaterials: setPRMaterials,
+    createPR: createPR, finishPR: finishPR, labourTotal: labourTotal, prTotal: prTotal, addPRMats: addPRMats,
     createTransfer: createTransfer, createStocktake: createStocktake, createDamage: createDamage,
     createQuotation: createQuotation, quoteToSale: quoteToSale, createReturn: createReturn,
     partnerDeal: partnerDeal, partnerSplit: partnerSplit, accBalances: accBalances, partnerAccCreate: partnerAccCreate, partnerAcc: partnerAcc, recordPartnerDeal: recordPartnerDeal, partnerWithdraw: partnerWithdraw, reverseAccEntry: reverseAccEntry, companyShare: companyShare, addIncome: addIncome, incomeExists: incomeExists, incomeDoc: incomeDoc, pcBasisName: pcBasisName,
