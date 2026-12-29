@@ -140,11 +140,43 @@ var GM_TEAM = (function () {
     return { s: 'wait', why: missing[0] || 'مفيش بيانات في شغله لسه' };
   }
 
+  /* آخر حركة مسجلة في دفاتر الموظف — من المستندات نفسها، من غير أي أرقام ولا أسعار.
+     لو مفيش أي مستند في شغله، بيرجّع null، والشاشة بتقول «مفيش داتا، مفيش شغل لسه». */
+  var KIND_AR = { receipt: 'تحصيل', payment: 'دفعة لمورد', expense: 'مصروف', acctransfer: 'تحويل بين الحسابات',
+    income: 'إيراد', invoice: 'فاتورة', production: 'أمر تشغيل', purchase: 'أمر شراء', sale: 'أمر بيع' };
+  function lastAction(emp, db) {
+    var keys = emp.reads || [], best = null;
+    function take(at, text) {
+      if (!at) return;
+      at = String(at).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(at)) return;
+      if (!best || at > best.at) best = { at: at, text: text };
+    }
+    function docs(kinds, label) {
+      (db.docs || []).forEach(function (d) {
+        if (d.reversed) return;
+        if (kinds && kinds.indexOf(d.kind) < 0) return;
+        take(d.date, (label || KIND_AR[d.kind] || 'مستند') + ' مسجل');
+      });
+    }
+    keys.forEach(function (k) {
+      if (k === 'money') docs(['receipt', 'payment', 'expense', 'acctransfer', 'income']);
+      if (k === 'invoices') docs(['invoice']);
+      if (k === 'labor') docs(['production'], 'أمر تشغيل عليه عمالة');
+      if (k === 'stock') (db.moves || []).forEach(function (m) {
+        take(m.date, 'حركة مخزون' + (m.itemName ? ' على ' + m.itemName : ''));
+      });
+    });
+    var rep = null; try { rep = emp.report ? emp.report() : null; } catch (e) { rep = null; }
+    if (rep && rep.at) { try { take(new Date(rep.at).toISOString().slice(0, 10), 'فحص حسابات اتسجل'); } catch (e) { } }
+    return best;
+  }
+
   var STATE_AR = { work: 'شغال', wait: 'مستني بيانات', idle: 'متوقف' };
   var PLACE_AR = { desk: 'على مكتبه', meet: 'في الاجتماع', brk: 'في البريك', wc: 'في الحمام' };
 
   return {
     ROSTER: ROSTER, PROBES: PROBES, STATE_AR: STATE_AR, PLACE_AR: PLACE_AR,
-    stateOf: stateOf, auditRuns: auditRuns
+    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction
   };
 })();
