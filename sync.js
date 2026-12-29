@@ -254,9 +254,18 @@
     }
 
     /* ---- السحب: صفوف السيرفر اللي rev بتاعها أكبر من آخر rev شفناه ---- */
+    /* دفتر فاضي = مفيش حاجة نحميها: بنسحب من الأول.
+       كان بيحصل إن rev قديم محفوظ على الجهاز يخلّي السحب يتخطى كل الصفوف،
+       فالجهاز يفضل أصفار للأبد وجهاز تاني جديد يشوف الشغل عادي. */
+    function bookEmpty(db) {
+      try {
+        /* الحسابات والمخازن الافتراضية موجودة على أي جهاز — مابنحسبهاش شغل */
+        return !((db.docs || []).length || (db.items || []).length || (db.partners || []).length || (db.moves || []).length);
+      } catch (e) { return true; }
+    }
     function pull(db, opts2) {
       if (!transport) return Promise.resolve({ ok: false, offline: true, applied: 0 });
-      var since = lastRev();
+      var since = bookEmpty(db) ? 0 : lastRev();
       return transport.pull(companyId, since).then(function (res) {
         if (!res || res.ok !== true) return { ok: false, offline: true, applied: 0 };
         var applied = applyRows(db, res.rows || [], opts2);
