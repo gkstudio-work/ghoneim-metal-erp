@@ -767,6 +767,8 @@ var GM_XLSX = (function () {
             try { flushSyncConflicts(); } catch (eC2) { }
             /* بعد أول مزامنة ناجحة: نسخة سحابية يومية لو لسه مفيش نسخة النهارده */
             try { cloudBackupDaily(); } catch (e0) { }
+            /* وأوامر جاية من بره: اللي بياناته كاملة بيتسجل لوحده */
+            try { inboxAuto(); } catch (eIA) { }
             return { pushed: r1.pushed || 0, applied: r2.applied || 0 };
           });
         });
@@ -3446,6 +3448,28 @@ var GM_XLSX = (function () {
       });
     });
   }
+  /* تنفيذ تلقائي: الأمر اللي بياناته كاملة بيتسجل لوحده من غير ما حد يدوس «سجّل».
+     اللي ناقص بيفضل مستني وبيظهر بسؤاله في الشاشة — مفيش تخمين ومفيش مستند ناقص. */
+  function inboxAuto() {
+    var c = inboxCtx(); if (c.error) return;
+    c.tr.get('inbox_commands?company_id=eq.' + encodeURIComponent(c.companyId) + '&status=eq.pending&order=created_at.asc&limit=20')
+      .then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length) return;
+        var made = 0;
+        rows.forEach(function (row) {
+          var d = GM_INBOX.describe(db, row.parsed || {});
+          if (!d.ok) return;
+          var r = GM_INBOX.apply(db, row.parsed || {}, { from: row.from_phone, at: row.created_at || row.raw_at, id: row.id, raw: row.raw_text });
+          if (!r || !r.ok) return;
+          made++;
+          c.tr.patch('inbox_commands?id=eq.' + encodeURIComponent(row.id), {
+            status: 'applied', document_id: r.reverseId || '', document_no: (r.made || []).slice(-1)[0] || '',
+            applied_at: new Date().toISOString(), question: null, error: null, rev: (Number(row.rev) || 0) + 1
+          });
+        });
+        if (made) { try { save(); } catch (e) { } render(); toast('اتسجل ' + made + ' حركة جاية من بره'); }
+      }, function () { });
+  }
   function inboxApply(row, c) {
     if (!row) return;
     if (String(row.company_id) !== String(c.companyId)) return toast('الحركة دي متسجلة على شركة تانية — مش هتتسجل في الدفتر المفتوح', true);
@@ -5330,7 +5354,7 @@ var GM_XLSX = (function () {
         (i === 0 ? roleBody(k) : '<div style="padding:12px 16px"><button class="btn sm" data-roleopen="' + k + '">اعرض شاشات الصلاحية دي</button></div>') +
         '</div>';
     }).join('');
-    return '<div class="page-head"><div><h1>الصلاحيات والأدوار</h1><p class="muted">كل دور: اسمه، واللي مسموح له بيه في كل شاشة. الأدوار واحدة لكل الشركات — وكل مستخدم بتحدد له دوره في كل شركة لوحدها.</p></div>' +
+    return '<div class="page-head"><div><h1>الصلاحيات والأدوار</h1><p class="muted">دي قوالب الصلاحيات — الأشخاص نفسهم في شاشة المستخدمون والدعوات.</p><p class="muted">كل دور: اسمه، واللي مسموح له بيه في كل شاشة. الأدوار واحدة لكل الشركات — وكل مستخدم بتحدد له دوره في كل شركة لوحدها.</p></div>' +
       '<div class="qa"><button class="btn primary" data-act="newRole">+ دور جديد</button></div></div>' +
       '<div class="card"><div class="card-h"><h3>المستويات</h3></div><div style="padding:6px 16px 14px"><p class="muted">مخفي = الشاشة مش موجودة له خالص. عرض = يشوف بس. إضافة وتعديل = يسجل ويعدّل من غير حذف ولا ترحيل. كامل = كل حاجة.</p></div></div>' +
       cards;

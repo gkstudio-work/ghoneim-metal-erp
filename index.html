@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='2ee68fe21e1a';window.GM_BUILD_FP='2ee68fe21e1a';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T13:26:37Z';</script>
+<script>window.GM_BUILD='6322544e1047';window.GM_BUILD_FP='6322544e1047';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T14:11:55Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -97,6 +97,20 @@ html.gm-dark .tm-bar,html.gm-dark .tm-page2,html.gm-dark .q6i{background:var(--c
 html.gm-dark .btn.primary,html.gm-dark .btn.primary:hover{background:var(--accent);color:#fff}
 html.gm-dark .btn.ghost{background:transparent;color:var(--fg)}
 html.gm-dark .tbl td{border-color:var(--border)}
+html.gm-dark .lvl-box{background:var(--card);border-color:var(--border)}
+html.gm-dark .lvl-row{color:var(--fg);border-bottom-color:var(--border)}
+html.gm-dark .lvl-row select{background:var(--bg);color:var(--fg);border-color:var(--border)}
+html.gm-dark .lvl-name{color:var(--muted)}
+html.gm-dark .lvl-grp>b{color:var(--muted)}
+html.gm-dark .sheet-foot{background:var(--card);border-color:var(--border)}
+html.gm-dark .tblwrap td:first-child,html.gm-dark .tblwrap th:first-child,html.gm-dark .tblwrap td.row-act{background:var(--card)}
+html.gm-dark .tot{background:var(--card);border-color:var(--border)}
+html.gm-dark .strow select,html.gm-dark .strow input{background:var(--bg);color:var(--fg);border-color:var(--border)}
+html.gm-dark .cell.item input.liq{background:var(--bg);color:var(--fg);border-color:var(--border)}
+html.gm-dark .p-box>b{color:var(--fg)}
+html.gm-dark .login-card{background:var(--card);border-color:var(--border)}
+html.gm-dark .kv-k,html.gm-dark .kv-v{color:var(--fg)}
+html.gm-dark select,html.gm-dark input,html.gm-dark textarea{color-scheme:dark}
 html.gm-dark .co-row{border-color:var(--border);color:var(--fg)}
 html.gm-dark .co-row.on{background:hsl(213 30% 22%)}
 html.gm-dark .co-sw-tx b,html.gm-dark .co-sw-go{color:var(--fg)}
@@ -11450,6 +11464,8 @@ var GM_XLSX = (function () {
             try { flushSyncConflicts(); } catch (eC2) { }
             /* بعد أول مزامنة ناجحة: نسخة سحابية يومية لو لسه مفيش نسخة النهارده */
             try { cloudBackupDaily(); } catch (e0) { }
+            /* وأوامر جاية من بره: اللي بياناته كاملة بيتسجل لوحده */
+            try { inboxAuto(); } catch (eIA) { }
             return { pushed: r1.pushed || 0, applied: r2.applied || 0 };
           });
         });
@@ -14129,6 +14145,28 @@ var GM_XLSX = (function () {
       });
     });
   }
+  /* تنفيذ تلقائي: الأمر اللي بياناته كاملة بيتسجل لوحده من غير ما حد يدوس «سجّل».
+     اللي ناقص بيفضل مستني وبيظهر بسؤاله في الشاشة — مفيش تخمين ومفيش مستند ناقص. */
+  function inboxAuto() {
+    var c = inboxCtx(); if (c.error) return;
+    c.tr.get('inbox_commands?company_id=eq.' + encodeURIComponent(c.companyId) + '&status=eq.pending&order=created_at.asc&limit=20')
+      .then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length) return;
+        var made = 0;
+        rows.forEach(function (row) {
+          var d = GM_INBOX.describe(db, row.parsed || {});
+          if (!d.ok) return;
+          var r = GM_INBOX.apply(db, row.parsed || {}, { from: row.from_phone, at: row.created_at || row.raw_at, id: row.id, raw: row.raw_text });
+          if (!r || !r.ok) return;
+          made++;
+          c.tr.patch('inbox_commands?id=eq.' + encodeURIComponent(row.id), {
+            status: 'applied', document_id: r.reverseId || '', document_no: (r.made || []).slice(-1)[0] || '',
+            applied_at: new Date().toISOString(), question: null, error: null, rev: (Number(row.rev) || 0) + 1
+          });
+        });
+        if (made) { try { save(); } catch (e) { } render(); toast('اتسجل ' + made + ' حركة جاية من بره'); }
+      }, function () { });
+  }
   function inboxApply(row, c) {
     if (!row) return;
     if (String(row.company_id) !== String(c.companyId)) return toast('الحركة دي متسجلة على شركة تانية — مش هتتسجل في الدفتر المفتوح', true);
@@ -16013,7 +16051,7 @@ var GM_XLSX = (function () {
         (i === 0 ? roleBody(k) : '<div style="padding:12px 16px"><button class="btn sm" data-roleopen="' + k + '">اعرض شاشات الصلاحية دي</button></div>') +
         '</div>';
     }).join('');
-    return '<div class="page-head"><div><h1>الصلاحيات والأدوار</h1><p class="muted">كل دور: اسمه، واللي مسموح له بيه في كل شاشة. الأدوار واحدة لكل الشركات — وكل مستخدم بتحدد له دوره في كل شركة لوحدها.</p></div>' +
+    return '<div class="page-head"><div><h1>الصلاحيات والأدوار</h1><p class="muted">دي قوالب الصلاحيات — الأشخاص نفسهم في شاشة المستخدمون والدعوات.</p><p class="muted">كل دور: اسمه، واللي مسموح له بيه في كل شاشة. الأدوار واحدة لكل الشركات — وكل مستخدم بتحدد له دوره في كل شركة لوحدها.</p></div>' +
       '<div class="qa"><button class="btn primary" data-act="newRole">+ دور جديد</button></div></div>' +
       '<div class="card"><div class="card-h"><h3>المستويات</h3></div><div style="padding:6px 16px 14px"><p class="muted">مخفي = الشاشة مش موجودة له خالص. عرض = يشوف بس. إضافة وتعديل = يسجل ويعدّل من غير حذف ولا ترحيل. كامل = كل حاجة.</p></div></div>' +
       cards;
