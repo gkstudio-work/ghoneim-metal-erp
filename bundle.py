@@ -55,6 +55,10 @@ new = re.sub(r"window\.GM_BUILD='[^']*'",
              % (_build, _fp, _gitref, _stamp_at), new, count=1)
 open('index.html', 'w', encoding='utf-8').write(new)
 
+# ملف النسخة: الصفحة بتقراه بـcache-busting وتعرف منه إن فيه نسخة جديدة
+import json as _json
+open('version.json', 'w', encoding='utf-8').write(_json.dumps({'fp': _fp, 'built': _stamp_at}, ensure_ascii=False) + '\n')
+
 missing = [f for f in MODULES if src[f].rstrip('\n') not in new]
 assert not missing, 'module missing from the bundle: %s' % missing
 print('bundled ok, %d bytes, %d modules: %s' % (len(new.encode('utf-8')), len(MODULES), ', '.join(MODULES)))
