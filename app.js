@@ -2749,6 +2749,32 @@ var GM_XLSX = (function () {
   };
 
   /* الرئيسية: ٦ أزرار كبيرة للحاجات اليومية، والباقي جوّه «كل الشاشات» */
+  /* شريط تبديل الشركات: ظاهر في لوحة التحكم على طول، وبيشتغل مهما كان عدد الشركات.
+     القايمة بتتفتح في مودال فيه بحث، والشركة المفتوحة معلّمة. */
+  function coSwitchBar() {
+    var list = myCompanies() || [];
+    var cur = coName(coActive()) || (db.meta && db.meta.company) || 'الشركة';
+    return '<button type="button" class="co-switch" data-act="coSwitch">' +
+      '<span class="co-sw-ic">🏢</span>' +
+      '<span class="co-sw-tx"><b>' + esc(cur) + '</b><i>' + GM.fmt(list.length) + ' شركة — دوس تبدّل</i></span>' +
+      '<span class="co-sw-go">تبديل ›</span></button>';
+  }
+  function coSwitchModal() {
+    var list = myCompanies() || [], cur = coActive();
+    if (!list.length) return toast('مفيش شركات على الجهاز', true);
+    var rows = function (q) {
+      var f = list.filter(function (c) { return !q || String(c.name || '').indexOf(q) >= 0; });
+      if (!f.length) return '<p class="empty">مفيش شركة بالاسم ده</p>';
+      return '<div class="co-list">' + f.map(function (c) {
+        return '<button type="button" class="co-row' + (c.id === cur ? ' on' : '') + '" data-act="coPick" data-co="' + esc(c.id) + '">' +
+          '<span>' + esc(c.name || c.id) + '</span>' + (c.id === cur ? '<i class="pill ok">مفتوحة</i>' : '<i class="muted">افتح ›</i>') + '</button>';
+      }).join('') + '</div>';
+    };
+    var m = openModal('تبديل الشركة', '<label class="fld"><span>دوّر على شركة</span><input id="coSearch" placeholder="اكتب اسم الشركة" autocomplete="off"></label><div id="coListBox">' + rows('') + '</div>',
+      '<button class="btn" data-close>تمام</button>');
+    var inp = m && m.querySelector('#coSearch'), box = m && m.querySelector('#coListBox');
+    if (inp && box) inp.addEventListener('input', function () { box.innerHTML = rows(String(inp.value || '').trim()); });
+  }
   function quick6() {
     var list = [
       ['#/sales/new', 'بيع', '🧾', permCan('add', 'sale')],
@@ -2780,7 +2806,8 @@ var GM_XLSX = (function () {
       (permCan('add', 'sale') ? '<button class="btn primary" data-go="#/sales/new">+ طلب بيع</button>' : '') +
       (permCan('add', 'purchase') ? '<button class="btn" data-go="#/purchases/new">+ أمر شراء</button>' : '') +
       (hidePrices() ? '' : '<button class="btn" data-act="receipt">+ تحصيل</button><button class="btn" data-act="payment">+ دفع</button>') +
-      (hidePrices() ? '<button class="btn primary" data-act="empExport">تنزيل شغلي للمحاسب</button>' : '') + '</div></div>' + quick6() +
+      (hidePrices() ? '<button class="btn primary" data-act="empExport">تنزيل شغلي للمحاسب</button>' : '') + '</div></div>' +
+      coSwitchBar() + quick6() +
       '<div class="kpis">' + cards.map(function (c) {
         return '<div class="kpi click ' + c[2] + '" data-go="' + c[3] + '" title="' + c[0] + '"><span>' + c[0] + '</span><b>' + (hidePrices() ? '•••' : GM.fmt(c[1])) + '</b><i>ج.م ›</i>' +
           (c[4] && !hidePrices() ? '<div style="margin-top:6px"><button class="btn sm ghost" style="padding:3px 8px;font-size:11px" data-trace="' + c[4] + '">منين؟</button></div>' : '') + '</div>';
@@ -6188,8 +6215,9 @@ var GM_XLSX = (function () {
   }
   function motionPolish(root) {
     if (!root || motionOff()) return;
-    var ks = root.querySelectorAll('.kpi b');
-    for (var i = 0; i < ks.length && i < 12; i++) countUp(ks[i]);
+    /* أرقام الفلوس مابتتعدّش من صفر: أي لحظة بيبان فيها رقم ناقص على شاشة فلوس = رقم غلط،
+       وأي حد بيبص أو بيصوّر في اللحظة دي بيشوفه. الرقم النهائي بيظهر على طول. */
+    void countUp;
   }
   /* rel11: «الخطوة اللي بعدها» و«ناقص كذا» — من بيانات الكتاب الحقيقية بس، وبيحترم الصلاحيات */
   function gdPartners(kind) { return (db.partners || []).filter(function (p) { return p.kind === kind; }); }
@@ -6990,6 +7018,13 @@ var GM_XLSX = (function () {
     }
     if (a === 'teamPerson') {
       try { TEAM.panel(t.getAttribute('data-emp') || ''); } catch (eTP) { }
+      return;
+    }
+    if (a === 'coSwitch') { coSwitchModal(); return; }
+    if (a === 'coPick') {
+      var cid2 = t.getAttribute('data-co') || '';
+      closeModal();
+      setTimeout(function () { switchCompany(cid2); }, 60);
       return;
     }
     if (a === 'goCloudCard') {
