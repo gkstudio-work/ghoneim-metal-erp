@@ -901,6 +901,174 @@ var GM_XLSX = (function () {
     SYNC_STATE.started = true;
     try { syncStart(); } catch (e) { }
   }
+  /* ---------- الحساب: اسم مستخدم + باسورد — هوية الشخص مش الجهاز ----------
+     الهوية عند Supabase Auth (الباسورد بيتخزن مشفّر هناك، إحنا مابنشوفهوش ولا بنخزنه).
+     الاسم بيتحول لإيميل داخلي ثابت، فأي متصفح بيدخل بنفس الاسم والباسورد بياخد نفس الهوية. */
+  var ACC_DOMAIN = '@gmail.com';
+  var ACC_WEAK = ['12345678', '123456789', 'password', 'passw0rd', 'qwerty123', 'admin123', '11111111',
+    '12341234', 'abcd1234', 'gmail123', 'instinct', 'welcome1', 'iloveyou', '00000000'];
+  function accEmail(u) {
+    var n = String(u || '').trim().toLowerCase();
+    n = n.replace(/[^a-z0-9._-]/g, '');
+    return n ? (n + ACC_DOMAIN) : '';
+  }
+  function accCheckName(u) {
+    var n = String(u || '').trim();
+    if (n.length < 3) return 'اسم المستخدم لازم ٣ حروف على الأقل';
+    if (!/^[A-Za-z0-9._-]+$/.test(n)) return 'اسم المستخدم بحروف إنجليزي وأرقام بس (من غير مسافات)';
+    return '';
+  }
+  /* قوة الباسورد: ٨ حروف، حروف + أرقام، ومفيش سنوات ولا كلمات شائعة */
+  function accCheckPass(pw) {
+    pw = String(pw || '');
+    if (/^\d+$/.test(pw)) return 'الباسورد ده ضعيف — لازم حروف وأرقام، ٨ حروف على الأقل';
+    if (pw.length < 8) return 'الباسورد لازم ٨ حروف على الأقل';
+    if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'الباسورد لازم فيه حروف وأرقام';
+    if (/^(19|20)\d{2}$/.test(pw)) return 'مينفعش الباسورد يكون سنة ميلاد — اختار حاجة تانية';
+    if (ACC_WEAK.indexOf(pw.toLowerCase()) >= 0) return 'الباسورد ده شائع — اختار واحد تاني';
+    return '';
+  }
+  function accAuthCall(path, body) {
+    return fetch(SYNC_CFG.url.replace(/\/+$/, '') + '/auth/v1/' + path, {
+      method: 'POST',
+      headers: { apikey: SYNC_CFG.key, Authorization: 'Bearer ' + SYNC_CFG.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var j = {}; try { j = JSON.parse(t) || {}; } catch (e) { j = {}; }
+        if (!r.ok) {
+          var e = new Error(j.msg || j.message || j.error_description || ('خطأ ' + r.status));
+          e.status = r.status; throw e;
+        }
+        return j;
+      });
+    });
+  }
+  function accSave(r, username) {
+    var out = { token: r.access_token, userId: (r.user || {}).id || r.user_id || '', refresh: r.refresh_token || '', username: username || '' };
+    try { localStorage.setItem('gm_sync_auth', JSON.stringify(out)); localStorage.setItem('gm_sync_on', '1'); } catch (e) { }
+    return out;
+  }
+  /* ---------- شاشة الحساب: أول حاجة الكابتن يشوفها ---------- */
+  function accHas() { try { var a = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); return !!(a && a.username && a.token); } catch (e) { return false; } }
+  function accGate() { return !accHas(); }
+  function accErr(msg) { var e = $('#accErr'); if (e) { e.textContent = msg || ''; e.style.display = msg ? 'block' : 'none'; } }
+  function accBusy(on) { var b = $('#accGo'); if (b) { b.disabled = !!on; b.textContent = on ? 'لحظة…' : (accMode === 'new' ? 'اعمل حسابي' : 'دخول'); } }
+  var accMode = 'new';
+  function accShow() {
+    if (!accGate()) return;
+    var box = document.createElement('div');
+    box.id = 'accGate';
+    box.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bg);color:var(--fg);overflow:auto;padding:22px 16px;display:flex;align-items:center;justify-content:center';
+    box.innerHTML = '<div style="width:100%;max-width:380px">' +
+      '<div style="text-align:center;margin-bottom:14px"><div style="font-size:20px;font-weight:800">GHONEIM METAL</div>' +
+      '<div class="muted" style="font-size:12.5px;margin-top:4px">حسابك هو هو في أي متصفح وأي جهاز</div></div>' +
+      '<div class="card" style="padding:16px">' +
+      '<div id="accTabs" class="qa wrap" style="margin-bottom:12px">' +
+      '<button class="btn sm primary" data-accmode="new">اعمل حسابك</button>' +
+      '<button class="btn sm ghost" data-accmode="in">عندي حساب</button></div>' +
+      '<label class="fld"><span>اسم المستخدم</span><input id="accUser" dir="ltr" autocomplete="username" value="' + esc(accDefaultUser()) + '"></label>' +
+      '<label class="fld"><span>الباسورد</span><input id="accPass" type="password" dir="ltr" autocomplete="new-password"></label>' +
+      '<label class="fld" id="accPass2Wrap"><span>الباسورد تاني</span><input id="accPass2" type="password" dir="ltr" autocomplete="new-password"></label>' +
+      '<div id="accErr" style="display:none;background:var(--note-bg);border:1px solid var(--note-bd);color:var(--note-fg);border-radius:10px;padding:9px 11px;font-size:12.5px;line-height:1.7;margin:6px 0"></div>' +
+      '<button class="btn primary" id="accGo" style="width:100%;margin-top:6px">اعمل حسابي</button>' +
+      '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:10px 0 0">٨ حروف على الأقل، فيها حروف وأرقام. الباسورد بيتخزن مشفّر — إحنا مابنشوفهوش.</p>' +
+      '</div></div>';
+    document.body.appendChild(box);
+    Array.prototype.forEach.call(box.querySelectorAll('[data-accmode]'), function (b) {
+      b.onclick = function () {
+        accMode = b.dataset.accmode;
+        Array.prototype.forEach.call(box.querySelectorAll('[data-accmode]'), function (x) { x.className = 'btn sm ' + (x.dataset.accmode === accMode ? 'primary' : 'ghost'); });
+        var w = $('#accPass2Wrap'); if (w) w.style.display = accMode === 'new' ? '' : 'none';
+        accErr(''); accBusy(false);
+      };
+    });
+    $('#accGo').onclick = accGo;
+    $('#accPass').onkeydown = function (e) { if (e.key === 'Enter') accGo(); };
+    if (accMode === 'new') { var w2 = $('#accPass2Wrap'); if (w2) w2.style.display = ''; }
+  }
+  function accDefaultUser() { try { var a = JSON.parse(localStorage.getItem('gm_acc_name') || '""'); return a || 'moghoneim'; } catch (e) { return 'moghoneim'; } }
+  function accGo() {
+    var u = ($('#accUser') || {}).value || '', pw = ($('#accPass') || {}).value || '', pw2 = ($('#accPass2') || {}).value || '';
+    var bad = accCheckName(u) || accCheckPass(pw);
+    if (bad) return accErr(bad);
+    if (accMode === 'new' && pw !== pw2) return accErr('الباسوردين مش زي بعض');
+    var lk = accLock();
+    if (lk.until > Date.now()) return accErr('محاولات كتير غلط — جرّب بعد ' + Math.ceil((lk.until - Date.now()) / 60000) + ' دقيقة');
+    accBusy(true); accErr('');
+    var run = (accMode === 'new' ? accSignUp(u, pw) : accSignIn(u, pw));
+    run.then(function (au) {
+      try { localStorage.setItem('gm_acc_name', JSON.stringify(u)); } catch (e) { }
+      return accLinkCompany(au).then(function () {
+        accBusy(false);
+        var g = $('#accGate'); if (g) g.remove();
+        try { SYNC_STATE.started = true; syncStart(); } catch (e) { }
+        render();
+        toast('أهلاً ' + u);
+      });
+    }).catch(function (e) {
+      accBusy(false);
+      var m = String((e && e.message) || e);
+      if (/invalid login|invalid_grant|400/i.test(m)) { accFail(); m = 'الاسم أو الباسورد مش صح'; }
+      else if (/already registered|already exists|422/i.test(m)) m = 'الاسم ده مستخدم قبل كده — دوس «عندي حساب»';
+      else if (/rate limit|429|too many/i.test(m)) m = 'محاولات كتير في وقت قصير — استنى دقيقة وجرّب';
+      accErr(m);
+    });
+  }
+  function accLock() { try { return JSON.parse(localStorage.getItem('gm_acc_lock') || '{"n":0,"until":0}'); } catch (e) { return { n: 0, until: 0 }; } }
+  function accFail() {
+    var l = accLock(); l.n = (Number(l.n) || 0) + 1;
+    if (l.n >= 5) { l.until = Date.now() + 5 * 60000; l.n = 0; }
+    try { localStorage.setItem('gm_acc_lock', JSON.stringify(l)); } catch (e) { }
+  }
+  function accSignUp(username, password) {
+    var bad = accCheckName(username) || accCheckPass(password);
+    if (bad) return Promise.reject(new Error(bad));
+    return accAuthCall('signup', { email: accEmail(username), password: password }).then(function (r) {
+      if (!r.access_token) return Promise.reject(new Error('الحساب اتعمل بس محتاج تأكيد — قوللي وأنا أظبطه'));
+      return accSave(r, username);
+    });
+  }
+  function accSignIn(username, password) {
+    return accAuthCall('token?grant_type=password', { email: accEmail(username), password: password }).then(function (r) {
+      return accSave(r, username);
+    });
+  }
+  /* بعد أي دخول: نشوف الشركة اللي الحساب عضو فيها، ونربطها بالشركة المحلية المفتوحة */
+  function accLinkCompany(au) {
+    if (!au || !au.token) return Promise.resolve('');
+    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+    /* الأولوية للحجز بالاسم: الحساب المالك بياخد شركته المحجوزة قبل أي عضوية تانية */
+    var uname0 = String(au.username || '');
+    var claim0 = uname0 ? fetch(SYNC_CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/claim_by_username', {
+      method: 'POST',
+      headers: { apikey: SYNC_CFG.key, Authorization: 'Bearer ' + au.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_username: uname0 })
+    }).then(function (r) { return r.text(); }).then(function (t) { try { return JSON.parse(t) || ''; } catch (e) { return ''; } }) : Promise.resolve('');
+    return claim0.then(function (c0) {
+      if (c0) return c0;
+      return tr.get('company_members?select=company_id&user_id=eq.' + encodeURIComponent(au.userId || '')).then(function (rows) {
+      if (Array.isArray(rows) && rows.length) return rows[0].company_id;
+      /* مفيش عضوية: نجرب الربط برقم المالك لو معروف على الجهاز */
+      var ph = '';
+      try { var ou = usersEnsure().filter(function (u) { return u.owner && u.phone; })[0]; ph = ou ? String(ou.phone) : ''; } catch (e) { }
+      if (!ph) return '';
+      var uname = String(au.username || '');
+      return fetch(SYNC_CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/claim_by_username', {
+        method: 'POST',
+        headers: { apikey: SYNC_CFG.key, Authorization: 'Bearer ' + au.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_username: uname })
+      }).then(function (r) { return r.text(); }).then(function (t) { try { return JSON.parse(t) || ''; } catch (e) { return ''; } });
+      });
+    }).then(function (cid) {
+      if (!cid) return '';
+      var map = {}; try { map = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); } catch (e) { }
+      map[coActive()] = cid;
+      try { localStorage.setItem('gm_sync_co_map', JSON.stringify(map)); } catch (e) { }
+      try { SYNC_STATE.companyId = cid; } catch (e) { }
+      return cid;
+    });
+  }
   function cloudCoId() {
     if (SYNC_STATE.companyId) return SYNC_STATE.companyId;
     try { var m = JSON.parse(localStorage.getItem('gm_sync_co_map') || '{}'); return m[coActive()] || ''; } catch (e) { return ''; }
@@ -8837,7 +9005,9 @@ var GM_XLSX = (function () {
   if (dataGate(BOOT_DATA_V)) return;   /* الدفتر أحدث من البرنامج: مفيش فتح، رسالة وزرار تنزيل */
   render();
   CLOUD.boot();
-  try { autoSyncBoot(); } catch (eAS) { }
+  /* مفيش حساب = مفيش مزامنة ومفيش شركة جديدة — الشاشة الأول */
+  if (!accGate()) { try { autoSyncBoot(); } catch (eAS) { } }
+  try { accShow(); } catch (eAcc) { }
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('gmseed=1') >= 0 && location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }
