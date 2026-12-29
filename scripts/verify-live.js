@@ -3,7 +3,7 @@
    الافتراضي: الموقع الحيّ. بيطبع MATCH أو DIFF + البصمتين. */
 var fs = require('fs'), path = require('path'), crypto = require('crypto'), cp = require('child_process');
 var URL_ = process.argv[2] || 'https://gkstudio-work.github.io/ghoneim-metal-erp/';
-var ROOT = __dirname;
+var ROOT = path.join(__dirname, '..');
 var MODULES = ['logic.js', 'fastpartner.js', 'sync.js', 'inbox.js', 'cheques.js', 'roles.js', 'aging.js', 'stocktake.js',
   'quotes.js', 'backup.js', 'cloudbackup.js', 'audit.js', 'alerts.js', 'perm.js', 'users.js', 'rolefix.js',
   'team.js', 'team-3d.js', 'team-screen.js', 'plastics.js', 'plastics-screen.js', 'app.js'];
