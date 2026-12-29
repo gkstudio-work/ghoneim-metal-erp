@@ -1720,7 +1720,7 @@ var GM_XLSX = (function () {
     else if (SYNC_STATE.last) line = 'آخر محاولة فيها مشكلة: ' + esc(SYNC_STATE.last);
     else if (pend) line = 'مستني يترفع: ' + pend + ' تعديل.';
     else line = SYNC_STATE.ready ? 'كل التعديلات اترفعت.' : 'جاري التشغيل…';
-    return '<div class="card"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3>' +
+    return '<div class="card" id="syncCard"><div class="card-h"><h3>النسخة الاحتياطية السحابية</h3>' +
       (isPrimaryDevice() ? '<span class="pill ok">الجهاز الأساسي</span>' : '') + '</div>' +
       /* رسالة واحدة واضحة: النسخ والاسترجاع شغالين، المزامنة بين جهازين لسه تحت التجهيز */
       '<p style="background:var(--hint-bg);color:#123;border:1px solid var(--hint-bd);border-radius:8px;padding:9px 12px;line-height:1.8;' +
@@ -2629,15 +2629,25 @@ var GM_XLSX = (function () {
   }
   function cloudDownBar() {
     if (!cloudIsDown()) return '';
+    /* آخر نسخة بتتحسب من مسار النسخ السحابي الشغال دلوقتي (gm_cloud_backup_last) وبس،
+       وللشركة المفتوحة نفسها — مش من أي أثر سابه مسار قديم اتشال. */
     var last = null;
     try { last = cloudbkLast(); } catch (e) { last = null; }
+    try {
+      var curCo = SYNC_STATE.companyId || mappedCoId(coActive());
+      if (last && last.code && curCo && last.code !== curCo) last = null;
+    } catch (e2) { }
     var when = last
-      ? ('آخر نسخة سحابية ناجحة كانت <b dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</b> — أي شغل بعد التاريخ ده على الجهاز بس.')
-      : 'ومفيش أي نسخة سحابية اتعملت قبل كده.';
+      ? ('آخر نسخة سحابية ناجحة للشركة دي كانت <b dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</b> — أي شغل بعد التاريخ ده على الجهاز بس.')
+      : 'ومفيش أي نسخة سحابية للشركة دي اتعملت قبل كده.';
+    /* على شاشة الإعدادات نفسها: مفيش معنى نبعتله لنفس الشاشة. بنوّديه على الكارت وننوّره. */
+    var here = (location.hash === '#/settings');
+    var action = here
+      ? '<button class="btn sm" data-act="goCloudCard" style="margin-top:6px">وريني كارت النسخة السحابية</button>'
+      : '<a href="#/settings" data-go="#/settings" style="color:inherit;text-decoration:underline;font-weight:700">افتح الإعدادات</a>';
     return '<div class="warnbar" id="cloudDownBar" style="margin:0 0 12px;background:#fff1f1;border:1px solid #e6b3b3;color:#8a1c1c;line-height:1.9">' +
       '<b>السحابة مش شغالة دلوقتي.</b> شغلك محفوظ على الجهاز ده ومش هيضيع، بس مفيش نسخة بتطلع بره، ومفيش مزامنة بين الأجهزة. ' +
-      when + ' ' +
-      '<a href="#/settings" data-go="#/settings" style="color:inherit;text-decoration:underline;font-weight:700">افتح الإعدادات</a></div>';
+      when + ' ' + action + '</div>';
   }
   R.alerts = function () {
     var all = alertsList();
@@ -3639,7 +3649,12 @@ var GM_XLSX = (function () {
     /* الإعدادات فيها كود الاسترجاع والدعوات والمسح والمزامنة — كلها مفتاح الشركة، فالشاشة للمالك بس */
     if (!isOwner()) return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
       '<div class="card"><p class="empty">الإعدادات والنسخة الاحتياطية والاسترجاع وكود الدعوة للمالك بس. لو محتاج حاجة منها، كلّم الكابتن.</p></div>';
+    /* السحابة واقفة ومفيش أي نسخة: الكارت اللي بيحمي الدفتر بيبقى أول حاجة في الشاشة، مش تحت الطوية */
+    var scCard = syncCard();
+    var cloudFirst = false;
+    try { cloudFirst = cloudIsDown() && !cloudbkLast(); } catch (eCF) { cloudFirst = false; }
     return '<div class="page-head"><div><h1>الإعدادات</h1></div></div>' +
+      (cloudFirst ? scCard : '') +
       '<div class="card"><div class="card-h"><h3>البيانات</h3></div>' +
       '<p class="muted">البيانات محفوظة على هذا الجهاز في هذا المتصفح، وكل شركة ليها نسخة لوحدها. اعمل نسخة احتياطية بانتظام.</p>' +
       '<div class="kv"><span>الشركة المفتوحة</span><b>' + esc(coName(coActive()) || '—') + '</b></div>' +
@@ -3658,7 +3673,7 @@ var GM_XLSX = (function () {
       NPBK.card() +
       payCard() +
       taxCard() +
-      syncCard() +
+      (cloudFirst ? '' : scCard) +
       cloudBackupCard() +
       teamCard() +
       /* الكارت القديم (قاعدة البيانات الأونلاين) مخفي: بقى ملخبط جنب الكارت الجديد، وطريقة قديمة اتستبدلت.
@@ -6970,6 +6985,15 @@ var GM_XLSX = (function () {
       toast('بنشغّل المزامنة…'); syncStart();
       setTimeout(function () { if (location.hash === '#/settings') render(); }, 3000);
       render(); return;
+    }
+    if (a === 'goCloudCard') {
+      var scEl = document.getElementById('syncCard');
+      if (!scEl) return toast('كارت النسخة السحابية مش في الشاشة دي — افتح الإعدادات', true);
+      try { scEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (eS) { try { scEl.scrollIntoView(); } catch (eS2) { } }
+      scEl.style.transition = 'box-shadow .25s';
+      scEl.style.boxShadow = '0 0 0 3px #142943';
+      setTimeout(function () { try { scEl.style.boxShadow = ''; } catch (eB) { } }, 2400);
+      return;
     }
     if (a === 'syncNow') {
       if (!isOwner()) return toast('المزامنة للمالك بس', true);
