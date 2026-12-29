@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='9033f750dec4';window.GM_BUILD_FP='9033f750dec4';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T00:55:45Z';</script>
+<script>window.GM_BUILD='faa14f8587b3';window.GM_BUILD_FP='faa14f8587b3';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T01:02:19Z';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#142943">
@@ -587,8 +587,11 @@ html.gm-vt #view>.page-head,html.gm-vt #view>.kpis,html.gm-vt #view>.kpis.small,
 .tm-stage{position:relative;flex:1;min-height:0;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:#dfe7f1}
 .tm-stage .tm3{position:absolute;inset:0;aspect-ratio:auto;height:100%;width:100%;border-radius:0}
 .tm-stage canvas{display:block;width:100%;height:100%;touch-action:none}
-.tm-status{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#b4232a;background:#fdeaea;border:1px solid #f3c9c9;border-radius:9px;padding:3px 8px}
-.tm-status i{width:7px;height:7px;border-radius:50%;background:#d33}
+.tm-status{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#5b6b7b;background:#eef2f6;border:1px solid #dbe3ea;border-radius:9px;padding:3px 8px}
+.tm-status i{width:7px;height:7px;border-radius:50%;background:#94a3b1}
+/* الأحمر للحظة الخطأ بس — التحميل العادي مايخضّش */
+.tm-status.err{color:#b4232a;background:#fdeaea;border-color:#f3c9c9}
+.tm-status.err i{background:#d33}
 .tm-status b{font-weight:600}
 .tm3f{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;border-radius:12px;background:#eef2f6}
 .tm-ctrl{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -9162,7 +9165,7 @@ var GM_TEAM_SCREEN = (function () {
         if (!m) return;   /* فشل تحميل ملف من غير رسالة مش خطأ يستاهل يخض المستخدم */
         errCount++; errMsg = m.slice(0, 60);
         var el = document.getElementById('tmStatus');
-        if (el) { el.hidden = false; el.style.display = ''; el.querySelector('b').textContent = errMsg; }
+        if (el) { el.hidden = false; el.style.display = ''; el.classList.add('err'); el.querySelector('b').textContent = errMsg; }
       });
     } catch (e) { }
 
@@ -9274,9 +9277,16 @@ var GM_TEAM_SCREEN = (function () {
       };
       engine.setZone(zone);
       var stEl = document.getElementById('tmStatus');
-      var showStatus = function (t) { var e2 = document.getElementById('tmStatus'); if (e2) { e2.hidden = false; e2.style.display = ''; e2.querySelector('b').textContent = t; } };
-      var hideStatus = function () { var e2 = document.getElementById('tmStatus'); if (e2 && !errCount) { e2.hidden = true; e2.style.display = 'none'; } };
-      if (stEl && errCount) showStatus(errMsg);
+      var showStatus = function (t, isErr) {
+        var e2 = document.getElementById('tmStatus');
+        if (!e2) return;
+        e2.hidden = false; e2.style.display = '';
+        if (isErr) e2.classList.add('err'); else e2.classList.remove('err');
+        e2.querySelector('b').textContent = t;
+      };
+      /* الجاهزية هي الحكم: أول ما المشهد يبقى جاهز، الشريط بيتشال مهما كان حصل خطأ قبله */
+      var hideStatus = function () { var e2 = document.getElementById('tmStatus'); if (e2) { e2.hidden = true; e2.style.display = 'none'; e2.classList.remove('err'); } };
+      if (stEl && errCount) showStatus(errMsg, true);
       /* الجاهزية: رسالة ready من الإطار، وكمان فحص مباشر على data-ready كخطة بديلة */
       window.addEventListener('message', function (ev) {
         if (!ev || !ev.data || ev.data.type !== 'ready') return;
@@ -9290,7 +9300,7 @@ var GM_TEAM_SCREEN = (function () {
         /* الجاهزية الحقيقية: data-ready من المشهد نفسه، مش مجرد تحميل الإطار */
         try { ok = !!(host.contentDocument && host.contentDocument.documentElement.getAttribute('data-ready') === '1'); } catch (x) { }
         if (ok) { readyFlag = true; clearInterval(readyT); readyT = null; hideStatus(); }
-        else if (!errCount) showStatus('المشهد بيحمّل');
+        else if (!errCount) showStatus('بنجهّز المكتب…');
       }, 400);
       setTimeout(function () { if (readyT) { clearInterval(readyT); readyT = null; } }, 120000);
       var ctrl = document.querySelector('.tm-ctrl');

@@ -36,7 +36,7 @@ var GM_TEAM_SCREEN = (function () {
         if (!m) return;   /* فشل تحميل ملف من غير رسالة مش خطأ يستاهل يخض المستخدم */
         errCount++; errMsg = m.slice(0, 60);
         var el = document.getElementById('tmStatus');
-        if (el) { el.hidden = false; el.style.display = ''; el.querySelector('b').textContent = errMsg; }
+        if (el) { el.hidden = false; el.style.display = ''; el.classList.add('err'); el.querySelector('b').textContent = errMsg; }
       });
     } catch (e) { }
 
@@ -148,9 +148,16 @@ var GM_TEAM_SCREEN = (function () {
       };
       engine.setZone(zone);
       var stEl = document.getElementById('tmStatus');
-      var showStatus = function (t) { var e2 = document.getElementById('tmStatus'); if (e2) { e2.hidden = false; e2.style.display = ''; e2.querySelector('b').textContent = t; } };
-      var hideStatus = function () { var e2 = document.getElementById('tmStatus'); if (e2 && !errCount) { e2.hidden = true; e2.style.display = 'none'; } };
-      if (stEl && errCount) showStatus(errMsg);
+      var showStatus = function (t, isErr) {
+        var e2 = document.getElementById('tmStatus');
+        if (!e2) return;
+        e2.hidden = false; e2.style.display = '';
+        if (isErr) e2.classList.add('err'); else e2.classList.remove('err');
+        e2.querySelector('b').textContent = t;
+      };
+      /* الجاهزية هي الحكم: أول ما المشهد يبقى جاهز، الشريط بيتشال مهما كان حصل خطأ قبله */
+      var hideStatus = function () { var e2 = document.getElementById('tmStatus'); if (e2) { e2.hidden = true; e2.style.display = 'none'; e2.classList.remove('err'); } };
+      if (stEl && errCount) showStatus(errMsg, true);
       /* الجاهزية: رسالة ready من الإطار، وكمان فحص مباشر على data-ready كخطة بديلة */
       window.addEventListener('message', function (ev) {
         if (!ev || !ev.data || ev.data.type !== 'ready') return;
@@ -164,7 +171,7 @@ var GM_TEAM_SCREEN = (function () {
         /* الجاهزية الحقيقية: data-ready من المشهد نفسه، مش مجرد تحميل الإطار */
         try { ok = !!(host.contentDocument && host.contentDocument.documentElement.getAttribute('data-ready') === '1'); } catch (x) { }
         if (ok) { readyFlag = true; clearInterval(readyT); readyT = null; hideStatus(); }
-        else if (!errCount) showStatus('المشهد بيحمّل');
+        else if (!errCount) showStatus('بنجهّز المكتب…');
       }, 400);
       setTimeout(function () { if (readyT) { clearInterval(readyT); readyT = null; } }, 120000);
       var ctrl = document.querySelector('.tm-ctrl');
