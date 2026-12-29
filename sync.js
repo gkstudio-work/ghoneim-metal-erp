@@ -115,6 +115,20 @@
       write(Q, list);
       return list;
     }
+    /* رفع الكتاب كله مرة واحدة: بيحوّل كل صف في الدفتر لمدخل طابور.
+       ليه؟ لأن السحب الأول بيكتب «آخر صورة» من الصفوف، فأول capture بعديه بيلاقي مفيش فرق
+       فماكانش بيرفع حاجة خالص — والأجهزة التانية كانت بتشوف صفر. */
+    function pushAll(db) {
+      var now = rowsOf(db), changes = [];
+      Object.keys(now).forEach(function (table) {
+        Object.keys(now[table]).forEach(function (id) {
+          changes.push({ table: table, id: id, op: 'upsert', row: now[table][id] });
+        });
+      });
+      if (changes.length) enqueue(changes);
+      write(S, now);
+      return changes.length;
+    }
     function capture(db) {
       var changes = diff(db);
       if (changes.length) enqueue(changes);
@@ -247,7 +261,7 @@
         if (!res || res.ok !== true) return { ok: false, offline: true, applied: 0 };
         var applied = applyRows(db, res.rows || [], opts2);
         if (res.rev) setRev(Math.max(since, Number(res.rev) || 0));
-        write(S, rowsOf(db));
+        if (applied) write(S, rowsOf(db));
         return { ok: true, applied: applied, rev: lastRev(), failed: res.failed || {} };
       }, function () { return { ok: false, offline: true, applied: 0 }; });
     }
@@ -384,7 +398,7 @@
       return applied;
     }
 
-    return { rowsOf: rowsOf, diff: diff, capture: capture, enqueue: enqueue, queue: queue, pending: pending,
+    return { rowsOf: rowsOf, diff: diff, capture: capture, pushAll: pushAll, enqueue: enqueue, queue: queue, pending: pending,
       push: push, pull: pull, applyRows: applyRows, lastRev: lastRev, setRev: setRev,
       stuckList: stuckList, stuckClear: stuckClear, stuckRetry: stuckRetry, stuckMark: stuckMark, stuckDrop: stuckDrop,
       setTransport: function (t) { transport = t; } };

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='dfd487bb120b';window.GM_BUILD_FP='dfd487bb120b';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T09:20:19Z';</script>
+<script>window.GM_BUILD='5991ab4a1aed';window.GM_BUILD_FP='5991ab4a1aed';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T09:39:32Z';</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta http-equiv="Cache-Control" content="no-store, max-age=0">
@@ -3555,6 +3555,20 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
       write(Q, list);
       return list;
     }
+    /* رفع الكتاب كله مرة واحدة: بيحوّل كل صف في الدفتر لمدخل طابور.
+       ليه؟ لأن السحب الأول بيكتب «آخر صورة» من الصفوف، فأول capture بعديه بيلاقي مفيش فرق
+       فماكانش بيرفع حاجة خالص — والأجهزة التانية كانت بتشوف صفر. */
+    function pushAll(db) {
+      var now = rowsOf(db), changes = [];
+      Object.keys(now).forEach(function (table) {
+        Object.keys(now[table]).forEach(function (id) {
+          changes.push({ table: table, id: id, op: 'upsert', row: now[table][id] });
+        });
+      });
+      if (changes.length) enqueue(changes);
+      write(S, now);
+      return changes.length;
+    }
     function capture(db) {
       var changes = diff(db);
       if (changes.length) enqueue(changes);
@@ -3687,7 +3701,7 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
         if (!res || res.ok !== true) return { ok: false, offline: true, applied: 0 };
         var applied = applyRows(db, res.rows || [], opts2);
         if (res.rev) setRev(Math.max(since, Number(res.rev) || 0));
-        write(S, rowsOf(db));
+        if (applied) write(S, rowsOf(db));
         return { ok: true, applied: applied, rev: lastRev(), failed: res.failed || {} };
       }, function () { return { ok: false, offline: true, applied: 0 }; });
     }
@@ -3824,7 +3838,7 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
       return applied;
     }
 
-    return { rowsOf: rowsOf, diff: diff, capture: capture, enqueue: enqueue, queue: queue, pending: pending,
+    return { rowsOf: rowsOf, diff: diff, capture: capture, pushAll: pushAll, enqueue: enqueue, queue: queue, pending: pending,
       push: push, pull: pull, applyRows: applyRows, lastRev: lastRev, setRev: setRev,
       stuckList: stuckList, stuckClear: stuckClear, stuckRetry: stuckRetry, stuckMark: stuckMark, stuckDrop: stuckDrop,
       setTransport: function (t) { transport = t; } };
@@ -11342,8 +11356,10 @@ var GM_XLSX = (function () {
           if (location.hash === '#/settings') render();
           return { blocked: 'conflict' };
         }
-        /* أول مرة على جهاز فيه شغل والسحابة فاضية: الكتاب كله بيترفع */
-        try { SYNCX.capture(db); } catch (e) { }
+        /* أول مرة على جهاز فيه شغل والسحابة فاضية: الكتاب كله بيترفع.
+           pushAll مش capture: السحب اللي فوق كتب «آخر صورة» من الصفوف، فأي فرق كان بيطلع فاضي
+           والكتاب ماكانش بيترفع أصلاً — والأجهزة التانية كانت بتشوف صفر. */
+        try { SYNCX.pushAll(db); } catch (e) { }
         return SYNCX.push().then(function (r1) {
           if (r1 && r1.ok) { try { localStorage.setItem(pushedFlag, '1'); } catch (e) { } }
           return SYNCX.pull(db).then(function (r2) {
