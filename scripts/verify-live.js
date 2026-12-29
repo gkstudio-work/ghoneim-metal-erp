@@ -7,9 +7,11 @@ var ROOT = path.join(__dirname, '..');
 var MODULES = ['logic.js', 'fastpartner.js', 'sync.js', 'inbox.js', 'cheques.js', 'roles.js', 'aging.js', 'stocktake.js',
   'quotes.js', 'backup.js', 'cloudbackup.js', 'audit.js', 'alerts.js', 'perm.js', 'users.js', 'rolefix.js',
   'team.js', 'team-3d.js', 'team-screen.js', 'plastics.js', 'plastics-screen.js', 'app.js'];
-var src = '';
-MODULES.forEach(function (f) { src += fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\n+$/, '') + '\n'; });
-var localFp = crypto.createHash('sha256').update(src, 'utf8').digest('hex').slice(0, 12);
+/* نفس بصمة bundle.py بالظبط: كل صفحة index.html ما عدا سطر الختم نفسه.
+   (قبل كده كانت الموديولات بس، فأي تعديل CSS خالص كان بيطلع MATCH وهو مش متنزّل.) */
+var page = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+var STAMP = /window\.GM_BUILD='[^']*';window\.GM_BUILD_FP='[^']*';window\.GM_BUILD_GIT='[^']*';window\.GM_BUILD_AT='[^']*';/;
+var localFp = crypto.createHash('sha256').update(page.replace(STAMP, ''), 'utf8').digest('hex').slice(0, 12);
 var head = '';
 try { head = cp.execSync('git -C "' + ROOT + '" rev-parse --short HEAD', { encoding: 'utf8' }).trim(); } catch (e) { }
 fetch(URL_).then(function (r) { return r.text(); }).then(function (html) {
