@@ -6031,7 +6031,8 @@ var GM_XLSX = (function () {
       }).join('') + '</div>';
     }).join('');
     var bb = $('#navBottom');
-    bb.innerHTML = [['#/', 'الرئيسية'], ['#/sales', 'بيع'], ['#/purchases', 'شراء'], ['#/items', 'مخزون'], ['#/settings', 'إعدادات']].filter(function (i) { return allowed(i[0]); }).map(function (i) {
+    /* التيم ليه مدخل ثابت في الشريط السفلي: إيد واحدة، ومن غير ما يدوّر عليه */
+    bb.innerHTML = [['#/', 'الرئيسية'], ['#/sales', 'بيع'], ['#/purchases', 'شراء'], ['#/items', 'مخزون'], ['#/team', 'التيم'], ['#/settings', 'إعدادات']].filter(function (i) { return allowed(i[0]); }).map(function (i) {
       return '<a href="' + i[0] + '" class="' + (cur === i[0] ? 'on' : '') + '">' + i[1] + '</a>';
     }).join('');
   }
@@ -6157,14 +6158,16 @@ var GM_XLSX = (function () {
     '#/reconcile': function () { return { t: 'طابق كل حساب بالرصيد اللي في إيدك فعلاً' }; }
   };
   function gdMissing() {
+    /* كل نقص ومعاه الشاشة اللي بتحلّه — الشريط ده بيتحوّل لأزرار بتودّي على الحل
+       بدل ما يقول «ناقص كذا» ويسيب المستخدم تايه */
     var out = [];
-    if (!(db.items || []).length) out.push('مفيش أصناف');
-    if (!(db.accounts || []).length) out.push('مفيش خزنة أو حساب');
-    if (!(db.whs || []).length) out.push('مفيش مخزن');
-    if (!gdPartners('customer').length) out.push('مفيش عملاء');
-    if (!gdPartners('supplier').length) out.push('مفيش موردين');
-    var ns = gdNoSrc(); if (ns) out.push(ns + ' حركة من غير مصدر');
-    if (!hidePrices()) { var np = gdNoPrice(); if (np) out.push(np + ' صنف من غير سعر بيع'); }
+    if (!(db.items || []).length) out.push({ t: 'مفيش أصناف', go: '#/items' });
+    if (!(db.accounts || []).length) out.push({ t: 'مفيش خزنة أو حساب', go: '#/accounts' });
+    if (!(db.whs || []).length) out.push({ t: 'مفيش مخزن', go: '#/warehouses' });
+    if (!gdPartners('customer').length) out.push({ t: 'مفيش عملاء', go: '#/customers' });
+    if (!gdPartners('supplier').length) out.push({ t: 'مفيش موردين', go: '#/suppliers' });
+    var ns = gdNoSrc(); if (ns) out.push({ t: ns + ' حركة من غير مصدر', go: '#/reconcile' });
+    if (!hidePrices()) { var np = gdNoPrice(); if (np) out.push({ t: np + ' صنف من غير سعر بيع', go: '#/items' }); }
     return out.slice(0, 3);
   }
   function guideCard(h) {
@@ -6183,7 +6186,12 @@ var GM_XLSX = (function () {
         (next.go ? '<button class="btn sm primary" data-go="' + next.go + '">' + esc(next.btn || 'روح') + '</button>' : '') + '</div>';
     }
     if (miss.length) {
-      html += '<div class="gd-miss"><span class="gd-lb">ناقص كذا</span>' + miss.map(function (m) { return '<span class="pill warn">' + esc(m) + '</span>'; }).join('') + '</div>';
+      /* الزرار بيتبني كـbutton بـdata-go، وبيتشال لو الدور مش مسموح له بالشاشة دي —
+         النص بيفضل عشان يعرف الناقص، بس مفيش زرار بيودّي على حاجة ممنوعة */
+      html += '<div class="gd-miss"><span class="gd-lb">ناقص كذا</span>' + miss.map(function (m) {
+        if (m.go && allowed(m.go)) return '<button type="button" class="pill warn gd-go" data-go="' + m.go + '">' + esc(m.t) + ' <b class="gd-arr">›</b></button>';
+        return '<span class="pill warn">' + esc(m.t) + '</span>';
+      }).join('') + '</div>';
     }
     return html + '</div>';
   }
