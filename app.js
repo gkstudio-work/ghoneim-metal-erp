@@ -5322,7 +5322,9 @@ var GM_XLSX = (function () {
     var keys = Object.keys(cfg);
     var cards = keys.map(function (k, i) {
       var c = cfg[k];
-      var used = usersEnsure().filter(function (u) { return u.co[coActive()] === k; }).length;
+      /* العدّاد كان بيقيس u.co[الشركة] بس — والمالك مالوش co، فكان بيطلع «٠ مستخدم» على كارت المالك
+         وهو المالك الوحيد. بنعدّ بالدور الحقيقي (نفس الدالة اللي الصلاحيات بتتحسب بيها). */
+      var used = usersEnsure().filter(function (u) { return roleKeyOf(u) === k; }).length;
       return '<div class="card" data-rolecard="' + k + '"><div class="card-h"><h3>' + esc(c.name) + '</h3>' +
         '<span class="muted">' + used + ' مستخدم في الشركة دي</span></div>' +
         (i === 0 ? roleBody(k) : '<div style="padding:12px 16px"><button class="btn sm" data-roleopen="' + k + '">اعرض شاشات الصلاحية دي</button></div>') +
