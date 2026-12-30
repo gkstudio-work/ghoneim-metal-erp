@@ -87,8 +87,11 @@ var GM_TEAM_SCREEN = (function () {
         /* كل واحد زرار: لوحة الموظف كانت مالهاش مدخل في الشاشة بعد ما المشهد بقى إطار */
         '<div class="tm-who">' + roster().map(function (e) {
           var s2 = T.stateOf(e, H);
+          var l2 = T.lastAction ? T.lastAction(e, H.db()) : null;
+          var sub = l2 ? (l2.text + ' · ' + l2.at) : (e.schedule ? ('تقرير ' + e.schedule) : 'مفيش شغل مسجل لسه');
           return '<button type="button" class="tm-wbtn s-' + s2.s + '" data-act="teamPerson" data-emp="' + H.esc(e.id) + '">' +
-            '<i class="tm-dot s-' + s2.s + '"></i>' + H.esc(e.name) + '</button>';
+            '<i class="tm-dot s-' + s2.s + '"></i><span class="tm-wnm">' + H.esc(e.name) + '</span>' +
+            '<span class="tm-wsub">' + H.esc(sub) + '</span></button>';
         }).join('') + '</div>' +
         '<div class="tm-stage"><iframe id="tm3f" class="tm3f" src="team-scene.html?embed=1" title="مكتب الشركة" allow="fullscreen"></iframe></div>' +
         '<div class="tm-ctrl">' +
@@ -130,6 +133,53 @@ var GM_TEAM_SCREEN = (function () {
           (needs.length ? li(needs) : '<p class="tm-none">مفيش حاجة ناقصة دلوقتي</p>') + '</div>' +
         '</div>';
       H.openModal(e.name, body, '<button class="btn" data-close>تمام</button>');
+    }
+
+    /* ---------- محادثة مع المدير: هو اللي بيرد، بأرقام الشركة المفتوحة ---------- */
+    function chatKey() { try { return 'gm_team_chat:' + (H.coActive ? H.coActive() : 'x'); } catch (e) { return 'gm_team_chat:x'; } }
+    function chatAll() { try { return JSON.parse(localStorage.getItem(chatKey()) || '{}') || {}; } catch (e) { return {}; } }
+    function chatSave(o) { try { localStorage.setItem(chatKey(), JSON.stringify(o)); } catch (e) { } }
+    function chat(id) {
+      var e = roster().filter(function (x) { return x.id === id; })[0];
+      if (!e) return;
+      var all = chatAll();
+      var msgs = all[id] = all[id] || [];
+      var body = function () {
+        var lines = msgs.length ? msgs.map(function (m) {
+          return '<div class="tm-msg ' + (m.who === 'me' ? 'me' : 'them') + '">' + (m.who === 'me' ? '' : '<b>' + H.esc(e.name) + '</b> ') + H.esc(m.text) + '</div>';
+        }).join('') : '<p class="tm-none">اسأله أي حاجة عن ' + H.esc(T.SCOPE[id] || 'شغله') + '.</p>';
+        return '<div class="tm-chat-head"><span class="tm-pill s-work"><i class="tm-dot s-work"></i>' + H.esc(e.title) + '</span></div>' +
+          '<div id="tmChatList" class="tm-chat-list">' + lines + '</div>' +
+          '<div class="tm-chat-in"><input id="tmChatIn" placeholder="اكتب سؤالك…" autocomplete="off"><button class="btn primary" id="tmChatSend">ابعت</button></div>';
+      };
+      H.openModal(e.name, '<div class="tm-chat">' + body() + '</div>', '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="tmChatInfo">بياناته</button>');
+      var wire = function () {
+        var inp = document.getElementById('tmChatIn'), btn = document.getElementById('tmChatSend');
+        if (!inp || !btn) return;
+        var send = function () {
+          var q = String(inp.value || '').trim(); if (!q) return;
+          msgs.push({ who: 'me', text: q, at: Date.now() });
+          var r = T.answer(id, q, H.db());
+          var txt = r && r.text ? r.text : 'مفيش رد.';
+          if (r && r.to) {
+            var o = roster().filter(function (x) { return x.id === r.to; })[0];
+            txt = txt + (o ? ' (' + o.name + ')' : '');
+          }
+          msgs.push({ who: 'them', text: txt, at: Date.now() });
+          chatSave(all);
+          var list = document.getElementById('tmChatList');
+          if (list) list.innerHTML = msgs.map(function (m) {
+            return '<div class="tm-msg ' + (m.who === 'me' ? 'me' : 'them') + '">' + (m.who === 'me' ? '' : '<b>' + H.esc(e.name) + '</b> ') + H.esc(m.text) + '</div>';
+          }).join('');
+          inp.value = '';
+          if (list) list.scrollTop = list.scrollHeight;
+        };
+        btn.onclick = send;
+        inp.onkeydown = function (ev) { if (ev.key === 'Enter') send(); };
+      };
+      wire();
+      var info = document.getElementById('tmChatInfo');
+      if (info) info.onclick = function () { H.closeModal(); panel(id); };
     }
 
     /* ---------- التركيب بعد الرسم ---------- */
@@ -254,7 +304,7 @@ var GM_TEAM_SCREEN = (function () {
 
     function stop() { if (engine) { engine.destroy(); engine = null; } if (clockT) { clearInterval(clockT); clockT = null; } }
 
-    return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, counts: counts, cairoTime: cairoTime,
+    return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, chat: chat, counts: counts, cairoTime: cairoTime,
       callMeeting: function () { return engine ? engine.callMeeting() : 0; },
       sendTo: function (id, place, dwell) { return engine ? engine.sendTo(id, place, dwell) : false; },
       setZone: function (z) { zone = z; if (engine) engine.setZone(z); } };

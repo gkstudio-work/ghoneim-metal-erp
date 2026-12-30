@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='38b7aced8d70';window.GM_BUILD_FP='38b7aced8d70';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T23:39:22Z';</script>
+<script>window.GM_BUILD='9968f0cc0812';window.GM_BUILD_FP='9968f0cc0812';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-29T23:59:13Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -679,6 +679,22 @@ body.has-upd .bottom{inset-block-end:auto;inset-block-start:auto;display:none}
 .tm-wbtn{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);background:#fff;color:#16222e;
 font:600 12px/1 "Tajawal",system-ui;border-radius:20px;padding:7px 11px;touch-action:manipulation}
 .tm-wbtn:active{transform:scale(.97)}
+.tm-wbtn{flex-direction:column;align-items:flex-start;gap:2px;border-radius:14px;padding:8px 11px;line-height:1.35}
+.tm-wbtn .tm-dot{position:absolute;inset-inline-start:8px;top:9px}
+.tm-wbtn{position:relative;padding-inline-start:22px}
+.tm-wnm{font-weight:700;font-size:12.5px}
+.tm-chat{display:flex;flex-direction:column;gap:8px}
+.tm-chat-head{display:flex;justify-content:flex-start}
+.tm-chat-list{max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:4px 2px}
+.tm-msg{max-width:86%;padding:8px 11px;border-radius:12px;font-size:13px;line-height:1.6}
+.tm-msg.me{align-self:flex-start;background:var(--primary);color:#fff}
+.tm-msg.them{align-self:flex-end;background:var(--card);border:1px solid var(--border);color:var(--fg)}
+html.gm-dark .tm-msg.them{background:var(--card);color:var(--fg)}
+.tm-chat-in{display:flex;gap:6px;align-items:center}
+.tm-chat-in input{flex:1;min-width:0;padding:9px 11px;border:1px solid var(--border);border-radius:10px;background:#fff;color:var(--fg);font-family:inherit;font-size:13.5px}
+html.gm-dark .tm-chat-in input{background:var(--bg);color:var(--fg);border-color:var(--border)}
+.tm-wsub{font-size:10.5px;color:var(--muted);font-weight:500;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.gm-dark .tm-wsub{color:var(--muted)}
 .co-switch{display:flex;align-items:center;gap:10px;width:100%;margin:0 0 10px;padding:10px 12px;border:1px solid var(--border);background:#fff;border-radius:12px;text-align:start;touch-action:manipulation}
 .co-switch:active{transform:scale(.995)}
 .co-sw-ic{font-size:18px;line-height:1}
@@ -8659,7 +8675,7 @@ var GM_TEAM = (function () {
       }
     },
     {
-      id: 'hr', name: 'هند', title: 'مدير الموارد البشرية', shirt: '#fbbf24',
+      id: 'hr', name: 'هند', title: 'مدير الموارد البشرية', shirt: '#fbbf24', schedule: 'أسبوعي',
       duties: ['العمالة وأجور القطعة', 'المراحل وخطوط الإنتاج', 'حضور الشغل اليومي'],
       nightly: ['يجمع قطع كل عامل في اليوم', 'يتأكد إن كل مرحلة لها سعر قطعة'],
       reads: ['labor'],
@@ -8672,7 +8688,7 @@ var GM_TEAM = (function () {
       }
     },
     {
-      id: 'qc', name: 'مكتب الجودة', title: 'مكتب الجودة الليلي', shirt: '#f9a8d4',
+      id: 'qc', name: 'مكتب الجودة', title: 'مكتب الجودة الليلي', shirt: '#f9a8d4', schedule: 'ليلي',
       duties: ['فحص كل أرقام الدفتر كل ليلة', 'يطلع أي فرق بالرقم والمستند', 'يبلّغ الكابتن قبل ما الفرق يكبر'],
       nightly: ['ثوابت المخزون = سطور المستندات', 'أرصدة العملاء والموردين = مستنداتهم', 'مفيش مستند من غير حركة'],
       reads: ['audit'],
@@ -8717,6 +8733,8 @@ var GM_TEAM = (function () {
       } catch (e) { }
       return { s: 'work', why: why };
     }
+    /* مدير عليه تقرير مجدول: شغال حتى لو دفاتره لسه فاضية — الحالة بتوصف شغله مش داتاه */
+    if (emp.schedule) return { s: 'work', why: 'شغال — تقرير ' + emp.schedule };
     return { s: 'wait', why: missing[0] || 'مفيش بيانات في شغله لسه' };
   }
 
@@ -8752,12 +8770,98 @@ var GM_TEAM = (function () {
     return best;
   }
 
+  /* ---------- كلام المدير: بيرد من أرقام الشركة المفتوحة بس ----------
+     مفيش تخمين ومفيش اختراع: كل رقم هنا محسوب من db. اللي برّه شغله بيقول كده ويحوّل لزميله. */
+  function num(n) { n = Number(n) || 0; return (Math.round(n * 100) / 100).toLocaleString('en-US'); }
+  function cashOf(db) {
+    var total = 0;
+    (db.accounts || []).forEach(function (a) {
+      var b = Number(a.opening) || 0;
+      (db.docs || []).forEach(function (d) { if (d.reversed) return; (d.pay || []).forEach(function (p) { if (p.accountId === a.id) b += Number(p.amount) || 0; }); });
+      total += b;
+    });
+    return total;
+  }
+  function sumDocs(db, kinds, field) {
+    var t = 0;
+    (db.docs || []).forEach(function (d) {
+      if (d.reversed || kinds.indexOf(d.kind) < 0) return;
+      if (field === 'total') {
+        var s = 0;
+        (d.lines || []).forEach(function (l) { s += (Number(l.qty) || 0) * (Number(l.price) || 0); });
+        t += s + (Number(d.extra) || 0);
+      } else {
+        (d.pay || []).forEach(function (p) { t += Number(p.amount) || 0; });
+      }
+    });
+    return t;
+  }
+  var SCOPE = {
+    finance: 'الخزنة والمدفوعات', acc: 'الفواتير والأصناف', store: 'المخزون والحركات',
+    hr: 'الموظفين والعمالة', qc: 'فحص الحسابات'
+  };
+  function answer(id, q, db) {
+    var t = String(q || '').trim();
+    var has = function () { for (var i = 0; i < arguments.length; i++) if (t.indexOf(arguments[i]) >= 0) return true; return false; };
+    var who = ROSTER.filter(function (e) { return e.id === id; })[0] || { name: '' };
+    var other = function (oid, topic) {
+      var o = ROSTER.filter(function (e) { return e.id === oid; })[0];
+      return { text: 'دي مش شغلتي — ' + topic + ' عند ' + (o ? o.name : 'زميلي') + '. اسأله هو.', to: oid };
+    };
+    if (id === 'finance') {
+      if (has('خزنة', 'فلوس', 'رصيد', 'كاش', 'مدفوعات', 'تحصيل', 'مصروف', 'ربح', 'إيراد', 'ايراد')) {
+        var cash = cashOf(db), rec = sumDocs(db, ['receipt'], 'pay'), pay = sumDocs(db, ['payment'], 'pay'), exp = sumDocs(db, ['expense'], 'total');
+        return { text: 'الخزنة دلوقتي ' + num(cash) + ' ج.م. التحصيلات ' + num(Math.abs(rec)) + '، المدفوعات للموردين ' + num(Math.abs(pay)) + '، المصاريف ' + num(exp) + '. كله من حركات الشركة دي.' };
+      }
+      return { text: 'أنا مسؤول ' + SCOPE.finance + '. اسألني عن الخزنة أو التحصيل أو المصاريف.' };
+    }
+    if (id === 'acc') {
+      if (has('فاتورة', 'فواتير', 'صنف', 'أصناف', 'اصناف', 'سعر', 'مبيعات', 'عملاء')) {
+        var inv = (db.docs || []).filter(function (d) { return d.kind === 'invoice' && !d.reversed; });
+        var tot = sumDocs(db, ['invoice'], 'total');
+        var noPrice = (db.items || []).filter(function (i) { return !(Number(i.price) > 0) && !(Number(i.sell) > 0); }).length;
+        return { text: 'عندك ' + inv.length + ' فاتورة بإجمالي ' + num(tot) + ' ج.م، و' + (db.items || []).length + ' صنف' + (noPrice ? ' — منهم ' + noPrice + ' من غير سعر بيع' : ' وكلهم عليهم سعر') + '.' };
+      }
+      if (has('مخزون', 'حركة', 'حركات', 'كمية')) return other('store', 'المخزون');
+      return { text: 'أنا مسؤول ' + SCOPE.acc + '. اسألني عن الفواتير أو الأصناف.' };
+    }
+    if (id === 'store') {
+      if (has('مخزون', 'حركة', 'حركات', 'صنف', 'أصناف', 'كمية', 'قطعة', 'قطع')) {
+        var moves = (db.moves || []).filter(function (m) { return !m.reversed; });
+        var ins = moves.filter(function (m) { return Number(m.qty) > 0; }).length;
+        var outs = moves.filter(function (m) { return Number(m.qty) < 0; }).length;
+        return { text: 'الحركات المسجلة ' + moves.length + ' (' + ins + ' دخول و' + outs + ' خروج) على ' + (db.items || []).length + ' صنف. مش بحسب قيمة مخزون من دماغي — القيمة بتطلع من اللوطات.' };
+      }
+      if (has('فلوس', 'خزنة', 'فاتورة', 'فواتير')) return other('finance', 'الفلوس');
+      return { text: 'أنا مسؤول ' + SCOPE.store + '. اسألني عن الحركات والأصناف.' };
+    }
+    if (id === 'hr') {
+      if (has('موظف', 'موظفين', 'عمال', 'عمالة', 'أجور', 'اجور', 'وظيفة', 'وظايف', 'صلاحيات', 'دور')) {
+        var users = (db.users || []).length;
+        var prods = (db.docs || []).filter(function (d) { return d.kind === 'production'; }).length;
+        return { text: 'المستخدمين على البرنامج ' + users + '، وأوامر التشغيل ' + prods + '. التعيين عندي = مستخدم + دور بصلاحياته، ومش برمجة.' };
+      }
+      if (has('فاتورة', 'خزنة', 'مخزون')) return other('acc', 'الفواتير');
+      return { text: 'أنا مسؤولة ' + SCOPE.hr + '. اسأليني عن الموظفين والأدوار.' };
+    }
+    if (id === 'qc') {
+      var runs = auditRuns();
+      if (has('فحص', 'فرق', 'أرقام', 'مراجعة', 'حسابات')) {
+        if (!runs.length) return { text: 'لسه مفيش فحص حسابات متسجل على الشركة دي. أول ما يتسجل هقولك النتيجة.' };
+        var r0 = runs[0];
+        return { text: 'آخر فحص: ' + (r0.failed ? r0.failed + ' فرق محتاج مراجعة' : 'كل البنود سليمة') + ' (' + ((r0.checks || []).length) + ' بند).' };
+      }
+      return { text: 'أنا مسؤول ' + SCOPE.qc + '. اسألني عن الفحص والفروق.' };
+    }
+    return { text: 'أنا ' + who.name + ' — قوللي عايز تعرف إيه.' };
+  }
+
   var STATE_AR = { work: 'شغال', wait: 'مستني بيانات', idle: 'متوقف' };
   var PLACE_AR = { desk: 'على مكتبه', meet: 'في الاجتماع', brk: 'في البريك', wc: 'في الحمام' };
 
   return {
     ROSTER: ROSTER, PROBES: PROBES, STATE_AR: STATE_AR, PLACE_AR: PLACE_AR,
-    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction
+    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction, answer: answer, SCOPE: SCOPE
   };
 })();
 /* GHONEIM METAL — التيم 3D: مكتب حقيقي بموديلات بشر GLB (CC0) وإضاءة نهارية وظلال.
@@ -9441,8 +9545,11 @@ var GM_TEAM_SCREEN = (function () {
         /* كل واحد زرار: لوحة الموظف كانت مالهاش مدخل في الشاشة بعد ما المشهد بقى إطار */
         '<div class="tm-who">' + roster().map(function (e) {
           var s2 = T.stateOf(e, H);
+          var l2 = T.lastAction ? T.lastAction(e, H.db()) : null;
+          var sub = l2 ? (l2.text + ' · ' + l2.at) : (e.schedule ? ('تقرير ' + e.schedule) : 'مفيش شغل مسجل لسه');
           return '<button type="button" class="tm-wbtn s-' + s2.s + '" data-act="teamPerson" data-emp="' + H.esc(e.id) + '">' +
-            '<i class="tm-dot s-' + s2.s + '"></i>' + H.esc(e.name) + '</button>';
+            '<i class="tm-dot s-' + s2.s + '"></i><span class="tm-wnm">' + H.esc(e.name) + '</span>' +
+            '<span class="tm-wsub">' + H.esc(sub) + '</span></button>';
         }).join('') + '</div>' +
         '<div class="tm-stage"><iframe id="tm3f" class="tm3f" src="team-scene.html?embed=1" title="مكتب الشركة" allow="fullscreen"></iframe></div>' +
         '<div class="tm-ctrl">' +
@@ -9484,6 +9591,53 @@ var GM_TEAM_SCREEN = (function () {
           (needs.length ? li(needs) : '<p class="tm-none">مفيش حاجة ناقصة دلوقتي</p>') + '</div>' +
         '</div>';
       H.openModal(e.name, body, '<button class="btn" data-close>تمام</button>');
+    }
+
+    /* ---------- محادثة مع المدير: هو اللي بيرد، بأرقام الشركة المفتوحة ---------- */
+    function chatKey() { try { return 'gm_team_chat:' + (H.coActive ? H.coActive() : 'x'); } catch (e) { return 'gm_team_chat:x'; } }
+    function chatAll() { try { return JSON.parse(localStorage.getItem(chatKey()) || '{}') || {}; } catch (e) { return {}; } }
+    function chatSave(o) { try { localStorage.setItem(chatKey(), JSON.stringify(o)); } catch (e) { } }
+    function chat(id) {
+      var e = roster().filter(function (x) { return x.id === id; })[0];
+      if (!e) return;
+      var all = chatAll();
+      var msgs = all[id] = all[id] || [];
+      var body = function () {
+        var lines = msgs.length ? msgs.map(function (m) {
+          return '<div class="tm-msg ' + (m.who === 'me' ? 'me' : 'them') + '">' + (m.who === 'me' ? '' : '<b>' + H.esc(e.name) + '</b> ') + H.esc(m.text) + '</div>';
+        }).join('') : '<p class="tm-none">اسأله أي حاجة عن ' + H.esc(T.SCOPE[id] || 'شغله') + '.</p>';
+        return '<div class="tm-chat-head"><span class="tm-pill s-work"><i class="tm-dot s-work"></i>' + H.esc(e.title) + '</span></div>' +
+          '<div id="tmChatList" class="tm-chat-list">' + lines + '</div>' +
+          '<div class="tm-chat-in"><input id="tmChatIn" placeholder="اكتب سؤالك…" autocomplete="off"><button class="btn primary" id="tmChatSend">ابعت</button></div>';
+      };
+      H.openModal(e.name, '<div class="tm-chat">' + body() + '</div>', '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="tmChatInfo">بياناته</button>');
+      var wire = function () {
+        var inp = document.getElementById('tmChatIn'), btn = document.getElementById('tmChatSend');
+        if (!inp || !btn) return;
+        var send = function () {
+          var q = String(inp.value || '').trim(); if (!q) return;
+          msgs.push({ who: 'me', text: q, at: Date.now() });
+          var r = T.answer(id, q, H.db());
+          var txt = r && r.text ? r.text : 'مفيش رد.';
+          if (r && r.to) {
+            var o = roster().filter(function (x) { return x.id === r.to; })[0];
+            txt = txt + (o ? ' (' + o.name + ')' : '');
+          }
+          msgs.push({ who: 'them', text: txt, at: Date.now() });
+          chatSave(all);
+          var list = document.getElementById('tmChatList');
+          if (list) list.innerHTML = msgs.map(function (m) {
+            return '<div class="tm-msg ' + (m.who === 'me' ? 'me' : 'them') + '">' + (m.who === 'me' ? '' : '<b>' + H.esc(e.name) + '</b> ') + H.esc(m.text) + '</div>';
+          }).join('');
+          inp.value = '';
+          if (list) list.scrollTop = list.scrollHeight;
+        };
+        btn.onclick = send;
+        inp.onkeydown = function (ev) { if (ev.key === 'Enter') send(); };
+      };
+      wire();
+      var info = document.getElementById('tmChatInfo');
+      if (info) info.onclick = function () { H.closeModal(); panel(id); };
     }
 
     /* ---------- التركيب بعد الرسم ---------- */
@@ -9608,7 +9762,7 @@ var GM_TEAM_SCREEN = (function () {
 
     function stop() { if (engine) { engine.destroy(); engine = null; } if (clockT) { clearInterval(clockT); clockT = null; } }
 
-    return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, counts: counts, cairoTime: cairoTime,
+    return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, chat: chat, counts: counts, cairoTime: cairoTime,
       callMeeting: function () { return engine ? engine.callMeeting() : 0; },
       sendTo: function (id, place, dwell) { return engine ? engine.sendTo(id, place, dwell) : false; },
       setZone: function (z) { zone = z; if (engine) engine.setZone(z); } };
@@ -18030,7 +18184,7 @@ var GM_XLSX = (function () {
       render(); return;
     }
     if (a === 'teamPerson') {
-      try { TEAM.panel(t.getAttribute('data-emp') || ''); } catch (eTP) { }
+      try { TEAM.chat(t.getAttribute('data-emp') || ''); } catch (eTP) { }
       return;
     }
     if (a === 'coSwitch') { coSwitchModal(); return; }
