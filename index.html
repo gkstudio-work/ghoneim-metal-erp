@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='99751e3353aa';window.GM_BUILD_FP='99751e3353aa';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T02:27:45Z';</script>
+<script>window.GM_BUILD='80110ac7362a';window.GM_BUILD_FP='80110ac7362a';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T02:33:46Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -3888,16 +3888,25 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
           var dd = db.docs.filter(function (x) { return x.id === row.id; })[0];
           if (!dd) { db.docs.push(docFromRow(row)); applied++; }
           else {
+            /* نسخة «قبل» — لازم تتاخد قبل أي كتابة. التعارض بيتسجل بالحالة اللي كانت عندنا
+               فعلاً قبل التطبيق؛ لو سجلناه بعد الكتابة، العمود اللي اسمه «نسخة الجهاز ده»
+               هيبقى هو نفسه نسخة السيرفر، والقرار بيبقى كذبة. */
+            var before = { status: dd.status, reversed: !!dd.reversed, reason: dd.reason || '',
+              no: dd.no, date: dd.date, partnerId: dd.partnerId,
+              netAmt: Number(dd.netAmt) || 0, totalCost: Number(dd.totalCost) || 0 };
             var st = docStateFromRow(row), ch = false;
             Object.keys(st).forEach(function (k) {
               if (JSON.stringify(dd[k]) !== JSON.stringify(st[k])) { dd[k] = st[k]; ch = true; }
             });
             /* تعديل من جهاز تاني على نفس المستند: بنقارن الحقول اللي مابتتغيرش بعد الترحيل.
                لو مختلفة يبقى السيرفر شايف حاجة غير اللي عندنا → الخاسر لازم يعرف */
-            var sigL = [dd.no, dd.date, dd.partnerId, Number(dd.netAmt) || 0, Number(dd.totalCost) || 0, dd.status || '', !!dd.reversed].join('|');
+            var sigL = [before.no, before.date, before.partnerId, before.netAmt, before.totalCost, before.status || '', before.reversed].join('|');
             var sigS = [row.no, row.doc_date, row.partner_id, Number(row.net_amt) || 0, Number(row.total_cost) || 0, row.status || '', !!row.reversed].join('|');
-            if (sigL !== sigS) log('documents', { id: dd.id, no: dd.no, date: dd.date, partnerId: dd.partnerId, netAmt: dd.netAmt, status: dd.status, reversed: !!dd.reversed },
-              { id: row.id, no: row.no, date: row.doc_date, partnerId: row.partner_id, netAmt: row.net_amt, status: row.status, reversed: !!row.reversed,
+            if (sigL !== sigS) log('documents',
+              { id: dd.id, no: before.no, date: before.date, partnerId: before.partnerId, netAmt: before.netAmt,
+                totalCost: before.totalCost, status: before.status, reversed: before.reversed, reason: before.reason },
+              { id: row.id, no: row.no, date: row.doc_date, partnerId: row.partner_id, netAmt: row.net_amt,
+                totalCost: row.total_cost, status: row.status, reversed: !!row.reversed, reason: row.reason || '',
                 by: row.updated_by || '', byAt: row.updated_at || '' });
             if (ch) applied++;
           }
@@ -11743,6 +11752,8 @@ var GM_XLSX = (function () {
         })).then(function () { }, function () { });
       }
     } catch (e) { }
+    /* الشاشة مفتوحة والتعارض وصل دلوقتي: تعرضه فورًا من غير ما حد يتنقّل بره ويرجع */
+    try { if (location.hash === '#/conflicts') render(); } catch (eR) { }
     var docs = list.filter(function (c) { return c.table === 'documents'; });
     if (docs.length === 1) toast('المستند ' + docs[0].label + ' اتعدّل على جهاز تاني — النسخة اللي كانت عندك اتحفظت في السجل', true);
     else if (docs.length > 1) toast(docs.length + ' مستندات اتعدّلت على جهاز تاني — النسخ القديمة اتحفظت في السجل', true);
@@ -15180,8 +15191,13 @@ var GM_XLSX = (function () {
   var CONF_FIELD = { no: 'رقم المستند', date: 'التاريخ', partnerId: 'الطرف', netAmt: 'الصافي',
     totalCost: 'التكلفة', status: 'الحالة', reversed: 'ملغي', name: 'الاسم', kind: 'النوع',
     opening: 'الرصيد الافتتاحي', price: 'سعر البيع', buy: 'سعر الشراء', min: 'حد التنبيه',
-    qty: 'الكمية', cost: 'التكلفة', amount: 'المبلغ', phone: 'التليفون', note: 'ملاحظة', code: 'الكود' };
+    qty: 'الكمية', cost: 'التكلفة', amount: 'المبلغ', phone: 'التليفون', note: 'ملاحظة', code: 'الكود',
+    reason: 'السبب', ref: 'المرجع', payMode: 'طريقة الدفع', unit: 'الوحدة', types: 'الأنواع' };
   function confFieldAr(k) { return CONF_FIELD[k] || k; }
+  /* حالات المستند بالعربي — القيمة على السيرفر إنجليزي، والكابتن بيقرا عربي */
+  var CONF_STATUS = { posted: 'مرحّل', open: 'مفتوح', received: 'مستلم', draft: 'مسودة', archived: 'مؤرشف',
+    done: 'منتهي', cancelled: 'ملغي', reversed: 'معكوس', pending: 'مستني', applied: 'اتنفّذ' };
+  function confStatusAr(v) { var k = String(v || ''); return CONF_STATUS[k] || k; }
   function confVal(v) {
     if (v === true) return 'أيوه';
     if (v === false) return 'لأ';
@@ -15263,8 +15279,9 @@ var GM_XLSX = (function () {
           : ('اتغيّر على جهاز تاني — ' + esc(confTime(c.at)))) + '</span></div>' +
         '<div class="tblwrap"><table class="tbl"><thead><tr><th>الحقل</th><th>نسخة الجهاز ده</th><th>نسخة السيرفر</th></tr></thead><tbody>' +
         (d.length ? d.map(function (f) {
-          return '<tr><td>' + esc(confFieldAr(f.k)) + '</td><td><b>' + esc(confVal(f.old)) + '</b></td><td>' + esc(confVal(f.new)) + '</td></tr>';
-        }).join('') : '<tr><td colspan="3" class="muted">الحقول الظاهرة متطابقة — الفرق في تفاصيل جوه المستند</td></tr>') +
+          var fmt = function (v) { return f.k === 'status' ? confStatusAr(v) : confVal(v); };
+          return '<tr><td>' + esc(confFieldAr(f.k)) + '</td><td><b>' + esc(fmt(f.old)) + '</b></td><td>' + esc(fmt(f.new)) + '</td></tr>';
+        }).join('') : '<tr><td colspan="3" class="muted">التعارض في تفاصيل جوه المستند — مفيش حقل ظاهر مختلف بين النسختين</td></tr>') +
         '</tbody></table></div>' +
         '<div class="qa" style="margin-top:8px">' +
         '<button class="btn sm primary" data-conf-keep="' + x.i + '">خد نسخة الجهاز ده</button>' +

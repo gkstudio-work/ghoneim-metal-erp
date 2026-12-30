@@ -357,16 +357,25 @@
           var dd = db.docs.filter(function (x) { return x.id === row.id; })[0];
           if (!dd) { db.docs.push(docFromRow(row)); applied++; }
           else {
+            /* نسخة «قبل» — لازم تتاخد قبل أي كتابة. التعارض بيتسجل بالحالة اللي كانت عندنا
+               فعلاً قبل التطبيق؛ لو سجلناه بعد الكتابة، العمود اللي اسمه «نسخة الجهاز ده»
+               هيبقى هو نفسه نسخة السيرفر، والقرار بيبقى كذبة. */
+            var before = { status: dd.status, reversed: !!dd.reversed, reason: dd.reason || '',
+              no: dd.no, date: dd.date, partnerId: dd.partnerId,
+              netAmt: Number(dd.netAmt) || 0, totalCost: Number(dd.totalCost) || 0 };
             var st = docStateFromRow(row), ch = false;
             Object.keys(st).forEach(function (k) {
               if (JSON.stringify(dd[k]) !== JSON.stringify(st[k])) { dd[k] = st[k]; ch = true; }
             });
             /* تعديل من جهاز تاني على نفس المستند: بنقارن الحقول اللي مابتتغيرش بعد الترحيل.
                لو مختلفة يبقى السيرفر شايف حاجة غير اللي عندنا → الخاسر لازم يعرف */
-            var sigL = [dd.no, dd.date, dd.partnerId, Number(dd.netAmt) || 0, Number(dd.totalCost) || 0, dd.status || '', !!dd.reversed].join('|');
+            var sigL = [before.no, before.date, before.partnerId, before.netAmt, before.totalCost, before.status || '', before.reversed].join('|');
             var sigS = [row.no, row.doc_date, row.partner_id, Number(row.net_amt) || 0, Number(row.total_cost) || 0, row.status || '', !!row.reversed].join('|');
-            if (sigL !== sigS) log('documents', { id: dd.id, no: dd.no, date: dd.date, partnerId: dd.partnerId, netAmt: dd.netAmt, status: dd.status, reversed: !!dd.reversed },
-              { id: row.id, no: row.no, date: row.doc_date, partnerId: row.partner_id, netAmt: row.net_amt, status: row.status, reversed: !!row.reversed,
+            if (sigL !== sigS) log('documents',
+              { id: dd.id, no: before.no, date: before.date, partnerId: before.partnerId, netAmt: before.netAmt,
+                totalCost: before.totalCost, status: before.status, reversed: before.reversed, reason: before.reason },
+              { id: row.id, no: row.no, date: row.doc_date, partnerId: row.partner_id, netAmt: row.net_amt,
+                totalCost: row.total_cost, status: row.status, reversed: !!row.reversed, reason: row.reason || '',
                 by: row.updated_by || '', byAt: row.updated_at || '' });
             if (ch) applied++;
           }

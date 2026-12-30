@@ -721,6 +721,8 @@ var GM_XLSX = (function () {
         })).then(function () { }, function () { });
       }
     } catch (e) { }
+    /* الشاشة مفتوحة والتعارض وصل دلوقتي: تعرضه فورًا من غير ما حد يتنقّل بره ويرجع */
+    try { if (location.hash === '#/conflicts') render(); } catch (eR) { }
     var docs = list.filter(function (c) { return c.table === 'documents'; });
     if (docs.length === 1) toast('المستند ' + docs[0].label + ' اتعدّل على جهاز تاني — النسخة اللي كانت عندك اتحفظت في السجل', true);
     else if (docs.length > 1) toast(docs.length + ' مستندات اتعدّلت على جهاز تاني — النسخ القديمة اتحفظت في السجل', true);
@@ -4158,8 +4160,13 @@ var GM_XLSX = (function () {
   var CONF_FIELD = { no: 'رقم المستند', date: 'التاريخ', partnerId: 'الطرف', netAmt: 'الصافي',
     totalCost: 'التكلفة', status: 'الحالة', reversed: 'ملغي', name: 'الاسم', kind: 'النوع',
     opening: 'الرصيد الافتتاحي', price: 'سعر البيع', buy: 'سعر الشراء', min: 'حد التنبيه',
-    qty: 'الكمية', cost: 'التكلفة', amount: 'المبلغ', phone: 'التليفون', note: 'ملاحظة', code: 'الكود' };
+    qty: 'الكمية', cost: 'التكلفة', amount: 'المبلغ', phone: 'التليفون', note: 'ملاحظة', code: 'الكود',
+    reason: 'السبب', ref: 'المرجع', payMode: 'طريقة الدفع', unit: 'الوحدة', types: 'الأنواع' };
   function confFieldAr(k) { return CONF_FIELD[k] || k; }
+  /* حالات المستند بالعربي — القيمة على السيرفر إنجليزي، والكابتن بيقرا عربي */
+  var CONF_STATUS = { posted: 'مرحّل', open: 'مفتوح', received: 'مستلم', draft: 'مسودة', archived: 'مؤرشف',
+    done: 'منتهي', cancelled: 'ملغي', reversed: 'معكوس', pending: 'مستني', applied: 'اتنفّذ' };
+  function confStatusAr(v) { var k = String(v || ''); return CONF_STATUS[k] || k; }
   function confVal(v) {
     if (v === true) return 'أيوه';
     if (v === false) return 'لأ';
@@ -4241,8 +4248,9 @@ var GM_XLSX = (function () {
           : ('اتغيّر على جهاز تاني — ' + esc(confTime(c.at)))) + '</span></div>' +
         '<div class="tblwrap"><table class="tbl"><thead><tr><th>الحقل</th><th>نسخة الجهاز ده</th><th>نسخة السيرفر</th></tr></thead><tbody>' +
         (d.length ? d.map(function (f) {
-          return '<tr><td>' + esc(confFieldAr(f.k)) + '</td><td><b>' + esc(confVal(f.old)) + '</b></td><td>' + esc(confVal(f.new)) + '</td></tr>';
-        }).join('') : '<tr><td colspan="3" class="muted">الحقول الظاهرة متطابقة — الفرق في تفاصيل جوه المستند</td></tr>') +
+          var fmt = function (v) { return f.k === 'status' ? confStatusAr(v) : confVal(v); };
+          return '<tr><td>' + esc(confFieldAr(f.k)) + '</td><td><b>' + esc(fmt(f.old)) + '</b></td><td>' + esc(fmt(f.new)) + '</td></tr>';
+        }).join('') : '<tr><td colspan="3" class="muted">التعارض في تفاصيل جوه المستند — مفيش حقل ظاهر مختلف بين النسختين</td></tr>') +
         '</tbody></table></div>' +
         '<div class="qa" style="margin-top:8px">' +
         '<button class="btn sm primary" data-conf-keep="' + x.i + '">خد نسخة الجهاز ده</button>' +
