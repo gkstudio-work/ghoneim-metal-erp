@@ -1,8 +1,30 @@
 /* ترتيب تسجيل التعارض: النسخة «قبل» لازم تتاخد قبل أي كتابة.
    لو اتاخدت بعد الكتابة، عمود «نسخة الجهاز ده» بيبقى هو نفسه نسخة السيرفر،
    والقرار «خد نسخة الجهاز ده» بيبقى كذبة: المستند بيفضل بحالة السيرفر. */
-var GM_SYNC = require('../sync.js');
-var GM = require('../logic.js');
+/* بنقرا من الملف المبني (index.html) — نفس اللي بيوصل للمستخدم — مش من المصدر،
+   عشان التست يحرس البناء المنشور مش ملف في الريبو بس. */
+var fs = require('fs');
+var path = require('path');
+var vm = require('vm');
+var html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+function runBuilt(code, name) {
+  var box = { window: {}, document: { addEventListener: function () { }, createElement: function () { return { style: {} }; }, querySelector: function () { return null; } },
+    localStorage: { getItem: function () { return null; }, setItem: function () { }, removeItem: function () { } }, console: console, setTimeout: setTimeout, Promise: Promise };
+  box.window = box; box.globalThis = box;
+  vm.createContext(box);
+  vm.runInContext(code + '\n;this.__out = ' + name + ';', box);
+  return box.__out;
+}
+function builtModule(startMarker, endMarker, name) {
+  var start = html.indexOf(startMarker);
+  if (start < 0) throw new Error('module not found in the built page: ' + startMarker);
+  var rest = html.slice(start);
+  var end = rest.indexOf(endMarker, startMarker.length);
+  if (end < 0) throw new Error('module end not found in the built page: ' + startMarker);
+  return runBuilt(rest.slice(0, end + endMarker.length), name);
+}
+var GM = builtModule('var GM = (function', '})();', 'GM');
+var GM_SYNC = builtModule('/* GM_SYNC — طبقة المزامنة', "})(typeof window !== 'undefined' ? window : globalThis);", 'GM_SYNC');
 var pass = 0, fail = 0;
 function ok(name, got, want) {
   var good = (typeof want === 'function') ? want(got) : JSON.stringify(got) === JSON.stringify(want);
