@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='80110ac7362a';window.GM_BUILD_FP='80110ac7362a';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T02:33:46Z';</script>
+<script>window.GM_BUILD='3a2fa3a58f09';window.GM_BUILD_FP='3a2fa3a58f09';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T02:42:19Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -11849,11 +11849,11 @@ var GM_XLSX = (function () {
             try { flushSyncConflicts(); } catch (eC2) { }
             /* بعد أول مزامنة ناجحة: نسخة سحابية يومية لو لسه مفيش نسخة النهارده */
             try { cloudBackupDaily(); } catch (e0) { }
-            /* وأوامر جاية من بره: اللي بياناته كاملة بيتسجل لوحده */
-            /* التنفيذ التلقائي لأوامر «بعت كذا» متوقف لحد ما يتأكد إن المستند الجديد
-               بيوصل السحابة فعلًا. اللي اتأكد: الأمر بيتنفّذ والمستند بيتعمل صح بالأرقام.
-               اللي لسه: المستند ماكانش بيطلع للأجهزة التانية — فمش بنسجله على جهاز واحد. */
-            try { /* inboxAuto(); */ } catch (eIA) { }
+            /* وأوامر جاية من بره: اللي بياناته كاملة بيتسجل لوحده.
+               اتأكدنا بالتجربة (جهازين على سيرفر تجربة) إن المستند الجديد بيوصل السيرفر
+               والجهاز التاني بيشوفه: inboxAuto بيرفع بـpushAll مش بالفرق، لأن السحب
+               بيكتب «آخر صورة» للدفتر فكان الفرق بيفوّت المستندات الجديدة. */
+            try { inboxAuto(); } catch (eIA) { }
             return { pushed: r1.pushed || 0, applied: r2.applied || 0 };
           });
         });
