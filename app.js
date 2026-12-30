@@ -260,7 +260,8 @@ var GM_XLSX = (function () {
   /* أول تشغيل للإصدار ده: الدفتر اللي على الجهاز يبقى شركة واحدة باسمه، والنسخة القديمة تتسيب مكانها */
   function coEnsure() {
     var a = coList();
-    if (a) { if (!coActive()) { try { localStorage.setItem(CO_ACT, a[0].id); } catch (e) { } } return; }
+    /* فيه قائمة شركات: مفيش فتح تلقائي لأول واحدة — الشاشة بتسأل «اختار الشركة» */
+    if (a) return;
     var legacy = null;
     try { legacy = localStorage.getItem(KEY); } catch (e) { }
     var name = 'GHONEIM METAL';

@@ -11,6 +11,9 @@ ok('the picker asks in Arabic', html.indexOf('اختار الشركة') >= 0);
 ok('the picker only opens companies that exist', html.indexOf('if (!coFind(id)) return;') >= 0);
 ok('boot stops at the picker', /if \(coGate\(\)\) \{ try \{ coPickShow\(\); \}/.test(html));
 
+
+ok('the migration path does not auto-open the first company', /var a = coList\(\);\n\s*\/\* فيه قائمة شركات: مفيش فتح تلقائي/.test(html));
+
 console.log('---');
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
