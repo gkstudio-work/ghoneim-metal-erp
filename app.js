@@ -6097,7 +6097,8 @@ var GM_XLSX = (function () {
       /* العدّاد كان بيقيس u.co[الشركة] بس — والمالك مالوش co، فكان بيطلع «٠ مستخدم» على كارت المالك
          وهو المالك الوحيد. بنعدّ بالدور الحقيقي (نفس الدالة اللي الصلاحيات بتتحسب بيها). */
       var used = usersEnsure().filter(function (u) { return roleKeyOf(u) === k; }).length;
-      return '<div class="card" data-rolecard="' + k + '"><div class="card-h"><h3>' + esc(c.name) + '</h3>' +
+      /* الكارت كله بيفتح بالضغط (كان لازم تدوس زرار صغير جواه، والناس بتدوس على العنوان) */
+      return '<div class="card" data-rolecard="' + k + '"><div class="card-h"' + (i === 0 ? '' : ' data-roleopen="' + k + '" style="cursor:pointer"') + '><h3>' + esc(c.name) + '</h3>' +
         '<span class="muted">' + used + ' مستخدم في الشركة دي</span></div>' +
         (i === 0 ? roleBody(k) : '<div style="padding:12px 16px"><button class="btn sm" data-roleopen="' + k + '">اعرض شاشات الصلاحية دي</button></div>') +
         '</div>';
