@@ -4588,7 +4588,7 @@ var GM_XLSX = (function () {
     setTimeout(auditLoad, 40);
     return '<div class="page-head"><div><h1>السجل</h1></div></div><div id="auditServer"></div><div class="card">' +
       (db.audit.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
-        db.audit.map(function (a) { return '<tr><td class="mono">' + a.ts.replace('T', ' ').slice(0, 16) + '</td><td>' + esc(a.user || 'مستخدم غير معروف') + '</td><td>' + esc(a.action) + '</td><td>' + esc(auditDetailAr(a.action, a.detail)) + '</td></tr>'; }).join('') + '</tbody></table></div>'
+        db.audit.map(function (a) { return '<tr><td class="mono">' + a.ts.replace('T', ' ').slice(0, 16) + '</td><td>' + esc((a.user && String(a.user).trim() !== '—') ? a.user : 'مستخدم غير معروف') + '</td><td>' + esc(a.action) + '</td><td>' + esc(auditDetailAr(a.action, a.detail)) + '</td></tr>'; }).join('') + '</tbody></table></div>'
         : '<p class="empty">مفيش عمليات مسجلة.</p>') + '</div>';
   };
 
