@@ -260,11 +260,99 @@ var GM_TEAM = (function () {
     return { text: 'أنا ' + who.name + ' — قوللي عايز تعرف إيه.' };
   }
 
+
+  /* ---------- الاجتماع: محادثة حقيقية بين المدراء ----------
+     كل واحد بيتكلم من أرقام شغله هو، وبيسأل زميله اللي في إيده الحاجة.
+     مفيش سؤال افتراضي: الأسئلة بتتولد من النقص الحقيقي في الدفتر.
+     وآخر سطر قرار من صاحب الحاجة المفتوحة، بالاسم والرقم. */
+  function qtyOf(db, id) {
+    var t = 0;
+    (db.moves || []).forEach(function (m) { if (m.itemId === id && !m.reversed) t += Number(m.qty) || 0; });
+    return t;
+  }
+  function meeting(db) {
+    var turns = [];
+    var nameOf = function (id) { var e = ROSTER.filter(function (x) { return x.id === id; })[0]; return e ? e.name : ''; };
+    var say = function (id, text, kind) { turns.push({ id: id, name: nameOf(id), text: text, kind: kind || '' }); };
+
+    var cash = cashOf(db);
+    var rec = Math.abs(sumDocs(db, ['receipt'], 'pay'));
+    var pay = Math.abs(sumDocs(db, ['payment'], 'pay'));
+    var exp = sumDocs(db, ['expense'], 'total');
+    var invs = (db.docs || []).filter(function (d) { return d.kind === 'invoice' && !d.reversed; });
+    var invTot = sumDocs(db, ['invoice'], 'total');
+    var noPrice = (db.items || []).filter(function (i) { return !(Number(i.price) > 0) && !(Number(i.sell) > 0); });
+    var moves = (db.moves || []).filter(function (m) { return !m.reversed; });
+    var ins = moves.filter(function (m) { return Number(m.qty) > 0; }).length;
+    var outs = moves.filter(function (m) { return Number(m.qty) < 0; }).length;
+    var under = (db.items || []).filter(function (i) { return Number(i.min) > 0 && qtyOf(db, i.id) < Number(i.min); });
+    var prods = (db.docs || []).filter(function (d) { return d.kind === 'production' && !d.reversed; });
+    var noRate = (db.stages || []).filter(function (s) { return !(Number(s.rate) > 0); });
+    var runs = auditRuns();
+    var r0 = runs[0] || null;
+
+    /* ١) المالي بيفتح بالخزنة */
+    say('finance', 'نبدأ بالخزنة: الرصيد دلوقتي ' + num(cash) + ' ج.م. دخل تحصيلات ' + num(rec) + '، خرج مدفوعات للموردين ' + num(pay) + ' ومصاريف ' + num(exp) + '.');
+
+    /* ٢) الحسابات: الفواتير والأصناف */
+    say('acc', invs.length
+      ? ('الفواتير المسجلة ' + invs.length + ' بإجمالي ' + num(invTot) + ' ج.م' + (noPrice.length ? '، وفيه ' + noPrice.length + ' صنف من غير سعر بيع.' : '، وكل الأصناف عليها سعر.'))
+      : 'لسه مفيش فاتورة مسجلة على الشركة دي، فمفيش مبيعات أقول عليها رقم.');
+
+    /* ٣) المخزن */
+    say('store', moves.length
+      ? ('الحركات ' + moves.length + ' (' + ins + ' دخول و' + outs + ' خروج) على ' + (db.items || []).length + ' صنف' + (under.length ? '، وفيه ' + under.length + ' صنف تحت حد التنبيه: ' + under.slice(0, 2).map(function (i) { return i.name; }).join(' و') + '.' : '، ومفيش صنف تحت حد التنبيه.'))
+      : 'مفيش حركة مخزون واحدة مسجلة، فمش هقدر أقول أرصدة.');
+
+    /* ٤) الموارد البشرية */
+    say('hr', prods.length
+      ? ('أوامر التشغيل ' + prods.length + ' والمراحل ' + (db.stages || []).length + (noRate.length ? '، ومنها ' + noRate.length + ' مرحلة من غير سعر قطعة — الأجر بيتحسب ناقص.' : '، وكل مرحلة لها سعر قطعة.'))
+      : 'مفيش أمر تشغيل عليه عمالة، فمفيش أجور تتحسب.');
+
+    /* ٥) الجودة */
+    say('qc', r0
+      ? ('آخر فحص حسابات: ' + (r0.failed ? r0.failed + ' فرق محتاج مراجعة' : 'كل البنود سليمة') + ' من ' + ((r0.checks || []).length) + ' بند.')
+      : 'لسه مفيش فحص حسابات متسجل على الشركة دي — أول ما يتسجل هجيب نتيجته.');
+
+    /* ٦) الكلام المتبادل: سؤال من اللي محتاج للي في إيده الحاجة */
+    var open = [];
+    if (noPrice.length) {
+      say('finance', 'منى، الأسعار الناقصة دي بتأخر التحصيل؟', 'ask');
+      say('acc', 'أيوه — ' + noPrice.length + ' صنف مش هيتسعّر صح، فالفواتير بتطلع ناقصة والتحصيل بيتأخر. هظبطهم واحد واحد.', 'ans');
+      open.push({ by: 'acc', what: 'يكمّل سعر ' + noPrice.length + ' صنف', why: 'الأسعار الناقصة' });
+    }
+    if (under.length) {
+      say('store', 'سيد، ' + under.length + ' صنف تحت حد التنبيه — محتاج أمر شراء قبل ما يخلص.', 'ask');
+      say('finance', 'تمام، هجهّز المبلغ من الخزنة وأقولك قبل ما تطلب.', 'ans');
+      open.push({ by: 'store', what: 'يطلب ' + under.length + ' صنف تحت الحد', why: 'الأصناف الناقصة' });
+    }
+    if (noRate.length) {
+      say('hr', 'المراحل اللي من غير سعر قطعة (' + noRate.length + ') بتخلّي أجر العمال ناقص — محتاجة تسعير.', 'ask');
+      say('acc', 'هعدي على المراحل دي وأسعّرها مع أمر التشغيل اللي بعدها.', 'ans');
+      open.push({ by: 'acc', what: 'يسعّر ' + noRate.length + ' مرحلة', why: 'أسعار القطعة' });
+    }
+    if (r0 && r0.failed) {
+      say('qc', 'فيه ' + r0.failed + ' فرق في آخر فحص — محتاج مراجعة قبل ما يكبر.', 'ask');
+      say('finance', 'هفتح الفرق ده وأراجعه على مستنداته وأرد عليك.', 'ans');
+      open.push({ by: 'finance', what: (r0.failed === 1 ? 'يراجع الفرق اللي في الفحص' : 'يراجع ' + r0.failed + ' فروق في الفحص'), why: 'فروق الفحص' });
+    }
+    if (!open.length) {
+      say('qc', 'الأرقام مطابقة والحركات مربوطة بمستنداتها — مفيش حاجة مفتوحة عليّا.', 'ans');
+    }
+
+    /* ٧) القرار */
+    var decision = open.length
+      ? { by: open[0].by, name: nameOf(open[0].by), text: 'القرار: ' + nameOf(open[0].by) + ' ' + open[0].what + ' قبل قفل الشهر. الباقي ماشي زي ما هو.' }
+      : { by: 'finance', name: nameOf('finance'), text: 'القرار: مفيش حاجة مفتوحة — الأرقام مطابقة والشغل ماشي. نراجع تاني الأسبوع الجاي.' };
+
+    return { turns: turns, decision: decision, open: open.length };
+  }
+
   var STATE_AR = { work: 'شغال', wait: 'مستني بيانات', idle: 'متوقف' };
   var PLACE_AR = { desk: 'على مكتبه', meet: 'في الاجتماع', brk: 'في البريك', wc: 'في الحمام' };
 
   return {
     ROSTER: ROSTER, PROBES: PROBES, STATE_AR: STATE_AR, PLACE_AR: PLACE_AR,
-    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction, answer: answer, SCOPE: SCOPE
+    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction, answer: answer, SCOPE: SCOPE, meeting: meeting
   };
 })();
