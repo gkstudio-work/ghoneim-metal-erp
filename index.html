@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='c691606fae22';window.GM_BUILD_FP='c691606fae22';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T12:09:39Z';</script>
+<script>window.GM_BUILD='6cdabe41f17f';window.GM_BUILD_FP='6cdabe41f17f';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T13:32:56Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -4212,7 +4212,22 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
             try { store = (opts3 && opts3.storage) || (typeof localStorage !== 'undefined' ? localStorage : null); } catch (eSt) { store = null; }
             var sig = {};
             try { sig = JSON.parse((store && store.getItem(SIGK)) || '{}') || {}; } catch (eSg) { sig = {}; }
-            let fresh = docs.filter(function (r) {
+            /* أول مزامنة على جهاز لسه ماعندهوش بصمات: بنبني البصمة من اللي على السيرفر
+               قبل الرفع. غير كده كل مستند بيتحسب «جديد» والسجل بيتملى بسطور مالهاش معنى.
+               المقارنة بالمحتوى (نوع/رقم/حالة/عكس/صافي/تكلفة/تاريخ) مش بالوجود. */
+            var seedP = Promise.resolve();
+            if (!Object.keys(sig).length) {
+              seedP = call('documents?select=id,kind,no,status,reversed,net_amt,total_cost,doc_date&company_id=eq.' + encodeURIComponent(companyId))
+                .then(function (txt) {
+                  var rows = [];
+                  try { rows = JSON.parse(txt || '[]') || []; } catch (eP) { rows = []; }
+                  if (Array.isArray(rows)) rows.forEach(function (r) {
+                    sig[String(r.id)] = [r.kind, r.no, r.status, r.reversed, r.net_amt, r.total_cost, r.doc_date].join('|');
+                  });
+                }, function () { /* ماقدرناش نقرا: بنكمل بالبصمة الفاضية زي الأول */ });
+            }
+            return seedP.then(function () {
+            var fresh = docs.filter(function (r) {
               var k = String(r.id || '');
               if (!k) return false;
               var s2 = [r.kind, r.no, r.status, r.reversed, r.net_amt, r.total_cost, r.doc_date].join('|');
@@ -4221,24 +4236,27 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
               return true;
             });
             try { if (store) store.setItem(SIGK, JSON.stringify(sig)); } catch (eSg2) { }
-            if (fresh.length) {
-              var who2 = String((opts3 && opts3.actor) || '').trim();
-              /* بس المستندات اللي اتعدلت على الجهاز ده — مش اللي جاية من جهاز تاني */
-              var mineDocs = null;
-              try { mineDocs = read(localDocsKey(), []); } catch (eM) { mineDocs = []; }
-              if (Array.isArray(mineDocs) && mineDocs.length) {
-                fresh = fresh.filter(function (r) { return mineDocs.indexOf(String(r.id)) >= 0; });
-                try { write(localDocsKey(), mineDocs.filter(function (id) { return !fresh.some(function (r) { return String(r.id) === id; }); })); } catch (eM2) { }
-              }
-              var body = fresh.map(function (r) {
-                /* الاسم الأول في التفاصيل: أي جهاز يفتح السجل يعرف مين عمل الحركة */
-                var amt = Number(r.net_amt) || Number(r.total_cost) || 0;
-                return { company_id: companyId, user_id: me, action: 'حفظ مستند',
-                  detail: (who2 ? who2 + ' — ' : '') + String(r.kind || '') + ' ' + String(r.no || '') + (amt ? ' — ' + amt : '') };
-              });
-              call('audit_log', { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
-                .catch(function () { });
+            /* رفعة كاملة مالهاش أي تغيير: مفيش سطر في السجل خالص */
+            if (!fresh.length) return { ok: true, failed: failed };
+            var who2 = String((opts3 && opts3.actor) || '').trim();
+            /* بس المستندات اللي اتعدلت على الجهاز ده — مش اللي جاية من جهاز تاني */
+            var mineDocs = null;
+            try { mineDocs = read(localDocsKey(), []); } catch (eM) { mineDocs = []; }
+            if (Array.isArray(mineDocs) && mineDocs.length) {
+              fresh = fresh.filter(function (r) { return mineDocs.indexOf(String(r.id)) >= 0; });
+              try { write(localDocsKey(), mineDocs.filter(function (id) { return !fresh.some(function (r) { return String(r.id) === id; }); })); } catch (eM2) { }
             }
+            if (!fresh.length) return { ok: true, failed: failed };
+            var body = fresh.map(function (r) {
+              /* الاسم الأول في التفاصيل: أي جهاز يفتح السجل يعرف مين عمل الحركة */
+              var amt = Number(r.net_amt) || Number(r.total_cost) || 0;
+              return { company_id: companyId, user_id: me, action: 'حفظ مستند',
+                detail: (who2 ? who2 + ' — ' : '') + String(r.kind || '') + ' ' + String(r.no || '') + (amt ? ' — ' + amt : '') };
+            });
+            return call('audit_log', { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
+              .catch(function () { })
+              .then(function () { return { ok: true, failed: failed }; });
+            });
           }
           return { ok: true, failed: failed };
         });
