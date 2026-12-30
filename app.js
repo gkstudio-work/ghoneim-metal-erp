@@ -192,6 +192,27 @@ var GM_XLSX = (function () {
     return id;
   }
   function coName(id) { var c = coFind(id || coActive()); return c ? c.name : ''; }
+  /* أي خطأ برمجي: رسالة عربي واحدة للمستخدم + النص التقني في السجل — مفيش stack على الشاشة */
+  try {
+    window.addEventListener('error', function (ev) {
+      try {
+        var msg = String((ev && ev.message) || 'خطأ');
+        try { if (window.GM && GM.log && typeof db !== 'undefined' && db) GM.log(db, 'خطأ في الشاشة', msg.slice(0, 300)); } catch (eL) { }
+        if (window.__gmErrShown) return;
+        window.__gmErrShown = setTimeout(function () { window.__gmErrShown = null; }, 8000);
+        try { toast('حصل خطأ في الشاشة دي — ابعتلي صورة الرسالة دي', true); } catch (eT) { }
+      } catch (e) { }
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      try {
+        var r = (ev && ev.reason) || {};
+        var m = String(r.message || r || '');
+        if (!m) return;
+        try { if (window.GM && GM.log && typeof db !== 'undefined' && db) GM.log(db, 'وعد فشل', m.slice(0, 300)); } catch (eL) { }
+      } catch (e) { }
+    });
+  } catch (eE) { }
+
   /* نوع الشركة اللي مفتوحة دلوقتي: شركة البلاستيك نوعها 'plastics' */
   function coKindNow() { var c = coFind(coActive()); return c ? String(c.kind || '') : ''; }
   /* شاشات حاسبة الشريك السريع بتاعة خط الحديد: 50% للشريك و50% علينا.
@@ -2876,8 +2897,14 @@ var GM_XLSX = (function () {
   /* ---------- شريط السحابة الواقفة ----------
      المزامنة مفتوحة على الجهاز، بس السحابة نفسها مش جاهزة (مش بترد أو المشروع واقف).
      في الحالة دي مفيش أي نسخة بتطلع بره الجهاز، ولازم تبان فوق أي شاشة مش مستخبية في الإعدادات. */
+  /* البانر بيظهر بس لما محاولة اتصال حقيقية تفشل — مش لمجرد إن المزامنة لسه مابدأتش.
+     (كان بيظهر أحمر على شاشة أول ما يفتح، وهو لسه ماجربش يتصل أصلاً.) */
   function cloudIsDown() {
-    try { return !!(syncOn() && !cloudReady()); } catch (e) { return false; }
+    try {
+      if (!syncOn() || cloudReady()) return false;
+      var f = null; try { f = JSON.parse(localStorage.getItem('gm_sync_fail') || 'null'); } catch (e2) { f = null; }
+      return !!(f && f.table);
+    } catch (e) { return false; }
   }
   function cloudDownBar() {
     if (!cloudIsDown()) return '';
@@ -2891,7 +2918,7 @@ var GM_XLSX = (function () {
     } catch (e2) { }
     var when = last
       ? ('آخر نسخة سحابية ناجحة للشركة دي كانت <b dir="ltr">' + esc(CLOUDBK.label(last.at)) + '</b> — أي شغل بعد التاريخ ده على الجهاز بس.')
-      : 'ومفيش أي نسخة سحابية للشركة دي اتعملت قبل كده.';
+      : 'ومفيش نسخة سحابية اتسجلت من الجهاز ده للشركة دي.';
     /* على شاشة الإعدادات نفسها: مفيش معنى نبعتله لنفس الشاشة. بنوّديه على الكارت وننوّره. */
     var here = (location.hash === '#/settings');
     var action = here
@@ -6370,8 +6397,11 @@ var GM_XLSX = (function () {
     esc: esc,
     hidePrices: hidePrices,
     openModal: openModal,
+    closeModal: closeModal,
     allowed: allowed,
     GM: GM,
+    coName: function () { try { return coName(coActive()) || 'الشركة'; } catch (e) { return 'الشركة'; } },
+    coActive: function () { try { return coActive(); } catch (e) { return ''; } },
     fmtDate: function (d) {
       try {
         var hh = d.getHours(), mm = d.getMinutes();
