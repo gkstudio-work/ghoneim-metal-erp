@@ -3794,6 +3794,25 @@ var GM_XLSX = (function () {
         أي فشل في أي خطوة: الأمر يفضل pending والمستند يفضل محفوظ. مفيش مستند بيضيع.
      ٣) الأمر بيتنفّذ مرة واحدة: المستندات الناتجة بتتشال عليها بصمة الأمر (src.commandId)،
         فلو الأمر اتقرا تاني (نفس الدورة أو بعد إعادة تحميل) مابنعملش نسخة جديدة. */
+  /* اسم اللي شغال على الجهاز ده: بيتسأل مرة واحدة بعد الانضمام، وبيتخزن،
+     وكل حركة بتتسجل باسمه في سجل الحركة وعلى المستند */
+  var ACTOR_KEY = 'gm_actor_name';
+  function actorName() { try { return String(localStorage.getItem(ACTOR_KEY) || ''); } catch (e) { return ''; } }
+  function actorSet(nm) {
+    var v = String(nm || '').trim();
+    if (!v) return '';
+    try { localStorage.setItem(ACTOR_KEY, v); } catch (e) { }
+    try { GM.setActor(v); } catch (e2) { }
+    return v;
+  }
+  function actorAsk() {
+    if (actorName()) return;
+    formModal('اسمك إيه؟', [{ name: 'nm', label: 'الاسم اللي يظهر في سجل الحركة' }], 'حفظ', function (d) {
+      var v = actorSet(d.nm);
+      if (!v) { toast('اكتب اسمك الأول', true); return false; }
+      toast('تمام يا ' + v + ' — حركاتك هتتسجل باسمك');
+    });
+  }
   function inboxAutoOn() {
     try { return localStorage.getItem('gm_inbox_auto:' + coActive()) === '1'; } catch (e) { return false; }
   }
@@ -7564,6 +7583,8 @@ var GM_XLSX = (function () {
           map[coActive()] = uuid;
           try { localStorage.setItem('gm_sync_co_map', JSON.stringify(map)); } catch (e) { }
           SYNC_STATE.companyId = uuid;
+          /* الجهاز اللي انضم لازم يكون ليه اسم — كل حركة بيعملها بتتسجل باسمه */
+          try { actorAsk(); } catch (eA) { }
           tr.get('companies?id=eq.' + encodeURIComponent(uuid) + '&select=name').then(function (rows) {
             if (Array.isArray(rows) && rows[0] && rows[0].name) coRename(coActive(), rows[0].name);
             toast('اتضفت للشركة — بننزّل الدفتر دلوقتي');
@@ -9324,6 +9345,7 @@ var GM_XLSX = (function () {
   try {
     var s0 = JSON.parse(localStorage.getItem('gm_session') || 'null');
     if (s0 && (s0.name || s0.phone)) GM.setActor(s0.name || s0.phone);
+    else if (actorName()) GM.setActor(actorName());
   } catch (e0) { }
   if (dataGate(BOOT_DATA_V)) return;   /* الدفتر أحدث من البرنامج: مفيش فتح، رسالة وزرار تنزيل */
   render();

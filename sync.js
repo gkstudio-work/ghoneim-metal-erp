@@ -656,8 +656,11 @@
             });
             try { if (store) store.setItem(SIGK, JSON.stringify(sig)); } catch (eSg2) { }
             if (fresh.length) {
+              var who2 = String((opts3 && opts3.actor) || '').trim();
               var body = fresh.map(function (r) {
-                return { company_id: companyId, user_id: me, action: 'حفظ مستند', detail: String(r.kind || '') + ' ' + String(r.no || '') };
+                /* الاسم الأول في التفاصيل: أي جهاز يفتح السجل يعرف مين عمل الحركة */
+                return { company_id: companyId, user_id: me, action: 'حفظ مستند',
+                  detail: (who2 ? who2 + ' — ' : '') + String(r.kind || '') + ' ' + String(r.no || '') };
               });
               call('audit_log', { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
                 .catch(function () { });
