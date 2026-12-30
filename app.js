@@ -2727,7 +2727,8 @@ var GM_XLSX = (function () {
         if (g && !g.error) {
           /* فشل الدفعة التلقائية مايعديش في صمت: بيتقال للمستخدم في نفس اللحظة */
           var gw = g.settleError ? (' — تنبيه: الدفعة التلقائية مرفوضة: ' + g.settleError) : (g.settleNote ? (' — ' + g.settleNote) : '');
-          toast('استلام ' + g.no + ' — ' + GM.money(GM.docTotal(g)) + gw, !!g.settleError);
+          var zcw = (g.zeroCost && g.zeroCost.length) ? (' — ⚠ تكلفة صفر: ' + g.zeroCost.join(' · ') + '. سجّل سعر الشراء عشان التكلفة تبان.') : '';
+          toast('استلام ' + g.no + ' — ' + GM.money(GM.docTotal(g)) + gw + zcw, !!g.settleError || !!zcw);
         }
       }
       else if (kind === 'deliver') { var r2 = act(function () { return GM.deliverSO(db, id, qtys); }); if (r2 && r2.ok) toast('تسليم ' + r2.ok.no); }
@@ -2742,6 +2743,19 @@ var GM_XLSX = (function () {
           return;
         }
         var r3 = act(function () { return GM.invoiceSO(db, id, qtys); });
+        /* تكلفة صفر + سعر بيع = ربح ١٠٠٪: بنوقف ونشرح ونطلب تأكيد صريح */
+        if (r3 && r3.needZeroCostOk) {
+          var zc = r3.needZeroCostOk;
+          confirmBox('ربح ١٠٠٪ — متأكد؟',
+            '<div style="background:#fff4e5;border:1px solid #f0b429;border-radius:8px;padding:8px 10px;margin:0 0 8px;line-height:1.9"><b>⚠ تحذير:</b> الأصناف دي تكلفتها في المخزن <b>صفر</b>، فلو فوتّرتها بالسعر ده الربح هيطلع ١٠٠٪ ومش حقيقي:</div>' +
+            '<div style="line-height:2">' + zc.map(function (x) { return '• ' + esc(x); }).join('<br>') + '</div>' +
+            '<p class="muted" style="margin:10px 0 0">لو ده صح (هدية، عينة، بضاعة قديمة مسجلة من غير تكلفة) كمّل. لو مش صح، سجّل استلام أو أمر تشغيل بتكلفته الأول.</p>',
+            'متأكد — أصدر الفاتورة', function () {
+              var r4 = act(function () { return GM.invoiceSO(db, id, qtys, { allowZeroCost: true }); });
+              if (r4 && r4.ok) { toast('فاتورة ' + r4.ok.no + ' — ' + GM.money(GM.docTotal(r4.ok))); save(); render(); }
+            });
+          return;
+        }
         /* الترقيم بيتقفل بعد أول فاتورة متسلسلة فعلية — من غير ما يتغير أي رقم موجود */
         try {
           if (r3 && r3.ok && String(stT.invPrefix || '').trim() && !stT.invLocked) {
@@ -7365,8 +7379,14 @@ var GM_XLSX = (function () {
       var matsTxt = (pr.mats || []).length
         ? ' هيتصرف من المخزن: ' + pr.mats.map(function (m) { return GM.fmt(m.qty) + ' ' + item(m.itemId).name; }).join(' · ') + '.'
         : '';
-      confirmBox('إنهاء ' + pr.no, 'هيتضاف ' + GM.fmt(pr.qty) + ' ' + item(pr.itemId).name + ' للمخزن.' + matsTxt + ' أجور العمالة ' + GM.money(GM.labourTotal(pr)) + '.', 'إنهاء', function () {
-        var r = act(function () { return GM.finishPR(db, pr.id); }); if (r) toast('اتقفل ودخل المخزن');
+      var noMats = !((pr.mats || []).some(function (m) { return m && m.itemId && Number(m.qty) > 0; }));
+      var noLabour = !((Number(GM.labourTotal(pr)) || 0) > 0);
+      var zeroWarn = (noMats && noLabour)
+        ? '<div style="background:#fff4e5;border:1px solid #f0b429;border-radius:8px;padding:8px 10px;margin:8px 0;line-height:1.9"><b>⚠ تحذير:</b> الأمر ده مفيهوش خامات ولا أجور. يعني ' +
+          item(pr.itemId).name + ' هيدخل المخزن <b>بتكلفة صفر</b>، وأي بيع ليه هيطلع <b>ربح ١٠٠٪</b> ومش هتبان تكلفته الحقيقية.</div>'
+        : '';
+      confirmBox('إنهاء ' + pr.no, zeroWarn + 'هيتضاف ' + GM.fmt(pr.qty) + ' ' + item(pr.itemId).name + ' للمخزن.' + matsTxt + ' أجور العمالة ' + GM.money(GM.labourTotal(pr)) + '.', (noMats && noLabour) ? 'متأكد — اقفله بتكلفة صفر' : 'إنهاء', function () {
+        var r = act(function () { return GM.finishPR(db, pr.id, { allowNoMats: true }); }); if (r) toast('اتقفل ودخل المخزن');
       });
       return;
     }

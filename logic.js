@@ -764,6 +764,9 @@ var GM = (function () {
     grn.autoPayId = (st1.ok && st1.ok.id) || '';
     if (st1.error) { grn.settleError = st1.error; log(db, 'دفعة تلقائية مرفوضة', grn.no + ' — ' + st1.error); }
     if (st1.note) grn.settleNote = st1.note;
+    /* استلام بتكلفة صفر: بنقولها للكاشير في نفس اللحظة — مفيش تصحيح تلقائي لأي رقم */
+    grn.zeroCost = lines.filter(function (l) { return !(Number(l.price) > 0); })
+      .map(function (l) { return qtyName(db, l.itemId); });
     return grn;
   }
   /* الحجز ممنوع يخلّي «المتاح» بالسالب: أمر البيع بيحجز كمية، فلو الكمية أكبر من
@@ -859,7 +862,7 @@ var GM = (function () {
     return { ok: dn };
   }
   function soToInvoice(l) { return Math.max(0, (Number(l.delivered) || 0) - (Number(l.invoiced) || 0)); }
-  function invoiceSO(db, soId, qtys) {
+  function invoiceSO(db, soId, qtys, opts) {
     var so = db.docs.find(function (x) { return x.id === soId; });
     if (!so || so.reversed) return { error: 'الأمر غير موجود' };
     var badSo = checkLines(so.lines, 'invoice'); if (badSo) return { error: 'مش هينفع نعمل فاتورة: ' + badSo };
@@ -890,6 +893,10 @@ var GM = (function () {
       lines.push({ id: uid('l'), soLineId: l.id, itemId: l.itemId, qty: q, price: l.price, type: l.type || '', pieces: l.pieces || 0, unitName: l.unitName || '', factor: lineFactor(db, l), taxRate: tr, taxAmt: Math.round(netL * tr) / 100, cost: lineCost, took: took });
     });
     if (badInv.length) return { error: 'كمية أكبر من المسلَّم — ' + badInv.join('، ') };
+    /* تكلفة صفر + سعر بيع = ربح ١٠٠٪. ممنوع تعدّي من غير تأكيد صريح من اللي بيبيع. */
+    var zeroCost = lines.filter(function (l) { return !(Number(l.cost) > 0) && (Number(l.price) || 0) > 0; })
+      .map(function (l) { return qtyName(db, l.itemId) + ' — ' + fmt(l.qty) + ' × ' + fmt(l.price) + ' ج.م'; });
+    if (zeroCost.length && !(opts && opts.allowZeroCost)) return { needZeroCostOk: zeroCost };
     if (!lines.length) {
       if (so.lines.some(function (l) { return soToInvoice(l) > 0; })) return { error: 'مفيش كمية محددة للفاتورة' };
       if (so.lines.some(function (l) { return (Number(l.delivered) || 0) > 0; })) return { error: 'الأمر مفوتر بالكامل' };
@@ -1173,11 +1180,16 @@ var GM = (function () {
     });
     return r2(total);
   }
-  function finishPR(db, id) {
+  function finishPR(db, id, opts) {
     var d = db.docs.find(function (x) { return x.id === id; });
     if (!d || d.kind !== 'production') return { error: 'أمر التشغيل غير موجود' };
     if (d.status === 'done') return { error: 'الأمر مقفول بالفعل' };
     if (!(d.qty > 0)) return { error: 'الكمية لازم أكبر من صفر' };
+    /* أمر تشغيل من غير خامات ولا أجور: المنتج بيدخل المخزن بتكلفة صفر، وأي بيع ليه
+       بيطلع ربح ١٠٠٪. بنوقف ونطلب تأكيد صريح — مفيش تصحيح تلقائي لأي رقم. */
+    var anyMat = ((d.mats || []).some(function (m) { return m && m.itemId && Number(m.qty) > 0; }));
+    var anyLabour = (Number(labourTotal(d)) || 0) > 0;
+    if (!anyMat && !anyLabour && !(opts && opts.allowNoMats)) return { needNoMatsOk: true };
     /* الخامات المستهلكة: بتتصرف من المخزن الرئيسي قبل ما المنتج يدخل — لو مش كفاية مابنعملش حاجة */
     var mats = (d.mats || []).filter(function (m) { return m.itemId && Number(m.qty) > 0; });
     var shortMats = [];
