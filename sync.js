@@ -24,6 +24,8 @@
        الشيكات وfastPartners/fastDeals/fastMoves موديولات محدش بينادي عليها من الواجهة،
        فمفيش داعي نرفع شرائح فاضية باسمها. */
     var SLICES = ['stocktakes', 'stages', 'assets'];
+    /* إعدادات الأدوار (مين يشوف الأسعار) لازم تبقى واحدة على كل الأجهزة — بتتزامن كسجل واحد */
+    var ROLES_SLICE = 'rolesCfg';
 
     function rowsOf(db) {
       var out = {};
@@ -73,6 +75,8 @@
         put('stock_moves', m.id, { id: m.id, move_date: m.date, item_id: m.itemId, wh_id: m.whId,
           qty: Number(m.qty) || 0, cost: Number(m.cost) || 0, kind: m.kind, document_id: m.docId || null, doc_no: m.docNo || null });
       });
+      /* إعدادات الأدوار: سجل واحد بيتزامن، عشان المحاسب على أي جهاز يشوف نفس الصلاحيات */
+      try { put('gm_slices', ROLES_SLICE + ':cfg', { slice: ROLES_SLICE, id: 'cfg', data: (db.rolesCfg || {}) }); } catch (eRC) { }
       /* أي شريحة جديدة في الدفتر بتتزامن من هنا — من غير كود جديد */
       SLICES.forEach(function (key) {
         (db[key] || []).forEach(function (rec) {
@@ -416,6 +420,12 @@
             else if (Number(pold.amount) !== amt) { pold.amount = amt; applied++; }
           }
         } else if (t === 'gm_slices') {
+          if (row.slice === ROLES_SLICE) {
+            /* إعدادات الأدوار جاية من جهاز تاني: بناخدها زي ما هي */
+            var rc = row.data || {};
+            if (JSON.stringify(db.rolesCfg || {}) !== JSON.stringify(rc)) { db.rolesCfg = rc; applied++; }
+            return;
+          }
           if (SLICES.indexOf(row.slice) < 0) return;   /* شريحة مش في القايمة: مابتتطبقش */
           var rec = row.data || {};
           if (!rec.id) return;

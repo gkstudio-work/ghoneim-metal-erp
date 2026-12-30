@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='76996a809149';window.GM_BUILD_FP='76996a809149';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T03:47:26Z';</script>
+<script>window.GM_BUILD='98b0d47a7a68';window.GM_BUILD_FP='98b0d47a7a68';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T03:53:58Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -3555,6 +3555,8 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
        الشيكات وfastPartners/fastDeals/fastMoves موديولات محدش بينادي عليها من الواجهة،
        فمفيش داعي نرفع شرائح فاضية باسمها. */
     var SLICES = ['stocktakes', 'stages', 'assets'];
+    /* إعدادات الأدوار (مين يشوف الأسعار) لازم تبقى واحدة على كل الأجهزة — بتتزامن كسجل واحد */
+    var ROLES_SLICE = 'rolesCfg';
 
     function rowsOf(db) {
       var out = {};
@@ -3604,6 +3606,8 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
         put('stock_moves', m.id, { id: m.id, move_date: m.date, item_id: m.itemId, wh_id: m.whId,
           qty: Number(m.qty) || 0, cost: Number(m.cost) || 0, kind: m.kind, document_id: m.docId || null, doc_no: m.docNo || null });
       });
+      /* إعدادات الأدوار: سجل واحد بيتزامن، عشان المحاسب على أي جهاز يشوف نفس الصلاحيات */
+      try { put('gm_slices', ROLES_SLICE + ':cfg', { slice: ROLES_SLICE, id: 'cfg', data: (db.rolesCfg || {}) }); } catch (eRC) { }
       /* أي شريحة جديدة في الدفتر بتتزامن من هنا — من غير كود جديد */
       SLICES.forEach(function (key) {
         (db[key] || []).forEach(function (rec) {
@@ -3947,6 +3951,12 @@ if (typeof module !== 'undefined') module.exports = FASTPARTNER;
             else if (Number(pold.amount) !== amt) { pold.amount = amt; applied++; }
           }
         } else if (t === 'gm_slices') {
+          if (row.slice === ROLES_SLICE) {
+            /* إعدادات الأدوار جاية من جهاز تاني: بناخدها زي ما هي */
+            var rc = row.data || {};
+            if (JSON.stringify(db.rolesCfg || {}) !== JSON.stringify(rc)) { db.rolesCfg = rc; applied++; }
+            return;
+          }
           if (SLICES.indexOf(row.slice) < 0) return;   /* شريحة مش في القايمة: مابتتطبقش */
           var rec = row.data || {};
           if (!rec.id) return;
