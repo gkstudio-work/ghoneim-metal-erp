@@ -3789,40 +3789,116 @@ var GM_XLSX = (function () {
     });
   }
   /* تنفيذ تلقائي: الأمر اللي بياناته كاملة بيتسجل لوحده من غير ما حد يدوس «سجّل».
-     اللي ناقص بيفضل مستني وبيظهر بسؤاله في الشاشة — مفيش تخمين ومفيش مستند ناقص. */
+     اللي ناقص بيفضل مستني وبيظهر بسؤاله في الشاشة — مفيش تخمين ومفيش مستند ناقص.
+
+     قواعد صارمة في الدالة دي (كل واحدة اتكسرت قبل كده واتصلحت):
+     ١) مفتاح لكل شركة، افتراضيًا مقفول: مفيش تنفيذ تلقائي على شركة غير لما حد يفعّله بنفسه.
+     ٢) الترتيب: نفّذ → احفظ على الجهاز → ارفع → وبعد نجاح الرفع بس علّم الأمر applied.
+        أي فشل في أي خطوة: الأمر يفضل pending والمستند يفضل محفوظ. مفيش مستند بيضيع.
+     ٣) الأمر بيتنفّذ مرة واحدة: المستندات الناتجة بتتشال عليها بصمة الأمر (src.commandId)،
+        فلو الأمر اتقرا تاني (نفس الدورة أو بعد إعادة تحميل) مابنعملش نسخة جديدة. */
+  function inboxAutoOn() {
+    try { return localStorage.getItem('gm_inbox_auto:' + coActive()) === '1'; } catch (e) { return false; }
+  }
+  function inboxAutoSet(on) {
+    try { localStorage.setItem('gm_inbox_auto:' + coActive(), on ? '1' : '0'); } catch (e) { }
+  }
+  function inboxAutoPullFlag(c) {
+    /* المفتاح متخزن على السيرفر لكل شركة (companies.inbox_auto) وبيتقرا هنا */
+    if (!c || !c.tr || !c.companyId) return;
+    try {
+      c.tr.get('companies?select=inbox_auto&id=eq.' + encodeURIComponent(c.companyId)).then(function (rows) {
+        var v = (Array.isArray(rows) && rows[0] && rows[0].inbox_auto) ? '1' : '0';
+        inboxAutoSet(v === '1');
+      }, function () { });
+    } catch (e) { }
+  }
+  function inboxDocsOfCommand(cmdId) {
+    return (db.docs || []).filter(function (d) { return d && d.src && String(d.src.commandId) === String(cmdId); });
+  }
+  function inboxCmdMark(c, row, patch) {
+    try {
+      c.tr.patch('inbox_commands?id=eq.' + encodeURIComponent(row.id), Object.assign({ rev: (Number(row.rev) || 0) + 1 }, patch))
+        .then(function () { }, function () { });
+    } catch (e) { }
+  }
   function inboxAuto() {
     var c = inboxCtx(); if (c.error) return;
+    /* المفتاح لكل شركة: أول مرة بنقراه من السيرفر، وبعد كده من الكاش.
+       الافتراضي مقفول — مفيش تنفيذ تلقائي على أي شركة غير لما حد يفعّله بنفسه. */
+    var cached = null;
+    try { cached = localStorage.getItem('gm_inbox_auto:' + coActive()); } catch (eC0) { }
+    if (cached === null) { inboxAutoPullFlag(c); return; }
+    if (cached !== '1') return;
     c.tr.get('inbox_commands?company_id=eq.' + encodeURIComponent(c.companyId) + '&status=eq.pending&order=created_at.asc&limit=20')
       .then(function (rows) {
         if (!Array.isArray(rows) || !rows.length) return;
-        var made = 0;
+        var applied = [];                 /* أوامر اتنفّذت أو كانت مت نفّذة قبل كده */
+        var seen = {};                    /* نفس الأمر مرتين في نفس الدورة */
         rows.forEach(function (row) {
-          var d = GM_INBOX.describe(db, row.parsed || {});
-          if (!d.ok) return;
-          var r = GM_INBOX.apply(db, row.parsed || {}, { from: row.from_phone, at: row.created_at || row.raw_at, id: row.id, raw: row.raw_text });
-          if (!r || !r.ok) return;
-          made++;
-          c.tr.patch('inbox_commands?id=eq.' + encodeURIComponent(row.id), {
-            status: 'applied', document_id: r.reverseId || '', document_no: (r.made || []).slice(-1)[0] || '',
-            applied_at: new Date().toISOString(), question: null, error: null, rev: (Number(row.rev) || 0) + 1
-          });
+          if (!row || !row.id) return;
+          if (seen[row.id]) return;
+          seen[row.id] = 1;
+          /* applyOnce: بتنفّذ مرة واحدة بالظبط — لو الأمر اتنفّذ قبل كده بترجّع مستنداته */
+          var r = GM_INBOX.applyOnce(db, row, { from: row.from_phone, at: row.created_at || row.raw_at, id: row.id, raw: row.raw_text });
+          if (!r || !r.ok) {
+            if (r && r.pending) return;   /* ناقص بيانات: بيفضل مستني وسؤاله في الشاشة */
+            /* سبب الرفض بيتكتب على صف الأمر — أي جهاز يشوفه من غير ما يفتح الشاشة */
+            inboxCmdMark(c, row, { error: String((r && (r.error || r.question)) || 'مش قادر أسجل الحركة'), question: (r && r.question) || null });
+            return;
+          }
+          applied.push({ row: row, docs: inboxDocsOfCommand(row.id), rev: r.reverseId });
         });
-        if (made) {
-          try { save(); } catch (e) { }
-          render();
-          toast('اتسجل ' + made + ' حركة جاية من بره');
-          /* المستند الجديد لازم يطلع للسحابة فورًا، وإلا الأجهزة التانية مش هتشوفه
-             لحد ما الجهاز ده يعمل مزامنة تانية. */
-          try {
-            if (typeof SYNCX !== 'undefined' && SYNCX && SYNCX.pushAll) {
-              /* pushAll مش push: المستندات الجديدة لازم تتكتب كصفوف جديدة على السيرفر،
-                 والفرق (diff) ساعات بيشوفها تعديل مش إضافة فالأجهزة التانية ماتشوفهاش. */
-              SYNCX.pushAll(db);
-              SYNCX.push().then(function (rr) { try { localStorage.setItem('gm_ia_dbg', 'ok:' + JSON.stringify(rr && rr.pushed)); } catch (e) { } },
-                function (ee) { try { localStorage.setItem('gm_ia_dbg', 'err:' + String((ee && ee.message) || ee)); } catch (e) { } });
-            } else { try { localStorage.setItem('gm_ia_dbg', 'noSyncx'); } catch (e) { } }
-          } catch (eP) { try { localStorage.setItem('gm_ia_dbg', 'throw:' + eP); } catch (e) { } }
-        }
+        if (!applied.length) return;
+
+        /* ٢) الحفظ على الجهاز قبل أي شبكة — ده اللي بيمنع إن المستند يعيش في الذاكرة بس.
+           مش بنثق في save() لوحدها: بنقرا اللي اتخزن فعلًا ونتأكد إن المستندات موجودة. */
+        var saved = false;
+        try { save(); } catch (eS) { saved = false; }
+        try {
+          var stored = JSON.parse(localStorage.getItem(bookKey(coActive())) || '{}') || {};
+          var storedIds = {};
+          (stored.docs || []).forEach(function (d) { storedIds[d.id] = 1; });
+          saved = applied.every(function (x) {
+            return (x.docs || []).every(function (d) { return !!storedIds[d.id]; });
+          });
+        } catch (eS2) { saved = false; }
+        try { render(); } catch (eR) { }
+
+        var finish = function (ok, why) {
+          applied.forEach(function (x) {
+            if (ok) {
+              var last = x.docs.length ? x.docs[x.docs.length - 1] : null;
+              inboxCmdMark(c, x.row, {
+                status: 'applied', document_id: x.rev || (last && last.id) || '',
+                document_no: (last && last.no) || '', applied_at: new Date().toISOString(),
+                question: null, error: null
+              });
+            } else {
+              /* الرفع فشل: الأمر يفضل pending والمستند يفضل محفوظ، والسبب مكتوب */
+              inboxCmdMark(c, x.row, { error: why || 'اتسجل على الجهاز بس الرفع للسيرفر فشل — هيعيد المحاولة لوحده' });
+            }
+          });
+          try { localStorage.setItem('gm_ia_dbg', (ok ? 'ok:' : 'pending:') + applied.length + (why ? ' ' + why : '')); } catch (e) { }
+          if (ok) toast('اتسجل ' + applied.length + ' حركة جاية من بره');
+          else toast('اتسجل ' + applied.length + ' حركة على الجهاز — الرفع هيعيد لوحده', true);
+        };
+
+        if (!saved) { finish(false, 'مش قادر أحفظ على الجهاز — مساحة التخزين ممكن تكون مليانة'); return; }
+
+        /* ٣) الرفع، وبعد نجاحه بس بنعلّم applied */
+        if (typeof SYNCX === 'undefined' || !SYNCX || !SYNCX.pushAll) { finish(false, 'المزامنة مش جاهزة'); return; }
+        try { SYNCX.pushAll(db); } catch (eP) { finish(false, 'مش قادر أجهّز الرفع'); return; }
+        var p;
+        try { p = SYNCX.push(); } catch (eP2) { finish(false, 'مش قادر أرفع'); return; }
+        Promise.resolve(p).then(function (rr) {
+          var failed = (rr && rr.failed) || {};
+          var bad = Object.keys(failed).filter(function (k) {
+            return k === 'documents' || k === 'document_lines' || k === 'stock_moves' || k === 'doc_payments' || k === 'gm_slices';
+          });
+          if (!rr || rr.ok !== true || bad.length) return finish(false, bad.length ? ('الرفع فشل: ' + bad.join(', ')) : 'الرفع مارجعش نجاح');
+          finish(true);
+        }, function (ee) { finish(false, String((ee && ee.message) || ee || 'الرفع فشل')); });
       }, function () { });
   }
   function inboxApply(row, c) {
@@ -3855,7 +3931,11 @@ var GM_XLSX = (function () {
   }
   R.inbox = function () {
     setTimeout(inboxLoad, 30);
-    return '<div class="page-head"><div><h1>حركات جاية من واتساب</h1></div></div>' +
+    var autoOn = inboxAutoOn();
+    return '<div class="page-head"><div><h1>حركات جاية من واتساب</h1></div><div class="qa">' +
+      '<button class="btn sm ' + (autoOn ? 'primary' : 'ghost') + '" data-act="inboxAutoToggle">' +
+      'التنفيذ التلقائي: ' + (autoOn ? 'شغال' : 'مقفول') + '</button></div></div>' +
+      '<p class="muted" style="margin:-4px 0 10px;font-size:12.5px">التنفيذ التلقائي بيسجل الأمر اللي بياناته كاملة لوحده. مقفول افتراضيًا، وبيتفعّل لكل شركة لوحدها.</p>' +
       '<div class="card"><div class="card-h"><h3>الحركات المستنية</h3></div>' +
       '<p class="muted">الأمر بيوصف الحركة بس، والتسجيل بيتم بكود البرنامج نفسه. أي بيانات ناقصة بتوقف الحركة وبتسأل سؤال واحد.</p>' +
       '<div id="inboxList"><p class="muted">بنجيب الحركات…</p></div></div>';
@@ -7545,6 +7625,20 @@ var GM_XLSX = (function () {
       scEl.style.transition = 'box-shadow .25s';
       scEl.style.boxShadow = '0 0 0 3px #142943';
       setTimeout(function () { try { scEl.style.boxShadow = ''; } catch (eB) { } }, 2400);
+      return;
+    }
+    if (a === 'inboxAutoToggle') {
+      if (!isOwner()) return toast('التنفيذ التلقائي للمالك بس', true);
+      var cI = inboxCtx();
+      if (cI.error) return toast('مش قادر أوصل للسحابة دلوقتي', true);
+      var now = !inboxAutoOn();
+      inboxAutoSet(now);
+      try {
+        cI.tr.patch('companies?id=eq.' + encodeURIComponent(cI.companyId), { inbox_auto: now })
+          .then(function () { }, function () { toast('اتظبط على الجهاز — السيرفر هيتحدث مع أول مزامنة', true); });
+      } catch (eIA2) { }
+      toast(now ? 'التنفيذ التلقائي اتفعّل للشركة دي' : 'التنفيذ التلقائي اتقفل');
+      render();
       return;
     }
     if (a === 'syncNow') {

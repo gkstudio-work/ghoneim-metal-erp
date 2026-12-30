@@ -210,5 +210,26 @@
     return { ok: true, text: d.kindAr + ': ' + GM.money(d.amount) + (pt.name ? ' — ' + pt.name : '') + (d.catName ? ' — ' + d.catName : '') + ' — ' + (acc.name || '') + ' — ' + d.date };
   }
 
-  return { KINDS: KINDS, resolveCompany: resolveCompany, validate: validate, apply: apply, reverse: reverse, describe: describe, findItem: findItem, findPartner: findPartner };
+
+  /* الأمر بيتنفّذ مرة واحدة بالظبط. المستندات الناتجة بتتشال عليها بصمة الأمر
+     (doc.src.commandId)، فلو الأمر اتقرا تاني — في نفس الدورة أو بعد إعادة تحميل —
+     بنرجّع نفس المستندات بدل ما نعمل نسخة جديدة. */
+  function alreadyApplied(db, commandId) {
+    return (db.docs || []).filter(function (d) { return d && d.src && String(d.src.commandId) === String(commandId); });
+  }
+  function applyOnce(db, row, meta) {
+    var id = row && row.id;
+    var had = alreadyApplied(db, id);
+    if (had.length) {
+      return { ok: true, reused: true, ids: had.map(function (d) { return d.id; }),
+        made: had.map(function (d) { return d.no; }), reverseId: had[had.length - 1].id };
+    }
+    var d = describe(db, (row && row.parsed) || {});
+    if (!d.ok) return { ok: false, pending: true, question: d.question || '', missing: d.missing || [] };
+    var r = apply(db, (row && row.parsed) || {}, meta || { id: id, from: row && row.from_phone, at: row && row.created_at, raw: row && row.raw_text });
+    if (r && r.ok) r.reused = false;
+    return r;
+  }
+
+  return { KINDS: KINDS, applyOnce: applyOnce, alreadyApplied: alreadyApplied, resolveCompany: resolveCompany, validate: validate, apply: apply, reverse: reverse, describe: describe, findItem: findItem, findPartner: findPartner };
 });
