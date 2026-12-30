@@ -41,9 +41,31 @@ global.fetch = function (url, opt) {
   calls.length = 0;
   var r2 = await t.pull('co-1', 42);
   ok('pull reports ok', r2.ok, true);
-  ok('pull asks only for rows newer than the last rev', calls.filter(function (c) { return c.url.indexOf('gm_slices') < 0; }).every(function (c) { return c.url.indexOf('rev=gt.42') > 0; }), true);
+  /* السحب بقى بيسأل الأول عن أعلى rev على السيرفر (علشان العلامة لو أعلى منه ترجع من الأول).
+     السؤال ده مش قراءة بيانات، فبيتستثنى من شرط «اللي بعد ٤٢». */
+  var probe = calls.filter(function (c) { return c.url.indexOf('select=rev') > 0; });
+  ok('pull checks the highest rev on the server first', probe.length, 1);
+  ok('pull asks only for rows newer than the last rev', calls.filter(function (c) { return c.url.indexOf('gm_slices') < 0 && c.url.indexOf('select=rev') < 0; }).every(function (c) { return c.url.indexOf('rev=gt.42') > 0; }), true);
   ok('gm_slices is read whole every pull (old rows carry rev 1)', calls.filter(function (c) { return c.url.indexOf('gm_slices') > 0; }).every(function (c) { return c.url.indexOf('rev=gt') < 0; }), true);
   ok('pull reads every synced table', calls.length >= 10, true);
+
+
+  /* علامة أعلى من اللي على السيرفر = مستحيل تكون صح → نسحب من الأول.
+     قبل كده الجهاز كان بيسأل «هات اللي بعد ٣٠٠٠» والسيرفر أقصى حاجة عنده ٢٠١٧، فبيفضل فاضي. */
+  calls.length = 0;
+  var realFetch = global.fetch;
+  global.fetch = function (url, opt) {
+    calls.push({ url: url, method: (opt || {}).method || 'GET', headers: (opt || {}).headers || {}, body: (opt || {}).body });
+    var body = '[]';
+    if (url.indexOf('select=rev') > 0) body = '[{"rev":2017}]';
+    return Promise.resolve({ ok: true, status: 200, text: function () { return Promise.resolve(body); } });
+  };
+  var t2 = GM_SYNC.postgrest(url, key, { token: 'device-token' });
+  var r3 = await t2.pull('co-1', 3000);
+  ok('a marker above the server max pulls from the beginning', r3.ok, true);
+  var dataReads = calls.filter(function (c) { return c.url.indexOf('select=rev') < 0 && c.url.indexOf('gm_slices') < 0; });
+  ok('nothing asks for rows newer than a rev the server never reached', dataReads.every(function (c) { return c.url.indexOf('rev=gt.3000') < 0; }), true);
+  global.fetch = realFetch;
 
   /* a 4xx must not lose the queue */
   status = 400;

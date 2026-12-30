@@ -972,15 +972,36 @@ var GM_XLSX = (function () {
   }
   /* ---------- شاشة الحساب: أول حاجة الكابتن يشوفها ---------- */
   function accHas() { try { var a = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); return !!(a && a.username && a.token); } catch (e) { return false; } }
-  function accGate() { return !accHas(); }
+  /* فيه شغل حقيقي على الجهاز؟ أي شركة مسجلة أو دفتر فيه حركة = الجهاز مش جديد.
+     القاعدة اللي الكابتن طلبها: مستحيل البرنامج يقفل على جهاز فيه شغله. */
+  function localHasData() {
+    try {
+      var a = coList() || [];
+      /* الوزن = شغل حقيقي (مستندات/حركات/أصناف/عملاء). شركة مفتوحة وفاضية مش «بيانات»،
+         والجهاز الجديد بيعرض شاشة الحساب مرة واحدة وبعدها «كمّل من غير حساب». */
+      for (var i = 0; i < a.length; i++) { if (coWeight(a[i].id) > 0) return true; }
+    } catch (e) { }
+    try { if (localStorage.getItem(KEY)) return true; } catch (e2) { }
+    return false;
+  }
+  /* «كمّل من غير حساب»: اختيار الكابتن، وبيتفتكر — مفيش شاشة بتفتح كل شوية */
+  function accSkipped() { try { return localStorage.getItem('gm_acc_skip') === '1'; } catch (e) { return false; } }
+  /* الشاشة بتظهر بس لو الجهاز جديد ومفيش عليه أي بيانات ومحدش طلب يكمّل من غير حساب */
+  function accGate() { return !accHas() && !localHasData() && !accSkipped(); }
   function accErr(msg) { var e = $('#accErr'); if (e) { e.textContent = msg || ''; e.style.display = msg ? 'block' : 'none'; } }
   function accBusy(on) { var b = $('#accGo'); if (b) { b.disabled = !!on; b.textContent = on ? 'لحظة…' : (accMode === 'new' ? 'اعمل حسابي' : 'دخول'); } }
   var accMode = 'new';
-  function accShow() {
-    if (!accGate()) return;
+  function accShow(force) {
+    if (!force && !accGate()) return;
+    if (document.getElementById('accGate')) return;
     var box = document.createElement('div');
     box.id = 'accGate';
-    box.style.cssText = 'position:fixed;inset:0;z-index:9999;background:var(--bg);color:var(--fg);overflow:auto;padding:22px 16px;display:flex;align-items:center;justify-content:center';
+    /* الغطاء بيقفل اللي تحته بصراحة: بيغطي الشاشة كلها، بيمنع اللمس اللي وراه،
+       ومابيخليش أي ضغطة توصل لحد غير العناصر اللي جواه. */
+    box.style.cssText = 'position:fixed;inset:0;z-index:10000;background:var(--bg);color:var(--fg);overflow:auto;padding:22px 16px;display:flex;align-items:center;justify-content:center;touch-action:auto';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    try { document.body.style.overflow = 'hidden'; } catch (eOv) { }
     box.innerHTML = '<div style="width:100%;max-width:380px">' +
       '<div style="text-align:center;margin-bottom:14px"><div style="font-size:20px;font-weight:800">GHONEIM METAL</div>' +
       '<div class="muted" style="font-size:12.5px;margin-top:4px">حسابك هو هو في أي متصفح وأي جهاز</div></div>' +
@@ -993,6 +1014,7 @@ var GM_XLSX = (function () {
       '<label class="fld" id="accPass2Wrap"><span>الباسورد تاني</span><input id="accPass2" type="password" dir="ltr" autocomplete="new-password"></label>' +
       '<div id="accErr" style="display:none;background:var(--note-bg);border:1px solid var(--note-bd);color:var(--note-fg);border-radius:10px;padding:9px 11px;font-size:12.5px;line-height:1.7;margin:6px 0"></div>' +
       '<button class="btn primary" id="accGo" style="width:100%;margin-top:6px">اعمل حسابي</button>' +
+      '<button class="btn ghost" id="accSkip" style="width:100%;margin-top:8px">' + (localHasData() ? 'كمّل بالبيانات اللي على الجهاز' : 'كمّل من غير حساب') + '</button>' +
       '<p class="muted" style="font-size:11.5px;line-height:1.7;margin:10px 0 0">٨ حروف على الأقل، فيها حروف وأرقام. الباسورد بيتخزن مشفّر — إحنا مابنشوفهوش.</p>' +
       '</div></div>';
     document.body.appendChild(box);
@@ -1005,8 +1027,36 @@ var GM_XLSX = (function () {
       };
     });
     $('#accGo').onclick = accGo;
+    var sk = $('#accSkip');
+    if (sk) sk.onclick = function () {
+      /* تخطي واضح: البرنامج بيفتح على اللي على الجهاز، والحساب يبقى اختياري بعد كده */
+      try { localStorage.setItem('gm_acc_skip', '1'); } catch (eSk) { }
+      try { document.body.style.overflow = ''; } catch (eSk2) { }
+      var g2 = $('#accGate'); if (g2) g2.remove();
+      try { render(); } catch (eSk3) { }
+      toast(localHasData() ? 'تمام — شغال على بيانات الجهاز' : 'تمام — تقدر تربط حسابك في أي وقت من الإعدادات');
+    };
     $('#accPass').onkeydown = function (e) { if (e.key === 'Enter') accGo(); };
     if (accMode === 'new') { var w2 = $('#accPass2Wrap'); if (w2) w2.style.display = ''; }
+  }
+
+  /* شريط اختياري (مش قفل): الجهاز فيه بيانات وشغال، وبنعرض عليه يربط حساب للمزامنة.
+     لو مش عايز، بيقفله وخلاص — البرنامج بيفضل شغال محلي بالكامل. */
+  function accLinkBar() {
+    if (accHas() || !localHasData()) return;
+    if (document.getElementById('accLinkBar') || document.getElementById('accGate')) return;
+    if (document.querySelector('.login')) return;
+    try { if (sessionStorage.getItem('gm_acc_bar_off') === '1') return; } catch (e) { }
+    var b = document.createElement('div');
+    b.id = 'accLinkBar';
+    b.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:9000;background:var(--card);border-top:1px solid var(--border);' +
+      'padding:8px 10px;display:flex;gap:8px;align-items:center;font-size:12.5px;direction:rtl;box-shadow:0 -2px 8px rgba(0,0,0,.12)';
+    b.innerHTML = '<span style="flex:1 1 auto;line-height:1.6">شغال على بيانات الجهاز — اربط حسابك عشان تتزامن مع الأجهزة التانية</span>' +
+      '<button class="btn sm primary" id="accLinkGo" style="flex:0 0 auto">اربط حسابك</button>' +
+      '<button class="btn sm ghost" id="accLinkX" style="flex:0 0 auto">×</button>';
+    document.body.appendChild(b);
+    document.getElementById('accLinkGo').onclick = function () { b.remove(); try { accShow(true); } catch (e) { } };
+    document.getElementById('accLinkX').onclick = function () { try { sessionStorage.setItem('gm_acc_bar_off', '1'); } catch (e) { } b.remove(); };
   }
   function accDefaultUser() { try { var a = JSON.parse(localStorage.getItem('gm_acc_name') || '""'); return a || 'moghoneim'; } catch (e) { return 'moghoneim'; } }
   function accGo() {
@@ -1022,6 +1072,8 @@ var GM_XLSX = (function () {
       try { localStorage.setItem('gm_acc_name', JSON.stringify(u)); } catch (e) { }
       return accLinkCompany(au).then(function () {
         accBusy(false);
+        try { localStorage.removeItem('gm_acc_skip'); } catch (eSk4) { }
+        try { document.body.style.overflow = ''; } catch (eOv2) { }
         var g = $('#accGate'); if (g) g.remove();
         try { SYNC_STATE.started = true; syncStart(); } catch (e) { }
         render();
@@ -1030,7 +1082,11 @@ var GM_XLSX = (function () {
     }).catch(function (e) {
       accBusy(false);
       var m = String((e && e.message) || e);
-      if (/invalid login|invalid_grant|400/i.test(m)) { accFail(); m = 'الاسم أو الباسورد مش صح'; }
+      /* أي فشل اتصال = رسالة عربي، والبرنامج بيفضل شغال على بيانات الجهاز */
+      if (/failed to fetch|networkerror|network error|load failed|offline|err_internet|err_network|fetch/i.test(m)) {
+        m = 'مفيش نت دلوقتي — البرنامج شغال على البيانات اللي على الجهاز، والمزامنة هترجع لوحدها أول ما النت يرجع.';
+      }
+      else if (/invalid login|invalid_grant|400/i.test(m)) { accFail(); m = 'الاسم أو الباسورد مش صح'; }
       else if (/already registered|already exists|422/i.test(m)) m = 'الاسم ده مستخدم قبل كده — دوس «عندي حساب»';
       else if (/rate limit|429|too many/i.test(m)) m = 'محاولات كتير في وقت قصير — استنى دقيقة وجرّب';
       accErr(m);
@@ -5588,6 +5644,8 @@ var GM_XLSX = (function () {
       document.body.classList.remove('logging-in');
       syncOutBtn();
       render();
+      /* بعد ما شاشة الدخول تختفي: شريط «اربط حسابك» الاختياري يبان (لو الجهاز فيه بيانات) */
+      try { accLinkBar(); } catch (eLB) { }
     };
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
@@ -9040,6 +9098,8 @@ var GM_XLSX = (function () {
   /* مفيش حساب = مفيش مزامنة ومفيش شركة جديدة — الشاشة الأول */
   if (!accGate()) { try { autoSyncBoot(); } catch (eAS) { } }
   try { accShow(); } catch (eAcc) { }
+  try { accLinkBar(); } catch (eAcc2) { }
+  setTimeout(function () { try { accLinkBar(); } catch (eAcc3) { } }, 1500);
   setTimeout(function () { waPump(); }, 4000);
   setInterval(function () { waPump(); }, 60000);
   if (location.search.indexOf('gmseed=1') >= 0 && location.search.indexOf('printdemo') >= 0) { seedDemo(); save(); render(); var pd0 = db.docs.filter(function (x) { return x.kind === 'invoice'; })[0]; if (pd0) printDoc(pd0); }

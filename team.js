@@ -201,7 +201,7 @@ var GM_TEAM = (function () {
     return t;
   }
   var SCOPE = {
-    finance: 'الخزنة والمدفوعات', acc: 'الفواتير والأصناف', store: 'المخزون والحركات',
+    finance: 'الخزنة والمدفوعات', acc: 'الفواتير والأصناف', wh: 'المخزون والحركات', store: 'المخزون والحركات',
     hr: 'الموظفين والعمالة', qc: 'فحص الحسابات'
   };
   function answer(id, q, db) {
@@ -226,10 +226,10 @@ var GM_TEAM = (function () {
         var noPrice = (db.items || []).filter(function (i) { return !(Number(i.price) > 0) && !(Number(i.sell) > 0); }).length;
         return { text: 'عندك ' + inv.length + ' فاتورة بإجمالي ' + num(tot) + ' ج.م، و' + (db.items || []).length + ' صنف' + (noPrice ? ' — منهم ' + noPrice + ' من غير سعر بيع' : ' وكلهم عليهم سعر') + '.' };
       }
-      if (has('مخزون', 'حركة', 'حركات', 'كمية')) return other('store', 'المخزون');
+      if (has('مخزون', 'حركة', 'حركات', 'كمية')) return other('wh', 'المخزون');
       return { text: 'أنا مسؤول ' + SCOPE.acc + '. اسألني عن الفواتير أو الأصناف.' };
     }
-    if (id === 'store') {
+    if (id === 'wh' || id === 'store') {
       if (has('مخزون', 'حركة', 'حركات', 'صنف', 'أصناف', 'كمية', 'قطعة', 'قطع')) {
         var moves = (db.moves || []).filter(function (m) { return !m.reversed; });
         var ins = moves.filter(function (m) { return Number(m.qty) > 0; }).length;
@@ -300,7 +300,7 @@ var GM_TEAM = (function () {
       : 'لسه مفيش فاتورة مسجلة على الشركة دي، فمفيش مبيعات أقول عليها رقم.');
 
     /* ٣) المخزن */
-    say('store', moves.length
+    say('wh', moves.length
       ? ('الحركات ' + moves.length + ' (' + ins + ' دخول و' + outs + ' خروج) على ' + (db.items || []).length + ' صنف' + (under.length ? '، وفيه ' + under.length + ' صنف تحت حد التنبيه: ' + under.slice(0, 2).map(function (i) { return i.name; }).join(' و') + '.' : '، ومفيش صنف تحت حد التنبيه.'))
       : 'مفيش حركة مخزون واحدة مسجلة، فمش هقدر أقول أرصدة.');
 
@@ -322,9 +322,9 @@ var GM_TEAM = (function () {
       open.push({ by: 'acc', what: 'يكمّل سعر ' + noPrice.length + ' صنف', why: 'الأسعار الناقصة' });
     }
     if (under.length) {
-      say('store', 'سيد، ' + under.length + ' صنف تحت حد التنبيه — محتاج أمر شراء قبل ما يخلص.', 'ask');
+      say('wh', 'سيد، ' + under.length + ' صنف تحت حد التنبيه — محتاج أمر شراء قبل ما يخلص.', 'ask');
       say('finance', 'تمام، هجهّز المبلغ من الخزنة وأقولك قبل ما تطلب.', 'ans');
-      open.push({ by: 'store', what: 'يطلب ' + under.length + ' صنف تحت الحد', why: 'الأصناف الناقصة' });
+      open.push({ by: 'wh', what: 'يطلب ' + under.length + ' صنف تحت الحد', why: 'الأصناف الناقصة' });
     }
     if (noRate.length) {
       say('hr', 'المراحل اللي من غير سعر قطعة (' + noRate.length + ') بتخلّي أجر العمال ناقص — محتاجة تسعير.', 'ask');
