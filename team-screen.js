@@ -182,6 +182,28 @@ var GM_TEAM_SCREEN = (function () {
       if (info) info.onclick = function () { H.closeModal(); panel(id); };
     }
 
+
+    /* ---------- الاجتماع: بنفتح محادثة بين المدراء نفسهم ----------
+       مفيش وسيط ومفيش كلام متألّف: كل سطر من أرقام شغله هو، والقرار آخر سطر. */
+    function meetingOpen() {
+      var db = H.db();
+      var m = null;
+      try { m = T.meeting(db); } catch (e) { m = null; }
+      if (!m || !(m.turns || []).length) { H.toast ? H.toast('مفيش بيانات كفاية للاجتماع لسه', true) : 0; return false; }
+      var html = '<div class="tm-chat"><div class="tm-chat-head"><span class="tm-pill s-work"><i class="tm-dot s-work"></i>اجتماع المدراء — ' +
+        H.esc(String(m.turns.length)) + ' مداخلة</span></div>' +
+        '<div class="tm-chat-list tm-meet-list">' +
+        m.turns.map(function (t) {
+          return '<div class="tm-msg them tm-meet-msg' + (t.kind === 'ask' ? ' tm-ask' : (t.kind === 'ans' ? ' tm-ans' : '')) + '">' +
+            '<b>' + H.esc(t.name) + '</b> ' + H.esc(t.text) + '</div>';
+        }).join('') +
+        '<div class="tm-decide"><b>القرار</b>' + H.esc(String(m.decision.text).replace(/^القرار:\s*/, '')) + '<span>' + H.esc(m.decision.name) + '</span></div>' +
+        '</div></div>';
+      H.openModal('اجتماع المدراء', html, '<button class="btn" data-close>تمام</button>');
+      /* الاجتماع بيتقرأ من أوله — مش بننزّل لآخره، القرار في الآخر برضه */
+      return true;
+    }
+
     /* ---------- التركيب بعد الرسم ---------- */
     function mount() {
       var host = document.getElementById('tm3f');
@@ -304,7 +326,7 @@ var GM_TEAM_SCREEN = (function () {
 
     function stop() { if (engine) { engine.destroy(); engine = null; } if (clockT) { clearInterval(clockT); clockT = null; } }
 
-    return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, chat: chat, counts: counts, cairoTime: cairoTime,
+    return { screen: screen, mount: mount, pill: pill, stop: stop, panel: panel, chat: chat, counts: counts, cairoTime: cairoTime, meetingOpen: meetingOpen,
       callMeeting: function () { return engine ? engine.callMeeting() : 0; },
       sendTo: function (id, place, dwell) { return engine ? engine.sendTo(id, place, dwell) : false; },
       setZone: function (z) { zone = z; if (engine) engine.setZone(z); } };

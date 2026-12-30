@@ -6732,8 +6732,10 @@ var GM_XLSX = (function () {
     var mt = e.target && e.target.closest ? e.target.closest('[data-team-meet]') : null;
     if (mt) {
       var n = 0; try { n = TEAM.callMeeting(); } catch (e2) { n = 0; }
-      /* نفس الرقم اللي المشهد بيحضّره — مفيش رسالة بتقول حاجة والشاشة بتقول عكسها، ومفيش رفض */
+      /* الاجتماع بقى محادثة بين المدراء نفسهم — كل واحد بأرقام شغله، وآخر سطر قرار.
+         الاستدعاء في المشهد زي ما هو، وبعده الشاشة اللي فيها الكلام. */
       toast(n ? ('بنستدعي ' + n + ' للاجتماع') : 'الاجتماع فتح — مفيش حد على مكتبه دلوقتي، فنزّلنا أول تلاتة');
+      try { if (TEAM.meetingOpen) TEAM.meetingOpen(); } catch (e4) { }
       return;
     }
   });
