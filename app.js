@@ -753,7 +753,7 @@ var GM_XLSX = (function () {
       ? GM_SYNC.refreshSession(SYNC_CFG.url, SYNC_CFG.key, saved.refresh).then(keep, fresh)
       : (saved && saved.token ? Promise.resolve(saved) : fresh());
     auth.then(function (au) {
-      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
       tr.userId = au.userId;
       return GM_SYNC.ensureCompany(localStorage, {
         createCompany: function (id, nm) { return tr.createCompany(id, nm, au.userId, 'جهاز'); }
@@ -840,7 +840,7 @@ var GM_XLSX = (function () {
       var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
       var cid = cloudCoId();
       if (!au || !au.token || !cid || !prefix) return resolve(null);
-      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
       tr.rpc('next_doc_no', { cid: cid, prefix: String(prefix) }).then(function (no) {
         resolve(typeof no === 'string' && no ? no : null);
       }, function () { resolve(null); });
@@ -892,7 +892,7 @@ var GM_XLSX = (function () {
     });
     getAu.then(function (au) {
       if (!au || !au.token) { startSyncIfOn(); return; }
-      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
       return tr.get('company_members?select=company_id&user_id=eq.' + encodeURIComponent(au.userId || '')).then(function (rows) {
         if (!Array.isArray(rows) || !rows.length) { startSyncIfOn(); return; }
         var ids = rows.map(function (r) { return r.company_id; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
@@ -1114,7 +1114,7 @@ var GM_XLSX = (function () {
   /* بعد أي دخول: نشوف الشركة اللي الحساب عضو فيها، ونربطها بالشركة المحلية المفتوحة */
   function accLinkCompany(au) {
     if (!au || !au.token) return Promise.resolve('');
-    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
     /* الأولوية للحجز بالاسم: الحساب المالك بياخد شركته المحجوزة قبل أي عضوية تانية */
     var uname0 = String(au.username || '');
     var claim0 = uname0 ? fetch(SYNC_CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/claim_by_username', {
@@ -1329,7 +1329,7 @@ var GM_XLSX = (function () {
     var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
     var cid = cloudCoId();
     if (!au || !au.token || !cid) return;
-    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
     var detail = r.checks.filter(function (c) { return !c.ok; })
       .map(function (c) { return c.title + ': ' + (c.detail || ''); }).join(' | ').slice(0, 600);
     try { tr.post('audit_log', [{ company_id: cid, user_id: au.userId || null, action: 'فحص الحسابات: فيه فرق', detail: detail }]).then(function () { }, function () { }); } catch (e) { }
@@ -3048,7 +3048,7 @@ var GM_XLSX = (function () {
     { id: 'users', name: 'المستخدمون والصلاحيات', files: ['users.js', 'roles.js', 'perm.js', 'rolefix.js'],
       screens: ['#/users', '#/roles'], kinds: [] },
     { id: 'sync', name: 'المزامنة والنسخ الاحتياطي', files: ['sync.js', 'backup.js', 'cloudbackup.js'],
-      screens: ['#/settings'], kinds: [], status: 'تحت التجهيز', note: 'النسخ والاسترجاع شغالين. المزامنة بين جهازين لسه تحت التجربة.' },
+      screens: ['#/settings', '#/conflicts'], kinds: [], status: 'تحت التجهيز', note: 'النسخ والاسترجاع شغالين، والتعارضات ليها شاشة. المزامنة بين جهازين لسه تحت التجربة.' },
     { id: 'plastics', name: 'البلاستيك', files: ['plastics.js (الحساب والتشغيلات والتوزيع)', 'plastics-screen.js (الشاشة)'],
       screens: ['#/plastics', '#/plastics/runs', '#/plastics/mould', '#/plastics/partners'], kinds: ['plastics'],
       note: 'شركة البلاستيك بدفتر لوحدها: تصنيع عند الغير، تكلفة المفتاح، وتوزيع الربح.' },
@@ -3735,7 +3735,7 @@ var GM_XLSX = (function () {
     if (!syncOn()) return { error: 'النسخة السحابية مطفية. شغّلها من الإعدادات عشان الحركات توصلك.' };
     if (!au || !au.token) return { error: 'الجهاز لسه ماسجلش دخول للسحابة. شغّل النسخة السحابية من الإعدادات.' };
     if (!id) return { error: NOT_LINKED_AR };
-    return { companyId: id, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token }) };
+    return { companyId: id, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, storage: localStorage }) };
   }
   function inboxLoad() {
     var box = $('#inboxList'); if (!box) return;
@@ -3868,7 +3868,7 @@ var GM_XLSX = (function () {
       var cid = cloudCoId();
       if (!au || !au.token) return fn({ error: 'الجهاز لسه ماسجلش دخول للسحابة. شغّل النسخة السحابية من الكارت اللي فوق الأول.' });
       if (!cid) return fn({ error: 'الشركة مش مربوطة بالسحابة.' });
-      fn({ cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId }) });
+      fn({ cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage }) });
     });
   }
   function teamCtx() {
@@ -3876,7 +3876,7 @@ var GM_XLSX = (function () {
     var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
     if (!au || !au.token) return { error: 'الجهاز لسه ماسجلش دخول للسحابة. شغّل النسخة السحابية من الكارت اللي فوق الأول.' };
     if (!cid) return { error: 'الشركة مش مربوطة بالسحابة.' };
-    return { cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId }) };
+    return { cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage }) };
   }
   function teamLoad() {
     var box = $('#teamList'); if (!box) return;
@@ -4144,6 +4144,110 @@ var GM_XLSX = (function () {
       });
     } catch (e) { return []; }
   }
+
+  /* ---------- شاشة التعارضات: مكان حقيقي للمستخدم يشوف فيه اللي اتغيّر من جهازين ----------
+     التعارض بيتسجل في db.meta.syncConflicts وقت السحب، وبيتسجل كمان في سجل السيرفر.
+     هنا بنعرض نسخة الجهاز ونسخة السيرفر جنب بعض، والقرار بضغطة واحدة من صاحب الشغل. */
+  var CONF_TBL = { documents: 'مستند', document_lines: 'سطر مستند', doc_payments: 'دفعة على مستند',
+    stock_moves: 'حركة مخزون', items: 'صنف', partners: 'عميل/مورد', accounts: 'خزنة/حساب',
+    warehouses: 'مخزن', expense_categories: 'بند مصروف', partner_accounts: 'حساب شريك' };
+  var CONF_FIELD = { no: 'رقم المستند', date: 'التاريخ', partnerId: 'الطرف', netAmt: 'الصافي',
+    totalCost: 'التكلفة', status: 'الحالة', reversed: 'ملغي', name: 'الاسم', kind: 'النوع',
+    opening: 'الرصيد الافتتاحي', price: 'سعر البيع', buy: 'سعر الشراء', min: 'حد التنبيه',
+    qty: 'الكمية', cost: 'التكلفة', amount: 'المبلغ', phone: 'التليفون', note: 'ملاحظة', code: 'الكود' };
+  function confFieldAr(k) { return CONF_FIELD[k] || k; }
+  function confVal(v) {
+    if (v === true) return 'أيوه';
+    if (v === false) return 'لأ';
+    if (v == null || v === '') return '—';
+    if (typeof v === 'number') return GM.fmt(v);
+    return String(v);
+  }
+  function confTableAr(t) {
+    var k = String(t || '');
+    if (k.indexOf('gm_slices:') === 0) return 'شريحة: ' + k.split(':')[1];
+    return CONF_TBL[k] || k;
+  }
+  function confList() { return ((db.meta || {}).syncConflicts || []); }
+  function confTime(at) {
+    try { var d = new Date(at); if (isNaN(d.getTime())) return String(at || ''); return H2(d); } catch (e) { return String(at || ''); }
+  }
+  function H2(d) {
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' — ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  /* اللي بيتغيّر فعلاً بين النسختين — مش كل الحقول */
+  function confDiff(oldR, newR) {
+    var o = oldR || {}, n = newR || {}, keys = {}, out = [];
+    Object.keys(o).forEach(function (k) { keys[k] = 1; });
+    Object.keys(n).forEach(function (k) { keys[k] = 1; });
+    Object.keys(keys).forEach(function (k) {
+      if (k === 'id' || k === 'company_id' || k === 'rev') return;
+      if (JSON.stringify(o[k]) === JSON.stringify(n[k])) return;
+      out.push({ k: k, old: o[k], new: n[k] });
+    });
+    return out.slice(0, 8);
+  }
+  /* القرار: «خد نسخة الجهاز ده» بيرجّع قيم الجهاز للدفتر، و«سيب نسخة السيرفر» بيقفل التعارض
+     (نسخة السيرفر هي اللي اتطبقت أصلاً وقت السحب). */
+  function confFindRec(table, id) {
+    var t = String(table || '');
+    if (t.indexOf('gm_slices:') === 0) return ((db[t.split(':')[1]] || []).filter(function (x) { return x.id === id; })[0]) || null;
+    var arr = t === 'items' ? (db.items || [])
+      : t === 'partners' ? (db.partners || [])
+      : t === 'accounts' ? (db.accounts || [])
+      : t === 'warehouses' ? (db.whs || [])
+      : t === 'expense_categories' ? (db.expCats || [])
+      : t === 'partner_accounts' ? (db.partnerAccs || [])
+      : t === 'stock_moves' ? (db.moves || [])
+      : (t === 'documents' || t === 'document_lines' || t === 'doc_payments') ? (db.docs || [])
+      : null;
+    if (!arr) return null;
+    return arr.filter(function (x) { return x.id === id; })[0] || null;
+  }
+  function confResolve(i, mode) {
+    var list = confList();
+    var c = list[i];
+    if (!c) { render(); return; }
+    if (mode === 'local') {
+      var rec = confFindRec(c.table, c.id);
+      if (rec && c.old) {
+        Object.keys(c.old).forEach(function (k) { if (k !== 'id') rec[k] = c.old[k]; });
+        try { GM.log(db, 'تعارض مزامنة: رجعنا نسخة الجهاز', confTableAr(c.table) + ' ' + (c.label || c.id)); } catch (eL) { }
+        try { if (typeof SYNCX !== 'undefined' && SYNCX) { SYNCX.capture(db); SYNCX.push(); } } catch (eP) { }
+      }
+      toast('رجّعنا نسخة الجهاز وهيترفع على السيرفر');
+    } else {
+      try { GM.log(db, 'تعارض مزامنة: سيبنا نسخة السيرفر', confTableAr(c.table) + ' ' + (c.label || c.id)); } catch (eL2) { }
+      toast('سيبنا نسخة السيرفر');
+    }
+    list.splice(i, 1);
+    db.meta = db.meta || {}; db.meta.syncConflicts = list;
+    save(); render();
+  }
+  R.conflicts = function () {
+    var list = confList();
+    var rows = list.map(function (c, i) { return { c: c, i: i }; }).reverse();
+    var body = rows.length ? rows.map(function (x) {
+      var c = x.c, d = confDiff(c.old, c.new);
+      return '<div class="card" style="margin-bottom:10px">' +
+        '<div class="card-h"><h3>' + esc(confTableAr(c.table)) + ' — ' + esc(c.label || c.id) + '</h3>' +
+        '<span class="muted" style="font-size:12px">اتغيّر على جهاز تاني: ' + esc(confTime(c.at)) + '</span></div>' +
+        '<div class="tblwrap"><table class="tbl"><thead><tr><th>الحقل</th><th>نسخة الجهاز ده</th><th>نسخة السيرفر</th></tr></thead><tbody>' +
+        (d.length ? d.map(function (f) {
+          return '<tr><td>' + esc(confFieldAr(f.k)) + '</td><td><b>' + esc(confVal(f.old)) + '</b></td><td>' + esc(confVal(f.new)) + '</td></tr>';
+        }).join('') : '<tr><td colspan="3" class="muted">الحقول الظاهرة متطابقة — الفرق في تفاصيل جوه المستند</td></tr>') +
+        '</tbody></table></div>' +
+        '<div class="qa" style="margin-top:8px">' +
+        '<button class="btn sm primary" data-conf-keep="' + x.i + '">خد نسخة الجهاز ده</button>' +
+        '<button class="btn sm" data-conf-server="' + x.i + '">سيب نسخة السيرفر</button></div>' +
+        '</div>';
+    }).join('') : '<div class="card"><p class="empty">مفيش تعارضات — كل الأجهزة متطابقة، ومفيش حاجة محتاجة قرار منك.</p></div>';
+    return pageHead('التعارضات', 'لما حاجة تتعدل من جهازين، هنا بتشوف النسختين وتختار') +
+      (rows.length ? '<p class="muted" style="margin:0 0 10px;font-size:12.5px">' + GM.fmt(rows.length) + ' تعارض محتاج قرار. الجهاز ده بيعرض نسخته، والسيرفر بيعرض نسخة الجهاز التاني.</p>' : '') +
+      body;
+  };
+
   R.reconcile = function () {
     var r = GM.reconcile(db);
     var hpR = hidePrices();
@@ -5274,6 +5378,7 @@ var GM_XLSX = (function () {
   var ROUTE_ROLES = {
     '#/': ['admin', 'accountant', 'store', 'sales', 'viewer', 'dataentry'],
     '#/auditcheck': ['admin', 'accountant'],
+    '#/conflicts': ['admin', 'accountant'],
     '#/companies': ['admin'],
     '#/group': ['admin'],
     '#/otherstock': ['admin', 'store', 'accountant'],
@@ -5327,7 +5432,7 @@ var GM_XLSX = (function () {
     '#/truecost': ['admin', 'accountant', 'store', 'viewer'],
     '#/insights': ['admin', 'accountant', 'sales', 'store', 'viewer']
   };
-  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/team','#/companies','#/group','#/otherstock','#/crossco','#/plastics','#/plastics/runs','#/plastics/mould','#/plastics/partners'];
+  var ALL_ROUTES = ['#/','#/reports','#/sales','#/quotations','#/deliveries','#/invoices','#/returns','#/purchases','#/grn','#/items','#/consumables','#/warehouses','#/transfer','#/stocktake','#/damage','#/movements','#/stock','#/prodorders','#/production','#/stages','#/labor','#/prodreports','#/customers','#/suppliers','#/partners','#/accounts','#/collect','#/pay','#/acctransfer','#/expenses','#/assets','#/moves','#/finance','#/reconcile','#/docs','#/inbox','#/users','#/roles','#/whatsapp','#/settings','#/audit','#/auditcheck','#/conflicts','#/partnerCalc','#/ghoneimShare','#/partnerAcc','#/ownerAcc','#/truecost','#/insights','#/team','#/companies','#/group','#/otherstock','#/crossco','#/plastics','#/plastics/runs','#/plastics/mould','#/plastics/partners'];
   var ROLES_KEY = 'gm_roles';
   var PARTNER_VIEW_ONLY = ['#/partners', '#/customers', '#/suppliers'];
   /* شاشات إدارة النظام: للمالك بس. المحاسب بيدخل كل شاشات الشغل ما عداها. */
@@ -5650,7 +5755,7 @@ var GM_XLSX = (function () {
     $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#lgOk').click(); });
   }
   var SCREEN_NAMES = {};
-  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/plastics': 'البلاستيك', '#/plastics/runs': 'تشغيلات البلاستيك', '#/plastics/mould': 'أسطمبة البلاستيك', '#/plastics/partners': 'شركاء البلاستيك', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/team': 'التيم', '#/': 'لوحة التحكم' };
+  var ROUTE_NAMES = { '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/plastics': 'البلاستيك', '#/plastics/runs': 'تشغيلات البلاستيك', '#/plastics/mould': 'أسطمبة البلاستيك', '#/plastics/partners': 'شركاء البلاستيك', '#/stock': 'أرصدة المخزون', '#/partners': 'العملاء والموردون', '#/moves': 'كل الحركات', '#/finance': 'الملخص المالي', '#/docs': 'كل المستندات', '#/assets': 'الأصول', '#/acctransfer': 'تحويل بين الخزائن', '#/pay': 'دفعة لمورد', '#/collect': 'تحصيل من عميل', '#/grn': 'إذن استلام', '#/deliveries': 'التسليمات', '#/invoices': 'الفواتير', '#/returns': 'المرتجعات', '#/quotations': 'عروض الأسعار', '#/consumables': 'المستهلكات', '#/warehouses': 'المخازن', '#/transfer': 'تحويل بين المخازن', '#/stocktake': 'الجرد المستقل', '#/damage': 'التالف والمرفوض', '#/movements': 'الحركات', '#/prodorders': 'أوامر الإنتاج', '#/production': 'التشغيل والتشطيب', '#/stages': 'المراحل وخطوط الإنتاج', '#/labor': 'العمالة والأجور', '#/prodreports': 'تقارير الإنتاج', '#/accounts': 'الحسابات والأرصدة', '#/expenses': 'المصروفات العامة', '#/audit': 'سجل النشاط', '#/reconcile': 'مراجعة الأرصدة', '#/conflicts': 'التعارضات', '#/reports': 'التقارير', '#/roles': 'الصلاحيات والشاشات', '#/partnerCalc': 'حاسبة الشريك السريع', '#/ghoneimShare': 'حصة غنيم ميتل من الشريك', '#/partnerAcc': 'حساب الشريك', '#/ownerAcc': 'حسابي الشخصي', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/whatsapp': 'تنبيهات واتساب', '#/users': 'المستخدمون', '#/settings': 'الإعدادات', '#/team': 'التيم', '#/': 'لوحة التحكم' };
   function screenLabel(h) {
     if (SCREEN_NAMES[h]) return SCREEN_NAMES[h];
     NAV.forEach(function (g) { g.items.forEach(function (i) { SCREEN_NAMES[i.h] = i.t; }); });
@@ -6510,7 +6615,7 @@ var GM_XLSX = (function () {
       '#/prodorders': R.prodorders, '#/stages': R.stages, '#/labor': R.labor, '#/prodreports': R.prodreports,
       '#/assets': R.assets, '#/accounts': R.accounts, '#/collect': R.collect, '#/pay': R.pay,
       '#/acctransfer': R.acctransfer, '#/expenses': R.expenses, '#/moves': R.moves, '#/finance': R.finance,
-      '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/settings': R.settings, '#/audit': R.audit, '#/auditcheck': R.auditCheck, '#/users': R.users, '#/whatsapp': R.whatsapp,
+      '#/inbox': R.inbox, '#/docs': R.docs, '#/reconcile': R.reconcile, '#/conflicts': R.conflicts, '#/settings': R.settings, '#/audit': R.audit, '#/auditcheck': R.auditCheck, '#/users': R.users, '#/whatsapp': R.whatsapp,
       '#/reports': R.reports, '#/dayreport': R.dayReport, '#/stock': R.stock, '#/partners': R.partners, '#/roles': R.roles, '#/partnerCalc': R.partnerCalc, '#/ghoneimShare': R.ghoneimShare, '#/partnerAcc': R.partnerAcc, '#/ownerAcc': R.ownerAcc, '#/truecost': R.truecost, '#/insights': R.insights, '#/team': R.team, '#/companies': R.companies, '#/group': R.group, '#/otherstock': R.otherstock, '#/crossco': R.crossco,
       '#/plastics': R.plastics, '#/plastics/runs': R.plastics, '#/plastics/mould': R.plastics, '#/plastics/partners': R.plastics };
     return map[h] || R.dashboard;
@@ -6528,7 +6633,7 @@ var GM_XLSX = (function () {
     { g: 'الإنتاج', items: [{ h: '#/prodorders', t: 'أوامر الإنتاج' }, { h: '#/production', t: 'أوامر التشغيل والتشطيب' }, { h: '#/stages', t: 'المراحل وخطوط الإنتاج' }, { h: '#/labor', t: 'العمالة والأجور' }, { h: '#/prodreports', t: 'تقارير الإنتاج' }] },
     { g: 'الأطراف', items: [{ h: '#/customers', t: 'العملاء' }, { h: '#/suppliers', t: 'الموردون والمسبكات' }] },
     { g: 'المالية', items: [{ h: '#/accounts', t: 'الحسابات والأرصدة' }, { h: '#/collect', t: 'تحصيل من عميل' }, { h: '#/pay', t: 'دفعة لمورد' }, { h: '#/acctransfer', t: 'تحويل بين الحسابات' }, { h: '#/expenses', t: 'المصروفات العامة' }, { h: '#/assets', t: 'مصروفات التشغيل والأصول' }, { h: '#/moves', t: 'الحركات المالية' }, { h: '#/reconcile', t: 'مراجعة الأرصدة' }, { h: '#/partnerCalc', t: 'حاسبة الشريك السريع' }, { h: '#/ghoneimShare', t: 'حصة غنيم ميتل من الشريك' }, { h: '#/partnerAcc', t: 'حساب الشريك' }, { h: '#/ownerAcc', t: 'حسابي الشخصي' }] },
-    { g: 'النظام', items: [{ h: '#/inbox', t: 'حركات جاية من واتساب' }, { h: '#/group', t: 'المجموعة' }, { h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }, { h: '#/auditcheck', t: 'فحص الحسابات' }] }
+    { g: 'النظام', items: [{ h: '#/inbox', t: 'حركات جاية من واتساب' }, { h: '#/group', t: 'المجموعة' }, { h: '#/companies', t: 'الشركات' }, { h: '#/users', t: 'المستخدمون' }, { h: '#/roles', t: 'الصلاحيات والشاشات' }, { h: '#/whatsapp', t: 'تنبيهات واتساب' }, { h: '#/settings', t: 'الإعدادات والنسخ الاحتياطي' }, { h: '#/audit', t: 'سجل النشاط' }, { h: '#/auditcheck', t: 'فحص الحسابات' }, { h: '#/conflicts', t: 'التعارضات' }] }
   ];
   function drawNav() {
     var cur = location.hash || '#/';
@@ -6767,7 +6872,7 @@ var GM_XLSX = (function () {
       '#/prodreports': 'تقارير الإنتاج', '#/assets': 'مصروفات التشغيل والأصول', '#/accounts': 'الحسابات والأرصدة',
       '#/collect': 'تحصيل من عميل', '#/pay': 'دفعة لمورد', '#/acctransfer': 'تحويل بين الحسابات',
       '#/expenses': 'المصروفات العامة', '#/moves': 'الحركات المالية', '#/whatsapp': 'تنبيهات واتساب',
-      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/team': 'التيم', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/plastics': 'البلاستيك', '#/plastics/runs': 'تشغيلات البلاستيك', '#/plastics/mould': 'أسطمبة البلاستيك', '#/plastics/partners': 'شركاء البلاستيك', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/partnerCalc': 'حساب الشريك',
+      '#/alerts': 'التنبيهات', '#/modules': 'الموديولات', '#/': 'لوحة التحكم', '#/items': 'الأصناف', '#/partners': 'العملاء والموردين', '#/purchases': 'أوامر الشراء', '#/sales': 'أوامر البيع', '#/invoices': 'الفواتير', '#/finance': 'الخزنة والبنوك', '#/docs': 'المستندات', '#/inbox': 'حركات جاية من واتساب', '#/settings': 'الإعدادات', '#/audit': 'السجل', '#/auditcheck': 'فحص الحسابات', '#/production': 'أوامر التشغيل', '#/reports': 'التقارير', '#/stock': 'عمليات المخزون', '#/truecost': 'التكلفة الحقيقية', '#/insights': 'غنيم AI', '#/team': 'التيم', '#/quotations': 'عروض الأسعار', '#/returns': 'المرتجعات', '#/users': 'المستخدمون', '#/companies': 'الشركات', '#/group': 'المجموعة', '#/otherstock': 'مخزون عند الغير', '#/crossco': 'نقل بين الشركات', '#/plastics': 'البلاستيك', '#/plastics/runs': 'تشغيلات البلاستيك', '#/plastics/mould': 'أسطمبة البلاستيك', '#/plastics/partners': 'شركاء البلاستيك', '#/roles': 'الصلاحيات', '#/reconcile': 'مطابقة الحسابات', '#/conflicts': 'التعارضات', '#/partnerCalc': 'حساب الشريك',
       '#/ghoneimShare': 'قسمة غنيم', '#/partnerAcc': 'حساب الشراكة', '#/settings': 'الإعدادات' };
     /* الهيدر بياخد عنوان الصفحة نفسه — أي مسار جديد يبان باسمه، مش «لوحة التحكم» */
     var h1el = $('#view').querySelector('h1');
@@ -6785,6 +6890,12 @@ var GM_XLSX = (function () {
     if (tz) {
       try { TEAM.setZone(tz.getAttribute('data-tm-zone')); } catch (e3) { }
       Array.prototype.forEach.call(document.querySelectorAll('.tm-tab'), function (b) { b.classList.toggle('on', b === tz); });
+      return;
+    }
+    var ck = e.target && e.target.closest ? e.target.closest('[data-conf-keep],[data-conf-server]') : null;
+    if (ck) {
+      if (ck.dataset.confKeep != null && ck.dataset.confKeep !== '') confResolve(Number(ck.dataset.confKeep), 'local');
+      else confResolve(Number(ck.dataset.confServer), 'server');
       return;
     }
     var mt = e.target && e.target.closest ? e.target.closest('[data-team-meet]') : null;
@@ -7337,7 +7448,7 @@ var GM_XLSX = (function () {
         return toast('الجهاز ده فيه بيانات بالفعل. الانضمام بكود للجهاز الفاضي بس — نزّل نسخة احتياطية الأول لو محتاج', true);
       }
       var finish = function (au) {
-        var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId });
+        var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
         toast('بندخل الكود…');
         tr.rpc('join_company', { p_code: code, p_device: 'جهاز ' + String(navigator.platform || '').slice(0, 20) }).then(function (uuid) {
           if (typeof uuid !== 'string' || !uuid) return toast('كود الدعوة مش صالح أو انتهت مدته (٧ أيام ولمرة واحدة) — اعمل كود جديد من الجهاز الأساسي', true);

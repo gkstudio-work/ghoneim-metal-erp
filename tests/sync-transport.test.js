@@ -67,6 +67,26 @@ global.fetch = function (url, opt) {
   ok('nothing asks for rows newer than a rev the server never reached', dataReads.every(function (c) { return c.url.indexOf('rev=gt.3000') < 0; }), true);
   global.fetch = realFetch;
 
+
+  /* سجل النشاط: الرفعة الكاملة بترفع نفس المستندات بنفس القيم — المفروض تتسجل مرة واحدة بس */
+  var memA = {};
+  var storeA = { getItem: function (k) { return memA[k] == null ? null : memA[k]; }, setItem: function (k, v) { memA[k] = String(v); }, removeItem: function (k) { delete memA[k]; } };
+  var logsA = 0;
+  var realFA = global.fetch;
+  global.fetch = function (url) {
+    if (String(url).indexOf('audit_log') > 0) logsA++;
+    return Promise.resolve({ ok: true, status: 201, text: function () { return Promise.resolve(''); } });
+  };
+  var t3 = GM_SYNC.postgrest(url, key, { token: 'tok', userId: 'u1', storage: storeA });
+  var sameDoc = [{ table: 'documents', id: 'd1', op: 'upsert', row: { id: 'd1', kind: 'sale', no: 'SO-1', doc_date: '2026-01-03', status: 'open' } }];
+  await t3.push('co-1', sameDoc);
+  ok('the first push records the document once', logsA, 1);
+  await t3.push('co-1', sameDoc);
+  ok('pushing the same document again does not duplicate the log', logsA, 1);
+  await t3.push('co-1', [{ table: 'documents', id: 'd1', op: 'upsert', row: { id: 'd1', kind: 'sale', no: 'SO-1', doc_date: '2026-01-03', status: 'posted' } }]);
+  ok('a real change to the document is logged', logsA, 2);
+  global.fetch = realFA;
+
   /* a 4xx must not lose the queue */
   status = 400;
   var bad = GM_SYNC.create({

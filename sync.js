@@ -618,14 +618,33 @@
         }, Promise.resolve()).then(function () {
           /* سجل النشاط: مين سجّل إيه وامتى. أفضل محاولة — مش بيوقف الرفع لو فشل. */
           var me = (opts3 && opts3.userId) || null;
+          /* سجل النشاط بيسجل التغيير مرة واحدة بس: الرفعة الكاملة بترفع كل المستندات
+             (نفس الصفوف بنفس القيم)، فلو سجلناها كل مرة السجل بيتضاعف (6 بقى 12).
+             بنحتفظ ببصمة كل مستند، واللي بصمته اتغير بس هو اللي بيتسجل. */
           var docs = changes.filter(function (c) { return c.table === 'documents' && c.op === 'upsert'; })
             .map(function (c) { return c.row; });
           if (docs.length && !failed.documents) {
-            var body = docs.map(function (r) {
-              return { company_id: companyId, user_id: me, action: 'حفظ مستند', detail: String(r.kind || '') + ' ' + String(r.no || '') };
+            var SIGK = 'gm_audit_doc_sig:' + companyId;
+            var store = null;
+            try { store = (opts3 && opts3.storage) || (typeof localStorage !== 'undefined' ? localStorage : null); } catch (eSt) { store = null; }
+            var sig = {};
+            try { sig = JSON.parse((store && store.getItem(SIGK)) || '{}') || {}; } catch (eSg) { sig = {}; }
+            var fresh = docs.filter(function (r) {
+              var k = String(r.id || '');
+              if (!k) return false;
+              var s2 = [r.kind, r.no, r.status, r.reversed, r.net_amt, r.total_cost, r.doc_date].join('|');
+              if (sig[k] === s2) return false;
+              sig[k] = s2;
+              return true;
             });
-            call('audit_log', { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
-              .catch(function () { });
+            try { if (store) store.setItem(SIGK, JSON.stringify(sig)); } catch (eSg2) { }
+            if (fresh.length) {
+              var body = fresh.map(function (r) {
+                return { company_id: companyId, user_id: me, action: 'حفظ مستند', detail: String(r.kind || '') + ' ' + String(r.no || '') };
+              });
+              call('audit_log', { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
+                .catch(function () { });
+            }
           }
           return { ok: true, failed: failed };
         });
