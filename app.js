@@ -7310,7 +7310,7 @@ var GM_XLSX = (function () {
       render(); return;
     }
     if (a === 'teamPerson') {
-      try { TEAM.panel(t.getAttribute('data-emp') || ''); } catch (eTP) { }
+      try { TEAM.chat(t.getAttribute('data-emp') || ''); } catch (eTP) { }
       return;
     }
     if (a === 'coSwitch') { coSwitchModal(); return; }

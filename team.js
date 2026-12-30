@@ -79,7 +79,7 @@ var GM_TEAM = (function () {
       }
     },
     {
-      id: 'hr', name: 'هند', title: 'مدير الموارد البشرية', shirt: '#fbbf24',
+      id: 'hr', name: 'هند', title: 'مدير الموارد البشرية', shirt: '#fbbf24', schedule: 'أسبوعي',
       duties: ['العمالة وأجور القطعة', 'المراحل وخطوط الإنتاج', 'حضور الشغل اليومي'],
       nightly: ['يجمع قطع كل عامل في اليوم', 'يتأكد إن كل مرحلة لها سعر قطعة'],
       reads: ['labor'],
@@ -92,7 +92,7 @@ var GM_TEAM = (function () {
       }
     },
     {
-      id: 'qc', name: 'مكتب الجودة', title: 'مكتب الجودة الليلي', shirt: '#f9a8d4',
+      id: 'qc', name: 'مكتب الجودة', title: 'مكتب الجودة الليلي', shirt: '#f9a8d4', schedule: 'ليلي',
       duties: ['فحص كل أرقام الدفتر كل ليلة', 'يطلع أي فرق بالرقم والمستند', 'يبلّغ الكابتن قبل ما الفرق يكبر'],
       nightly: ['ثوابت المخزون = سطور المستندات', 'أرصدة العملاء والموردين = مستنداتهم', 'مفيش مستند من غير حركة'],
       reads: ['audit'],
@@ -137,6 +137,8 @@ var GM_TEAM = (function () {
       } catch (e) { }
       return { s: 'work', why: why };
     }
+    /* مدير عليه تقرير مجدول: شغال حتى لو دفاتره لسه فاضية — الحالة بتوصف شغله مش داتاه */
+    if (emp.schedule) return { s: 'work', why: 'شغال — تقرير ' + emp.schedule };
     return { s: 'wait', why: missing[0] || 'مفيش بيانات في شغله لسه' };
   }
 
@@ -172,11 +174,97 @@ var GM_TEAM = (function () {
     return best;
   }
 
+  /* ---------- كلام المدير: بيرد من أرقام الشركة المفتوحة بس ----------
+     مفيش تخمين ومفيش اختراع: كل رقم هنا محسوب من db. اللي برّه شغله بيقول كده ويحوّل لزميله. */
+  function num(n) { n = Number(n) || 0; return (Math.round(n * 100) / 100).toLocaleString('en-US'); }
+  function cashOf(db) {
+    var total = 0;
+    (db.accounts || []).forEach(function (a) {
+      var b = Number(a.opening) || 0;
+      (db.docs || []).forEach(function (d) { if (d.reversed) return; (d.pay || []).forEach(function (p) { if (p.accountId === a.id) b += Number(p.amount) || 0; }); });
+      total += b;
+    });
+    return total;
+  }
+  function sumDocs(db, kinds, field) {
+    var t = 0;
+    (db.docs || []).forEach(function (d) {
+      if (d.reversed || kinds.indexOf(d.kind) < 0) return;
+      if (field === 'total') {
+        var s = 0;
+        (d.lines || []).forEach(function (l) { s += (Number(l.qty) || 0) * (Number(l.price) || 0); });
+        t += s + (Number(d.extra) || 0);
+      } else {
+        (d.pay || []).forEach(function (p) { t += Number(p.amount) || 0; });
+      }
+    });
+    return t;
+  }
+  var SCOPE = {
+    finance: 'الخزنة والمدفوعات', acc: 'الفواتير والأصناف', store: 'المخزون والحركات',
+    hr: 'الموظفين والعمالة', qc: 'فحص الحسابات'
+  };
+  function answer(id, q, db) {
+    var t = String(q || '').trim();
+    var has = function () { for (var i = 0; i < arguments.length; i++) if (t.indexOf(arguments[i]) >= 0) return true; return false; };
+    var who = ROSTER.filter(function (e) { return e.id === id; })[0] || { name: '' };
+    var other = function (oid, topic) {
+      var o = ROSTER.filter(function (e) { return e.id === oid; })[0];
+      return { text: 'دي مش شغلتي — ' + topic + ' عند ' + (o ? o.name : 'زميلي') + '. اسأله هو.', to: oid };
+    };
+    if (id === 'finance') {
+      if (has('خزنة', 'فلوس', 'رصيد', 'كاش', 'مدفوعات', 'تحصيل', 'مصروف', 'ربح', 'إيراد', 'ايراد')) {
+        var cash = cashOf(db), rec = sumDocs(db, ['receipt'], 'pay'), pay = sumDocs(db, ['payment'], 'pay'), exp = sumDocs(db, ['expense'], 'total');
+        return { text: 'الخزنة دلوقتي ' + num(cash) + ' ج.م. التحصيلات ' + num(Math.abs(rec)) + '، المدفوعات للموردين ' + num(Math.abs(pay)) + '، المصاريف ' + num(exp) + '. كله من حركات الشركة دي.' };
+      }
+      return { text: 'أنا مسؤول ' + SCOPE.finance + '. اسألني عن الخزنة أو التحصيل أو المصاريف.' };
+    }
+    if (id === 'acc') {
+      if (has('فاتورة', 'فواتير', 'صنف', 'أصناف', 'اصناف', 'سعر', 'مبيعات', 'عملاء')) {
+        var inv = (db.docs || []).filter(function (d) { return d.kind === 'invoice' && !d.reversed; });
+        var tot = sumDocs(db, ['invoice'], 'total');
+        var noPrice = (db.items || []).filter(function (i) { return !(Number(i.price) > 0) && !(Number(i.sell) > 0); }).length;
+        return { text: 'عندك ' + inv.length + ' فاتورة بإجمالي ' + num(tot) + ' ج.م، و' + (db.items || []).length + ' صنف' + (noPrice ? ' — منهم ' + noPrice + ' من غير سعر بيع' : ' وكلهم عليهم سعر') + '.' };
+      }
+      if (has('مخزون', 'حركة', 'حركات', 'كمية')) return other('store', 'المخزون');
+      return { text: 'أنا مسؤول ' + SCOPE.acc + '. اسألني عن الفواتير أو الأصناف.' };
+    }
+    if (id === 'store') {
+      if (has('مخزون', 'حركة', 'حركات', 'صنف', 'أصناف', 'كمية', 'قطعة', 'قطع')) {
+        var moves = (db.moves || []).filter(function (m) { return !m.reversed; });
+        var ins = moves.filter(function (m) { return Number(m.qty) > 0; }).length;
+        var outs = moves.filter(function (m) { return Number(m.qty) < 0; }).length;
+        return { text: 'الحركات المسجلة ' + moves.length + ' (' + ins + ' دخول و' + outs + ' خروج) على ' + (db.items || []).length + ' صنف. مش بحسب قيمة مخزون من دماغي — القيمة بتطلع من اللوطات.' };
+      }
+      if (has('فلوس', 'خزنة', 'فاتورة', 'فواتير')) return other('finance', 'الفلوس');
+      return { text: 'أنا مسؤول ' + SCOPE.store + '. اسألني عن الحركات والأصناف.' };
+    }
+    if (id === 'hr') {
+      if (has('موظف', 'موظفين', 'عمال', 'عمالة', 'أجور', 'اجور', 'وظيفة', 'وظايف', 'صلاحيات', 'دور')) {
+        var users = (db.users || []).length;
+        var prods = (db.docs || []).filter(function (d) { return d.kind === 'production'; }).length;
+        return { text: 'المستخدمين على البرنامج ' + users + '، وأوامر التشغيل ' + prods + '. التعيين عندي = مستخدم + دور بصلاحياته، ومش برمجة.' };
+      }
+      if (has('فاتورة', 'خزنة', 'مخزون')) return other('acc', 'الفواتير');
+      return { text: 'أنا مسؤولة ' + SCOPE.hr + '. اسأليني عن الموظفين والأدوار.' };
+    }
+    if (id === 'qc') {
+      var runs = auditRuns();
+      if (has('فحص', 'فرق', 'أرقام', 'مراجعة', 'حسابات')) {
+        if (!runs.length) return { text: 'لسه مفيش فحص حسابات متسجل على الشركة دي. أول ما يتسجل هقولك النتيجة.' };
+        var r0 = runs[0];
+        return { text: 'آخر فحص: ' + (r0.failed ? r0.failed + ' فرق محتاج مراجعة' : 'كل البنود سليمة') + ' (' + ((r0.checks || []).length) + ' بند).' };
+      }
+      return { text: 'أنا مسؤول ' + SCOPE.qc + '. اسألني عن الفحص والفروق.' };
+    }
+    return { text: 'أنا ' + who.name + ' — قوللي عايز تعرف إيه.' };
+  }
+
   var STATE_AR = { work: 'شغال', wait: 'مستني بيانات', idle: 'متوقف' };
   var PLACE_AR = { desk: 'على مكتبه', meet: 'في الاجتماع', brk: 'في البريك', wc: 'في الحمام' };
 
   return {
     ROSTER: ROSTER, PROBES: PROBES, STATE_AR: STATE_AR, PLACE_AR: PLACE_AR,
-    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction
+    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction, answer: answer, SCOPE: SCOPE
   };
 })();
