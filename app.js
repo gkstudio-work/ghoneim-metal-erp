@@ -9346,6 +9346,13 @@ var GM_XLSX = (function () {
     var s0 = JSON.parse(localStorage.getItem('gm_session') || 'null');
     if (s0 && (s0.name || s0.phone)) GM.setActor(s0.name || s0.phone);
     else if (actorName()) GM.setActor(actorName());
+    else {
+      /* جهاز المالك: الاسم من الحساب اللي داخل بيه، مش شرطة */
+      try {
+        var au0 = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null');
+        if (au0 && au0.username) GM.setActor(au0.username);
+      } catch (eA0) { }
+    }
   } catch (e0) { }
   if (dataGate(BOOT_DATA_V)) return;   /* الدفتر أحدث من البرنامج: مفيش فتح، رسالة وزرار تنزيل */
   render();

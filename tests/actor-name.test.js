@@ -39,6 +39,19 @@ function mem() { var s = {}; return { getItem: function (k) { return s[k] == nul
   await new Promise(function (r) { setTimeout(r, 5); });
   ok('with no name nothing is invented', posts[0] && posts[0].detail, 'receipt RC-1');
 
+
+  /* مستند جاي من جهاز تاني مابيتسجلش «حفظ مستند» على الجهاز ده */
+  posts = [];
+  var store3 = mem();
+  var eng = GM_SYNC.create({ storage: store3, transport: { push: function (co, ch) { return t3push(co, ch); }, pull: function () { return Promise.resolve({ ok: true, rows: [], rev: 1 }); } }, companyId: 'co-2' });
+  function t3push(co, ch) { return GM_SYNC.postgrest('https://example.supabase.co', 'k', { token: 'tok', userId: 'u3', storage: store3, actor: 'الكابتن' }).push(co, ch); }
+  var db3 = { docs: [], items: [], partners: [], accounts: [], whs: [], moves: [], expCats: [], partnerAccs: [] };
+  /* مستند موجود في «آخر صورة» من غير ما يعدّل محليًا: الرفعة الكاملة بترفعه بس مابيتسجلش */
+  eng.pushAll(db3);
+  await eng.push();
+  await new Promise(function (r) { setTimeout(r, 5); });
+  ok('a full push of untouched documents logs nothing', posts.length, 0);
+
   console.log('---');
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

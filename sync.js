@@ -132,9 +132,22 @@
     function capture(db) {
       var changes = diff(db);
       if (changes.length) enqueue(changes);
+      /* المستندات اللي اتغيّرت على الجهاز ده بس — سجل النشاط بيسجلها هي بس،
+         مش كل مستند بيترفع (الرفعة الكاملة بترفع مستندات جاية من أجهزة تانية). */
+      try {
+        var mine = changes.filter(function (c) { return c.table === 'documents' && c.op === 'upsert'; })
+          .map(function (c) { return String(c.id); });
+        if (mine.length) {
+          var cur = read(localDocsKey(), []);
+          if (!Array.isArray(cur)) cur = [];
+          mine.forEach(function (id) { if (cur.indexOf(id) < 0) cur.push(id); });
+          write(localDocsKey(), cur.slice(-300));
+        }
+      } catch (eL) { }
       write(S, rowsOf(db));
       return changes.length;
     }
+    function localDocsKey() { return 'gm_sync_localdocs:' + companyId; }
     function pending() { return queue().length; }
     function stuckKey() { return 'gm_sync_stuck:' + companyId; }
     function stuckList() { var a = read(stuckKey(), []); return Array.isArray(a) ? a : []; }
@@ -646,7 +659,7 @@
             try { store = (opts3 && opts3.storage) || (typeof localStorage !== 'undefined' ? localStorage : null); } catch (eSt) { store = null; }
             var sig = {};
             try { sig = JSON.parse((store && store.getItem(SIGK)) || '{}') || {}; } catch (eSg) { sig = {}; }
-            var fresh = docs.filter(function (r) {
+            let fresh = docs.filter(function (r) {
               var k = String(r.id || '');
               if (!k) return false;
               var s2 = [r.kind, r.no, r.status, r.reversed, r.net_amt, r.total_cost, r.doc_date].join('|');
@@ -657,6 +670,13 @@
             try { if (store) store.setItem(SIGK, JSON.stringify(sig)); } catch (eSg2) { }
             if (fresh.length) {
               var who2 = String((opts3 && opts3.actor) || '').trim();
+              /* بس المستندات اللي اتعدلت على الجهاز ده — مش اللي جاية من جهاز تاني */
+              var mineDocs = null;
+              try { mineDocs = read(localDocsKey(), []); } catch (eM) { mineDocs = []; }
+              if (Array.isArray(mineDocs) && mineDocs.length) {
+                fresh = fresh.filter(function (r) { return mineDocs.indexOf(String(r.id)) >= 0; });
+                try { write(localDocsKey(), mineDocs.filter(function (id) { return !fresh.some(function (r) { return String(r.id) === id; }); })); } catch (eM2) { }
+              }
               var body = fresh.map(function (r) {
                 /* الاسم الأول في التفاصيل: أي جهاز يفتح السجل يعرف مين عمل الحركة */
                 return { company_id: companyId, user_id: me, action: 'حفظ مستند',
