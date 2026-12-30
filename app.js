@@ -3810,6 +3810,14 @@ var GM_XLSX = (function () {
       }, function () { });
     } catch (e) { }
   }
+  /* أي نص جاي من خطأ برمجي إنجليزي بيتحول لرسالة عربي واحدة مفهومة،
+     والتفاصيل التقنية تفضل في السجل مش على الشاشة */
+  function arErr(msg) {
+    var t = String(msg == null ? '' : msg);
+    if (!t) return '';
+    if (/[\u0600-\u06FF]/.test(t)) return t;      /* فيه عربي: سيبه زي ما هو */
+    return 'حصل خطأ وأنا بأسجل الحركة — جرّب تاني، ولو اتكرر ابعتلي صورة الرسالة دي';
+  }
   function inboxDocsOfCommand(cmdId) {
     return (db.docs || []).filter(function (d) { return d && d.src && String(d.src.commandId) === String(cmdId); });
   }
@@ -3839,9 +3847,14 @@ var GM_XLSX = (function () {
           /* applyOnce: بتنفّذ مرة واحدة بالظبط — لو الأمر اتنفّذ قبل كده بترجّع مستنداته */
           var r = GM_INBOX.applyOnce(db, row, { from: row.from_phone, at: row.created_at || row.raw_at, id: row.id, raw: row.raw_text });
           if (!r || !r.ok) {
-            if (r && r.pending) return;   /* ناقص بيانات: بيفضل مستني وسؤاله في الشاشة */
+            if (r && r.pending) {
+              /* ناقص بيانات: بيفضل مستني، وسبب الانتظار بيتكتب على صف الأمر
+                 عشان أي جهاز تاني يشوفه من غير ما يفتح الشاشة */
+              inboxCmdMark(c, row, { question: String(r.question || 'البيانات ناقصة'), error: String(r.question || 'البيانات ناقصة') });
+              return;
+            }
             /* سبب الرفض بيتكتب على صف الأمر — أي جهاز يشوفه من غير ما يفتح الشاشة */
-            inboxCmdMark(c, row, { error: String((r && (r.error || r.question)) || 'مش قادر أسجل الحركة'), question: (r && r.question) || null });
+            inboxCmdMark(c, row, { error: arErr(r && (r.error || r.question)) || 'مش قادر أسجل الحركة', question: arErr((r && r.question) || '') || null });
             return;
           }
           applied.push({ row: row, docs: inboxDocsOfCommand(row.id), rev: r.reverseId });
@@ -3878,7 +3891,7 @@ var GM_XLSX = (function () {
           });
           try { localStorage.setItem('gm_ia_dbg', (ok ? 'ok:' : 'pending:') + applied.length + (why ? ' ' + why : '')); } catch (e) { }
           if (ok) toast('اتسجل ' + applied.length + ' حركة جاية من بره');
-          else toast('اتسجل ' + applied.length + ' حركة على الجهاز — الرفع هيعيد لوحده', true);
+          else toast('اتسجلت ' + applied.length + ' حركة على الجهاز. ' + (why || 'الرفع هيعيد لوحده'), true);
         };
 
         if (!saved) { finish(false, 'مش قادر أحفظ على الجهاز — مساحة التخزين ممكن تكون مليانة'); return; }
@@ -3890,10 +3903,11 @@ var GM_XLSX = (function () {
         try { p = SYNCX.push(); } catch (eP2) { finish(false, 'مش قادر أرفع'); return; }
         Promise.resolve(p).then(function (rr) {
           var failed = (rr && rr.failed) || {};
+          /* مفيش أسماء جداول ولا كلام داخلي في الرسالة اللي الكابتن بيشوفها */
           var bad = Object.keys(failed).filter(function (k) {
             return k === 'documents' || k === 'document_lines' || k === 'stock_moves' || k === 'doc_payments' || k === 'gm_slices';
           });
-          if (!rr || rr.ok !== true || bad.length) return finish(false, bad.length ? ('الرفع فشل: ' + bad.join(', ')) : 'الرفع مارجعش نجاح');
+          if (!rr || rr.ok !== true || bad.length) return finish(false, 'الرفع فشل — البيانات لسه محفوظة على الجهاز والمزامنة هتحاول تاني');
           finish(true);
         }, function (ee) { finish(false, String((ee && ee.message) || ee || 'الرفع فشل')); });
       }, function () { });
