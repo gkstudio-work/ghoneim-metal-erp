@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='847366c2e5f2';window.GM_BUILD_FP='847366c2e5f2';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T04:01:55Z';</script>
+<script>window.GM_BUILD='ba313ebf4aa9';window.GM_BUILD_FP='ba313ebf4aa9';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T04:04:24Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -15610,7 +15610,7 @@ var GM_XLSX = (function () {
   var LOG_FIELD = { price: 'سعر البيع', buy: 'سعر الشراء', name: 'الاسم', min: 'حد التنبيه',
     qty: 'الكمية', cost: 'التكلفة', opening: 'الرصيد الافتتاحي', status: 'الحالة', amount: 'المبلغ',
     phone: 'التليفون', note: 'الملاحظة', code: 'الكود', unit: 'الوحدة' };
-  function logTableAr(t) { var k = String(t || ''); if (k.indexOf('gm_slices:') === 0) return 'بيانات ' + k.split(':')[1]; return LOG_TABLE[k] || 'بيانات'; }
+  function logTableAr(t) { var k = String(t || ''); if (k.indexOf('gm_slices:') === 0) return 'بيانات ' + k.split(':')[1]; if (/[\u0600-\u06FF]/.test(k)) return k; return LOG_TABLE[k] || 'بيانات'; }
   /* أكواد المستندات اللي بتظهر في السجل القديم */
   var LOG_CODE = { PO: 'أمر شراء', GRN: 'إذن استلام', SO: 'أمر بيع', DN: 'إذن تسليم', INV: 'فاتورة',
     RC: 'تحصيل', PY: 'دفعة لمورد', EX: 'مصروف', QT: 'عرض سعر', RET: 'مرتجع', TR: 'تحويل مخزون',
@@ -15692,7 +15692,7 @@ var GM_XLSX = (function () {
     'تحويل بين الحسابات': 'اتعمل تحويل بين الحسابات', 'أمر إنتاج': 'اتحفظ أمر إنتاج',
     'إضافة مرحلة': 'اتضافت مرحلة', 'حذف مرحلة': 'اتشالت مرحلة',
     'إضافة أصل': 'اتضاف أصل', 'حذف أصل': 'اتحذف أصل',
-    'قفل ترقيم الفواتير': 'اتقفل ترقيم الفواتير',
+    'قفل ترقيم الفواتير': 'اتقفل ترقيم الفواتير', 'أمر تشغيل': 'اتحفظ أمر تشغيل',
     'بدء تشغيل من أمر إنتاج': 'بدأ أمر تشغيل',
     'تأكيد الأسعار المُقدّرة': 'اتأكدت الأسعار المُقدّرة'
   };
@@ -15730,6 +15730,9 @@ var GM_XLSX = (function () {
       return qm[1] + ' اتقفل: ' + GM.fmt(Number(qm[2]) || 0) + ' قطعة × ' + GM.fmt(Number(qm[3]) || 0) + ' ج.م للقطعة';
     }
     if (qm && a === 'خامات أمر تشغيل') return qm[1] + ': خاماته اتحدّثت';
+    /* «RC-00001 15,000 ج.م — INV-00001»: تحصيل غطّى فاتورة */
+    var pm = d.match(/^(\S+)\s+([\d.,]+)\s*ج\.م\s*[\u2014\u2013-]\s*(\S+)$/);
+    if (pm) return pm[1] + ' غطّى فاتورة ' + pm[3] + ' بمبلغ ' + GM.fmt(Number(String(pm[2]).replace(/,/g, '')) || 0) + ' ج.م';
     var v = LOG_VERB[a];
     if (v) return v + ': ' + d;
     return '';
