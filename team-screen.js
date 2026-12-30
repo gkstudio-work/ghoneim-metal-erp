@@ -76,7 +76,7 @@ var GM_TEAM_SCREEN = (function () {
       var c = counts();
       return '<div class="tm-page2">' +
         '<div class="tm-bar">' +
-          '<div class="tm-co"><b>غنيم ميتل</b><span>الشركة الافتراضية · ' + roster().length + ' موظفين</span></div>' +
+          '<div class="tm-co"><b>' + H.esc(H.coName ? H.coName() : 'الشركة') + '</b><span>' + roster().length + ' موظفين</span></div>' +
           '<div class="tm-clk"><b id="tmClock">' + cairoTime() + '</b><span>بتوقيت القاهرة</span></div>' +
           '<div class="tm-chips">' + chipsHTML() + '</div>' +
           '<span class="tm-status" id="tmStatus" hidden><i></i><b>خطأ</b></span>' +
@@ -299,7 +299,7 @@ var GM_TEAM_SCREEN = (function () {
       el.innerHTML = '<i class="tm-dot s-work"></i><b>التيم</b><span>' + c.work + ' شغال</span>' +
         (c.wait ? '<em>' + c.wait + ' مستني</em>' : '') +
         '<i class="tm-arrow">›</i>';
-      el.title = 'الشركة الافتراضية — افتح التيم';
+      el.title = 'افتح التيم';
     }
 
     function stop() { if (engine) { engine.destroy(); engine = null; } if (clockT) { clearInterval(clockT); clockT = null; } }
