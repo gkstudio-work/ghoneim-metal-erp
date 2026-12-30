@@ -70,6 +70,16 @@ t('كل المدراء بيفهموا مش بيردوا برد ثابت', functi
   });
 });
 
+
+t('حركة مالية من غير اسم حساب بتتسجل «مستخدم الجهاز» مش شرطة', function () {
+  var db = book();
+  var r = T.answer('finance', 'سجل مصروف 100 جنيه', db);
+  T.run(db, r.plan, '');
+  var line = JSON.stringify(db.audit);
+  ok(line.indexOf('مستخدم الجهاز') >= 0, 'لازم يبان إنها من غير حساب');
+  ok(line.indexOf('\u2014 |') < 0, 'مفيش شرطة مكان الاسم');
+});
+
 console.log('---');
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

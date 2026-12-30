@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='2b44a89d4b84';window.GM_BUILD_FP='2b44a89d4b84';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T12:06:09Z';</script>
+<script>window.GM_BUILD='c691606fae22';window.GM_BUILD_FP='c691606fae22';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T12:09:39Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -8999,26 +8999,28 @@ var GM_TEAM = (function () {
   /* تنفيذ العملية بعد تأكيد صريح من المستخدم — بتتسجل باسمه في السجل */
   function run(db, plan, by) {
     if (!plan || !plan.kind) return { error: 'مفيش عملية محددة' };
+    /* أي حركة مالية لازم يكون معاها اسم: لو مفيش حساب على الجهاز بنكتبها صريح */
+    var who = String(by || '').trim() || 'مستخدم الجهاز (من غير حساب)';
     var r = null;
-    if (plan.kind === 'expense') r = GM.addExpense(db, { amount: plan.amount, accountId: plan.accountId, cat: plan.cat, date: GM.today(), note: by ? ('من الشات — ' + by) : 'من الشات' });
-    else if (plan.kind === 'receipt') r = GM.addReceipt(db, { partnerId: plan.partnerId, amount: plan.amount, accountId: plan.accountId, ref: by ? ('شات — ' + by) : 'شات' });
+    if (plan.kind === 'expense') r = GM.addExpense(db, { amount: plan.amount, accountId: plan.accountId, cat: plan.cat, date: GM.today(), note: 'من الشات — ' + who });
+    else if (plan.kind === 'receipt') r = GM.addReceipt(db, { partnerId: plan.partnerId, amount: plan.amount, accountId: plan.accountId, ref: 'شات — ' + who });
     else if (plan.kind === 'newacct') {
       if (GM.accountBalance(db, plan.fromId) < plan.amount) return { error: 'الرصيد في الخزنة مش كفاية.' };
       var newId = GM.uid('a');
       db.accounts.push({ id: newId, name: 'البنك', kind: 'bank', opening: 0 });
       var doc2 = { id: GM.uid('d'), kind: 'acctransfer', no: GM.nextNo(db, 'AC'), date: GM.today(), status: 'posted',
         lines: [{ qty: 1, price: plan.amount }], pay: [{ accountId: plan.fromId, amount: -plan.amount }, { accountId: newId, amount: plan.amount }] };
-      db.docs.push(doc2); GM.log(db, 'تحويل بين الحسابات', doc2.no + ' ' + GM.money(plan.amount) + (by ? ' — ' + by : '')); r = doc2;
+      db.docs.push(doc2); GM.log(db, 'تحويل بين الحسابات', doc2.no + ' ' + GM.money(plan.amount) + ' — ' + who); r = doc2;
     }
     else if (plan.kind === 'transfer') {
       if (GM.accountBalance(db, plan.fromId) < plan.amount) return { error: 'الرصيد في ' + (cashAcc(db) || {}).name + ' مش كفاية.' };
       var doc = { id: GM.uid('d'), kind: 'acctransfer', no: GM.nextNo(db, 'AC'), date: GM.today(), status: 'posted',
         lines: [{ qty: 1, price: plan.amount }], pay: [{ accountId: plan.fromId, amount: -plan.amount }, { accountId: plan.toId, amount: plan.amount }] };
-      db.docs.push(doc); GM.log(db, 'تحويل بين الحسابات', doc.no + ' ' + GM.money(plan.amount) + (by ? ' — ' + by : '')); r = doc;
+      db.docs.push(doc); GM.log(db, 'تحويل بين الحسابات', doc.no + ' ' + GM.money(plan.amount) + ' — ' + who); r = doc;
     }
     if (!r) return { error: 'مش عارفة أنفذ العملية دي.' };
     if (r.error) return { error: r.error };
-    try { GM.log(db, 'تنفيذ أمر من الشات', (plan.label || '') + (by ? ' — ' + by : '')); } catch (e) { }
+    try { GM.log(db, 'تنفيذ أمر من الشات', (plan.label || '') + ' — ' + who); } catch (e) { }
     return { ok: r, no: r.no || '' };
   }
   function answer(id, q, db) {
