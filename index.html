@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='98b0d47a7a68';window.GM_BUILD_FP='98b0d47a7a68';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T03:53:58Z';</script>
+<script>window.GM_BUILD='847366c2e5f2';window.GM_BUILD_FP='847366c2e5f2';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T04:01:55Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -15493,9 +15493,13 @@ var GM_XLSX = (function () {
     if (c.error) return;
     c.tr.get('audit_log?company_id=eq.' + encodeURIComponent(c.cid) + '&select=ts,action,detail,user_id&order=ts.desc&limit=100').then(function (rows) {
       if (!Array.isArray(rows) || !rows.length) { box.innerHTML = ''; return; }
-      box.innerHTML = '<div class="card"><div class="card-h"><h3>سجل السيرفر — كل الأجهزة</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
+      var meId = '';
+      try { var auS = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); meId = (auS && auS.userId) || ''; } catch (eMe) { }
+      box.innerHTML = '<div class="card"><div class="card-h"><h3>سجل السيرفر — كل الأجهزة</h3></div><div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
         rows.map(function (r) {
-          return '<tr><td class="mono">' + esc(String(r.ts || '').replace('T', ' ').slice(0, 16)) + '</td><td>' + esc(r.action || '') + '</td><td>' + esc(auditDetailAr(r.action, r.detail)) + '</td></tr>';
+          /* الاسم من الحساب اللي عمل الحركة: نفس الجهاز = اسم الحساب، غير كده «مستخدم غير معروف» */
+          var who = (r.user_id && meId && String(r.user_id) === String(meId)) ? (deviceActorName() || 'مستخدم غير معروف') : 'مستخدم غير معروف';
+          return '<tr><td class="mono">' + esc(String(r.ts || '').replace('T', ' ').slice(0, 16)) + '</td><td>' + esc(who) + '</td><td>' + esc(r.action || '') + '</td><td>' + esc(auditDetailAr(r.action, r.detail)) + '</td></tr>';
         }).join('') + '</tbody></table></div></div>';
     });
     });
@@ -15607,7 +15611,11 @@ var GM_XLSX = (function () {
     qty: 'الكمية', cost: 'التكلفة', opening: 'الرصيد الافتتاحي', status: 'الحالة', amount: 'المبلغ',
     phone: 'التليفون', note: 'الملاحظة', code: 'الكود', unit: 'الوحدة' };
   function logTableAr(t) { var k = String(t || ''); if (k.indexOf('gm_slices:') === 0) return 'بيانات ' + k.split(':')[1]; return LOG_TABLE[k] || 'بيانات'; }
-  function logKindAr(k) { return LOG_KIND[String(k || '')] || 'مستند'; }
+  /* أكواد المستندات اللي بتظهر في السجل القديم */
+  var LOG_CODE = { PO: 'أمر شراء', GRN: 'إذن استلام', SO: 'أمر بيع', DN: 'إذن تسليم', INV: 'فاتورة',
+    RC: 'تحصيل', PY: 'دفعة لمورد', EX: 'مصروف', QT: 'عرض سعر', RET: 'مرتجع', TR: 'تحويل مخزون',
+    ST: 'جرد', DM: 'تالف', PR: 'أمر تشغيل', PD: 'أمر إنتاج', AC: 'تحويل بين الحسابات' };
+  function logKindAr(k) { var x = String(k || ''); return LOG_KIND[x] || LOG_CODE[x.toUpperCase()] || 'مستند'; }
   function logFieldAr(k) { return LOG_FIELD[String(k || '')] || String(k || ''); }
   function logValAr(v) {
     if (v === true) return 'أيوه';
@@ -15636,23 +15644,97 @@ var GM_XLSX = (function () {
     if (j.by) out += ' (' + j.by + ')';
     return out + ' · التفاصيل في شاشة التعارضات';
   }
-  /* سطر «حفظ مستند»: مين عمل إيه وبكام */
+  /* مين عمل الحركة: الاسم اللي اتسجل مع السطر، وإلا اسم الحساب اللي على الجهاز ده */
+  function deviceActorName() {
+    try { if (typeof actorName === 'function' && actorName()) return actorName(); } catch (e0) { }
+    try { var an = JSON.parse(localStorage.getItem('gm_acc_name') || '""'); if (an) return String(an); } catch (e1) { }
+    try { if (typeof SESSION !== 'undefined' && SESSION && (SESSION.name || SESSION.phone)) return SESSION.name || SESSION.phone; } catch (e2) { }
+    try { var au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); if (au && (au.username || au.email)) return au.username || au.email; } catch (e3) { }
+    return '';
+  }
+  /* الاسم على السطر: مفيش شرطة ومفيش «غير معروف» والجهاز عارف مين شغال عليه */
+  function auditWhoAr(a) {
+    var u = (a && a.user != null) ? String(a.user).trim() : '';
+    if (u && u !== '\u2014' && u !== '-' && u !== 'undefined' && u !== 'null') return u;
+    var me = deviceActorName();
+    if (me) return me + ' (من الجهاز ده)';
+    return '\u0645\u0633\u062a\u062e\u062f\u0645 \u063a\u064a\u0631 \u0645\u0639\u0631\u0648\u0641';
+  }
+  /* سطر «حفظ مستند»: مين عمل إيه وبكام — كود المستند بيفضل مرجع، والكلام حواليه عربي */
   function logDocAr(detail) {
     var t = String(detail || '').trim();
-    var parts = t.split('—').map(function (x) { return x.trim(); });
-    var who = '', kind = '', no = '', amt = '';
-    if (parts.length >= 3) { who = parts[0]; kind = parts[1]; amt = parts[2]; }
-    else if (parts.length === 2) { kind = parts[0]; no = parts[1]; }
-    else kind = parts[0] || '';
-    /* الشكل القديم: "expense EX-00002" */
-    var m = String(kind || '').match(/^(\S+)\s+(\S+)$/);
-    if (m) { kind = m[1]; no = m[2]; }
-    var whoAr = (who && who !== '—') ? who : 'مستخدم غير معروف';
-    var line = whoAr + ' سجل ' + logKindAr(kind) + (no ? ' ' + no : '');
-    if (amt) line += ' بقيمة ' + GM.fmt(Number(String(amt).replace(/[^\d.]/g, '')) || 0) + ' ج.م';
+    if (!t) return 'حفظ مستند من غير تفاصيل';
+    var amt = '', no = '', code = '', who = '';
+    var am = t.match(/\s*[\u2014\u2013-]\s*([\d.,]+)\s*$/);
+    if (am) { amt = am[1]; t = t.slice(0, am.index).trim(); }
+    var dm = t.match(/([A-Za-z_]+)?\s*([A-Za-z]{2,3}-\d{2,})/);
+    if (dm) {
+      no = dm[2]; code = dm[1] || '';
+      who = (t.slice(0, dm.index) + ' ' + t.slice(dm.index + dm[0].length));
+    } else {
+      var km = t.match(/([A-Za-z_]+)\s*$/);
+      if (km) { code = km[1]; who = t.slice(0, km.index); } else who = t;
+    }
+    who = who.replace(/[\u2014\u2013-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    var whoAr = who || auditWhoAr({});
+    var line = whoAr + ' سجل ' + logKindAr(code) + (no ? ' ' + no : '');
+    if (amt) line += ' بمبلغ ' + GM.fmt(Number(String(amt).replace(/[^\d.]/g, '')) || 0) + ' ج.م';
     return line;
   }
-  /* أي تفاصيل تانية: لو JSON خام بنقول حقيقة بسيطة بدل ما نعرض كود */
+  /* الأحداث اللي كانت مكتوبة بأكواد وأسهم: بنحوّلها جملة عربي كاملة */
+  var LOG_VERB = {
+    'إضافة صنف': 'اتضاف صنف', 'إضافة أصناف البداية': 'اتضافت أصناف البداية', 'إضافة أصناف بالجملة': 'اتضافت أصناف',
+    'إضافة طرف': 'اتضاف طرف', 'تعديل طرف': 'اتعدل طرف', 'حذف طرف': 'اتحذف طرف',
+    'إضافة مخزن': 'اتضاف مخزن', 'حذف مخزن': 'اتحذف مخزن',
+    'إضافة حساب': 'اتضاف حساب', 'حذف مستند': 'اتحذف مستند', 'حذف مستند مرحّل': 'اتحذف مستند مرحّل واتعكس أثره',
+    'تعديل مستند': 'اتعدل مستند', 'شركة جديدة': 'اتعملت شركة',
+    'إضافة صلاحية': 'اتضافت صلاحية', 'حذف صلاحية': 'اتشالت صلاحية', 'تعديل صلاحية': 'اتعدلت صلاحية',
+    'تحويل بين الحسابات': 'اتعمل تحويل بين الحسابات', 'أمر إنتاج': 'اتحفظ أمر إنتاج',
+    'إضافة مرحلة': 'اتضافت مرحلة', 'حذف مرحلة': 'اتشالت مرحلة',
+    'إضافة أصل': 'اتضاف أصل', 'حذف أصل': 'اتحذف أصل',
+    'قفل ترقيم الفواتير': 'اتقفل ترقيم الفواتير',
+    'بدء تشغيل من أمر إنتاج': 'بدأ أمر تشغيل',
+    'تأكيد الأسعار المُقدّرة': 'اتأكدت الأسعار المُقدّرة'
+  };
+  var LOG_SLICE = { rolesCfg: 'إعدادات الأدوار', settings: 'الإعدادات', items: 'الأصناف', partners: 'الأطراف', docs: 'المستندات', moves: 'حركة المخزون' };
+  function logSyncFailAr(d) {
+    var t = String(d || '');
+    var head = t.split('\u2014')[0].trim();
+    var what = '';
+    if (head.indexOf('gm_slices:') === 0) what = LOG_SLICE[head.split(':')[1]] || 'بيانات الشركة';
+    else what = logTableAr(head);
+    return 'مزامنة ' + what + ' ما تمتش — السيرفر رفض الحفظ';
+  }
+  function logSentenceAr(action, detail) {
+    var a = String(action || '').trim(), d = String(detail || '').trim();
+    if (!d) return '';
+    if (a === 'فشل مزامنة' || a === 'فشل النسخة السحابية' || a === 'فشل صندوق واتساب') return logSyncFailAr(d);
+    if (a === 'خطأ في الشاشة' || a === 'وعد فشل') return 'حصل خطأ في الشاشة — اتبعت في تقرير الأخطاء';
+    /* «X → Y (مبلغ)» */
+    var arrow = d.match(/^(\S+)\s*\u2192\s*(\S+)\s*(?:\(([\d.,]+)\))?/);
+    var verb = {
+      'استلام أمر شراء': 'اتستلم في إذن استلام',
+      'تسليم أمر بيع': 'اتسلّم في إذن تسليم',
+      'إصدار فاتورة': 'اتعملت منه فاتورة',
+      'تحويل عرض سعر': 'اتحوّل لأمر بيع',
+      'بدء تشغيل من أمر إنتاج': 'بدأ منه أمر تشغيل'
+    }[a];
+    if (arrow && verb) {
+      var s1 = arrow[1] + ' ' + verb + ' ' + arrow[2];
+      if (arrow[3]) s1 += ' بمبلغ ' + GM.fmt(Number(arrow[3]) || 0) + ' ج.م';
+      return s1;
+    }
+    /* «PR-00001 — 10 × 750» */
+    var qm = d.match(/^(\S+)\s*[\u2014\u2013-]\s*([\d.,]+)\s*[\u00d7x]\s*([\d.,]+)/);
+    if (qm && a === 'إنهاء أمر تشغيل') {
+      return qm[1] + ' اتقفل: ' + GM.fmt(Number(qm[2]) || 0) + ' قطعة × ' + GM.fmt(Number(qm[3]) || 0) + ' ج.م للقطعة';
+    }
+    if (qm && a === 'خامات أمر تشغيل') return qm[1] + ': خاماته اتحدّثت';
+    var v = LOG_VERB[a];
+    if (v) return v + ': ' + d;
+    return '';
+  }
+  /* أي تفاصيل تانية: لو JSON خام بنقول حقيقة بسيطة، ومفيش أكواد على الشاشة */
   function auditDetailAr(action, detail) {
     var a = String(action || ''), d = String(detail || '');
     if (a.indexOf('تعارض مزامنة') === 0) return logConflictAr(d, a);
@@ -15660,6 +15742,8 @@ var GM_XLSX = (function () {
     if (d && (d.charAt(0) === '{' || d.charAt(0) === '[')) {
       try { JSON.parse(d); return 'تفاصيل مسجلة — تفتح من الشاشة اللي ليها'; } catch (e) { }
     }
+    var sent = logSentenceAr(a, d);
+    if (sent) return sent;
     return fmtLogDetail(d);
   }
   function fmtLogDetail(t) {
@@ -15674,7 +15758,7 @@ var GM_XLSX = (function () {
     setTimeout(auditLoad, 40);
     return '<div class="page-head"><div><h1>السجل</h1></div></div><div id="auditServer"></div><div class="card">' +
       (db.audit.length ? '<div class="tblwrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>' +
-        db.audit.map(function (a) { return '<tr><td class="mono">' + a.ts.replace('T', ' ').slice(0, 16) + '</td><td>' + esc((a.user && String(a.user).trim() !== '—') ? a.user : 'مستخدم غير معروف') + '</td><td>' + esc(a.action) + '</td><td>' + esc(auditDetailAr(a.action, a.detail)) + '</td></tr>'; }).join('') + '</tbody></table></div>'
+        db.audit.map(function (a) { return '<tr><td class="mono">' + a.ts.replace('T', ' ').slice(0, 16) + '</td><td>' + esc(auditWhoAr(a)) + '</td><td>' + esc(a.action) + '</td><td>' + esc(auditDetailAr(a.action, a.detail)) + '</td></tr>'; }).join('') + '</tbody></table></div>'
         : '<p class="empty">مفيش عمليات مسجلة.</p>') + '</div>';
   };
 
@@ -20518,8 +20602,10 @@ var GM_XLSX = (function () {
     else {
       /* جهاز المالك: الاسم من الحساب اللي داخل بيه، مش شرطة */
       try {
+        var acc0 = JSON.parse(localStorage.getItem('gm_acc_name') || '""');
         var au0 = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null');
-        if (au0 && au0.username) GM.setActor(au0.username);
+        if (acc0) GM.setActor(String(acc0));
+        else if (au0 && (au0.username || au0.email)) GM.setActor(au0.username || au0.email);
       } catch (eA0) { }
     }
   } catch (e0) { }

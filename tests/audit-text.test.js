@@ -32,6 +32,32 @@ ok('a known name leads the sentence', /^منى المحاسبة سجل مصرو�
 
 ok('a plain Arabic detail stays as it is', F.auditDetailAr('تسجيل', 'مصروف بند الصيانة'), 'مصروف بند الصيانة');
 
+/* الجهاز داخل بحساب معروف: الاسم يظهر بدل «غير معروف» */
+box.localStorage = { getItem: function (k) { return k === 'gm_acc_name' ? '"أحمد المصري"' : null; } };
+var withAcc = F.auditDetailAr('حفظ مستند', '— expense EX-00009 — 40');
+ok('a device with a known account puts the name on the line', /أحمد المصري/.test(withAcc), true);
+ok('and does not say unknown when it knows', /غير معروف/.test(withAcc), false);
+
+/* أسهم وأكواد بقت جمل عربي كاملة */
+var inv = F.auditDetailAr('إصدار فاتورة', 'SO-00001 → INV-00001 (15000)');
+ok('invoice line is a sentence', /اتعملت منه فاتورة/.test(inv), true);
+ok('and keeps both numbers', /SO-00001/.test(inv) && /INV-00001/.test(inv), true);
+ok('and the amount', /15000/.test(inv), true);
+ok('no arrow left on screen', inv.indexOf('→') < 0, true);
+
+var pr = F.auditDetailAr('إنهاء أمر تشغيل', 'PR-00001 — 10 × 750');
+ok('production order closing reads as a sentence', /PR-00001 اتقفل: 10 قطعة × 750/.test(pr), true);
+
+var doc2 = F.auditDetailAr('حفظ مستند', 'PR PR-00001 — 750');
+ok('a document line without a name keeps the amount', /750/.test(doc2), true);
+ok('and names the kind in Arabic', /أمر تشغيل/.test(doc2), true);
+
+var sync = F.auditDetailAr('فشل مزامنة', 'gm_slices:rolesCfg — supabase 403: {"code":"42501","message":"new row violates row-level security policy"}');
+ok('a sync failure is one Arabic sentence', /السيرفر رفض الحفظ/.test(sync), true);
+ok('with no server JSON', sync.indexOf('{') < 0 && sync.indexOf('42501') < 0, true);
+ok('and no internal table name', sync.indexOf('gm_slices') < 0 && sync.indexOf('rolesCfg') < 0, true);
+ok('and it names the slice in Arabic', /إعدادات الأدوار/.test(sync), true);
+
 console.log('---');
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
