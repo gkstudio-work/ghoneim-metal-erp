@@ -186,10 +186,39 @@ var GM_XLSX = (function () {
   function coSaveList(a) { try { localStorage.setItem(COS, JSON.stringify(a)); return true; } catch (e) { return false; } }
   function coFind(id) { var a = coList() || []; for (var i = 0; i < a.length; i++) if (a[i].id === id) return a[i]; return null; }
   function coActive() {
-    var a = coList() || [], id = '';
+    var id = '';
     try { id = localStorage.getItem(CO_ACT) || ''; } catch (e) { }
-    if (!coFind(id)) id = (a[0] || {}).id || '';
-    return id;
+    /* ممنوع نفتح شركة من نفسنا: الاختيار بمعرّف محفوظ وموجود بس.
+       لو المعرّف مش موجود، بنعرض شاشة «اختار الشركة» — مش أول شركة في القائمة. */
+    if (id && coFind(id)) return id;
+    return '';
+  }
+  /* شاشة اختيار الشركة: بتظهر بس لما يبقى فيه شركات ومعرّف نشط مش موجود */
+  function coGate() { return !coActive() && (coList() || []).length > 0; }
+  function coPickShow() {
+    if (!coGate()) return;
+    if (document.getElementById('coPick')) return;
+    var box = document.createElement('div');
+    box.id = 'coPick';
+    box.style.cssText = 'position:fixed;inset:0;z-index:10000;background:var(--bg);color:var(--fg);overflow:auto;padding:22px 16px;display:flex;align-items:center;justify-content:center;touch-action:auto';
+    box.setAttribute('role', 'dialog');
+    box.innerHTML = '<div style="max-width:460px;width:100%">' +
+      '<h2 style="margin:0 0 6px">اختار الشركة</h2>' +
+      '<p class="muted" style="margin:0 0 14px;line-height:1.9">الجهاز ده فيه أكتر من دفتر. اختار اللي تفتحه — البرنامج مابيفتحش شركة من نفسه.</p>' +
+      (coList() || []).map(function (c) {
+        return '<button class="btn" style="display:block;width:100%;margin:0 0 8px;text-align:right" data-copick="' + esc(c.id) + '">' + esc(c.name) + '</button>';
+      }).join('') + '</div>';
+    document.body.appendChild(box);
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-copick]') : null;
+      if (!b) return;
+      var id = b.getAttribute('data-copick');
+      if (!coFind(id)) return;
+      try { localStorage.setItem(CO_ACT, id); } catch (e2) { return; }
+      box.remove();
+      db = load(); PC = null; GS = null; PA = null;
+      render();
+    });
   }
   function coName(id) { var c = coFind(id || coActive()); return c ? c.name : ''; }
   /* أي خطأ برمجي: رسالة عربي واحدة للمستخدم + النص التقني في السجل — مفيش stack على الشاشة */
@@ -9549,6 +9578,8 @@ var GM_XLSX = (function () {
     }
   } catch (e0) { }
   if (dataGate(BOOT_DATA_V)) return;   /* الدفتر أحدث من البرنامج: مفيش فتح، رسالة وزرار تنزيل */
+  /* مفيش شركة نشطة معروفة على الجهاز: بنسأل قبل ما نفتح أي دفتر */
+  if (coGate()) { try { coPickShow(); } catch (eCP) { } return; }
   render();
   CLOUD.boot();
   /* مفيش حساب = مفيش مزامنة ومفيش شركة جديدة — الشاشة الأول */
