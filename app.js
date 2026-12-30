@@ -786,6 +786,9 @@ var GM_XLSX = (function () {
         }
         if (pulled > 0) render();
         try { flushSyncConflicts(); } catch (eC) { }
+        /* أوامر واتساب المعلّقة بتتنفّذ بعد أي سحب ناجح — مش أول مزامنة بس.
+           قبل كده كانت بتتنفّذ مرة واحدة في عمر الجهاز، فالأوامر الجديدة كانت تقعد مستنية. */
+        try { inboxAuto(); } catch (eIA0) { }
         var localDocs = (db.docs || []).length;
         var pushedBefore = false; try { pushedBefore = localStorage.getItem(pushedFlag) === '1'; } catch (e) { }
         if (pulled > 0 && localDocs === 0) {

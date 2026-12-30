@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='3a2fa3a58f09';window.GM_BUILD_FP='3a2fa3a58f09';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T02:42:19Z';</script>
+<script>window.GM_BUILD='facab52efdf0';window.GM_BUILD_FP='facab52efdf0';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T02:49:37Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -11817,6 +11817,9 @@ var GM_XLSX = (function () {
         }
         if (pulled > 0) render();
         try { flushSyncConflicts(); } catch (eC) { }
+        /* أوامر واتساب المعلّقة بتتنفّذ بعد أي سحب ناجح — مش أول مزامنة بس.
+           قبل كده كانت بتتنفّذ مرة واحدة في عمر الجهاز، فالأوامر الجديدة كانت تقعد مستنية. */
+        try { inboxAuto(); } catch (eIA0) { }
         var localDocs = (db.docs || []).length;
         var pushedBefore = false; try { pushedBefore = localStorage.getItem(pushedFlag) === '1'; } catch (e) { }
         if (pulled > 0 && localDocs === 0) {
