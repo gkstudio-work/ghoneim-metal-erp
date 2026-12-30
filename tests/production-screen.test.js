@@ -69,7 +69,12 @@ test('المدقق مابيحسبش الأمر المفتوح ولا المعك�
   var db = book();
   var open = GM.createPR(db, { itemId: 'fin', qty: 5, stages: [] });
   ok(check(AUDIT.run(db), 'prmats').ok === true, 'الأمر المفتوح مش خطأ');
-  GM.finishPR(db, open.id);
+  /* الإقفال بتكلفة صفر محتاج تأكيد صريح من المستخدم (حارس التكلفة الصفر) */
+  var blocked = GM.finishPR(db, open.id);
+  ok(blocked && blocked.needNoMatsOk, 'الإقفال من غير تأكيد لازم يتوقف');
+  ok(open.status !== 'done', 'الأمر مايتقفلش من غير تأكيد');
+  GM.finishPR(db, open.id, { allowNoMats: true });
+  ok(open.status === 'done', 'الأمر اتقفل بعد التأكيد');
   ok(check(AUDIT.run(db), 'prmats').ok === false, 'بعد الإقفال بقى خطأ');
   GM.reverseDoc(db, open.id, 'اتعمل بالغلط');
   ok(check(AUDIT.run(db), 'prmats').ok === true, 'بعد العكس مابقاش خطأ');
