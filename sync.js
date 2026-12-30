@@ -679,8 +679,9 @@
               }
               var body = fresh.map(function (r) {
                 /* الاسم الأول في التفاصيل: أي جهاز يفتح السجل يعرف مين عمل الحركة */
+                var amt = Number(r.net_amt) || Number(r.total_cost) || 0;
                 return { company_id: companyId, user_id: me, action: 'حفظ مستند',
-                  detail: (who2 ? who2 + ' — ' : '') + String(r.kind || '') + ' ' + String(r.no || '') };
+                  detail: (who2 ? who2 + ' — ' : '') + String(r.kind || '') + ' ' + String(r.no || '') + (amt ? ' — ' + amt : '') };
               });
               call('audit_log', { method: 'POST', headers: hdr({ Prefer: 'return=minimal' }), body: JSON.stringify(body) })
                 .catch(function () { });
