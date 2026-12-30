@@ -304,7 +304,7 @@ var GM_XLSX = (function () {
     for (var i = 0; i < a.length; i++) if (a[i].id === SESSION.id) return a[i];
     return null;
   }
-  function isOwner() { if (!SESSION) return true; var u = meUser(); return !!(u && u.owner); }
+  function isOwner() { if (!SESSION) { var mr = memberRole(); return !mr || mr === 'admin'; } var u = meUser(); return !!(u && u.owner); }
   function myCompanies() {
     var cos = coList() || [];
     if (!SESSION) return cos;
@@ -5638,7 +5638,15 @@ var GM_XLSX = (function () {
     if (d) d.rolesCfg = _rolesCache;
     return _rolesCache;
   }
-  function role() { if (!SESSION) return 'admin'; var k = myRoleKey(); return k || 'viewer'; }
+  /* الجهاز اللي انضم بكود دعوة مش مالك: دوره جاي من الدعوة (محاسب)،
+     فبيشتغل بصلاحيات المحاسب — مش شايف أسعار ولا تكاليف، ومابيعملش حاجات المالك. */
+  function memberRole() {
+    try { return String(localStorage.getItem('gm_member_role:' + coActive()) || ''); } catch (e) { return ''; }
+  }
+  function memberRoleSet(k) {
+    try { if (k) localStorage.setItem('gm_member_role:' + coActive(), String(k)); } catch (e) { }
+  }
+  function role() { if (!SESSION) return memberRole() || 'admin'; var k = myRoleKey(); return k || 'viewer'; }
   function roleCfg() {
     var k = role(), all = ensureRoles(db);
     if (all[k]) return all[k];
@@ -7583,6 +7591,8 @@ var GM_XLSX = (function () {
           map[coActive()] = uuid;
           try { localStorage.setItem('gm_sync_co_map', JSON.stringify(map)); } catch (e) { }
           SYNC_STATE.companyId = uuid;
+          /* الجهاز انضم بكود دعوة = عضو بدور (محاسب افتراضيًا): مش مالك، ومش شايف أسعار */
+          try { memberRoleSet('accountant'); } catch (eMR) { }
           /* الجهاز اللي انضم لازم يكون ليه اسم — كل حركة بيعملها بتتسجل باسمه */
           try { actorAsk(); } catch (eA) { }
           tr.get('companies?id=eq.' + encodeURIComponent(uuid) + '&select=name').then(function (rows) {
