@@ -144,7 +144,7 @@ var online = function (sink) {
   var rows = GM_SYNC.create({ storage: mem(), companyId: 'co1' }).rowsOf(book3);
   var sliceRows = Object.keys(rows.gm_slices || {}).map(function (k) { return rows.gm_slices[k]; });
   ok('every extra slice travels through gm_slices', sliceRows.map(function (r) { return r.slice; }).sort(),
-    ['assets', 'stages', 'stocktakes']);
+    ['assets', 'rolesCfg', 'stages', 'stocktakes']);
   ok('settings and users never leave the device', sliceRows.filter(function (r) { return r.slice === 'settings' || r.slice === 'users'; }).length, 0);
   ok('no settings or users table is pushed', Object.keys(rows).filter(function (t) { return t === 'settings' || t === 'users'; }), []);
 
