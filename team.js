@@ -8,6 +8,8 @@
    - «آخر تقرير» بيتعرض بس لو فيه تقرير متسجل فعلاً (فحص الحسابات). غير كده «لسه مفيش تقرير».
    - الموظف اللي دوره ممنوع يشوف الأسعار بيقول «مستني بيانات» بصراحة بدل ما يدّعي إنه شغال. */
 
+var GM = (typeof GM !== 'undefined') ? GM : require('./logic.js');
+
 var GM_TEAM = (function () {
 
   /* ================== القايمة الوحيدة ==================
@@ -204,6 +206,98 @@ var GM_TEAM = (function () {
     finance: 'الخزنة والمدفوعات', acc: 'الفواتير والأصناف', wh: 'المخزون والحركات', store: 'المخزون والحركات',
     hr: 'الموظفين والعمالة', qc: 'فحص الحسابات'
   };
+  /* ---------- فهم الكلام: نيّة السؤال ونوع الطلب ----------
+     الأرقام بتتقرا من الدفتر المفتوح بس. مفيش رد ثابت بيتكرر، ومفيش تنفيذ من غير تأكيد. */
+  function arDigits(t) {
+    return String(t || '').replace(/[\u0660-\u0669]/g, function (d) { return String('\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'.indexOf(d)); })
+      .replace(/[\u06F0-\u06F9]/g, function (d) { return String('\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9'.indexOf(d)); });
+  }
+  function amountIn(t) {
+    var s = arDigits(t).replace(/\u060C/g, ',');
+    var m = s.match(/(\d[\d,]*(?:\.\d+)?)\s*(ألف|الف|آلاف|مليون|مليونين|مليار)?/);
+    if (!m) return null;
+    var v = Number(String(m[1]).replace(/,/g, ''));
+    if (!isFinite(v) || v <= 0) return null;
+    if (m[2] && /ألف|الف|آلاف/.test(m[2])) v *= 1000;
+    else if (m[2] && /مليون/.test(m[2])) v *= 1000000;
+    else if (m[2] && /مليار/.test(m[2])) v *= 1000000000;
+    return Math.round(v * 100) / 100;
+  }
+  function cashAcc(db) {
+    var a = (db.accounts || []).filter(function (x) { return x.kind === 'cash'; })[0];
+    return a || (db.accounts || [])[0] || null;
+  }
+  function cashBalance(db) { var a = cashAcc(db); return a ? Number(GM.accountBalance(db, a.id)) || 0 : 0; }
+  /* نيّة الطلب: أمر ولا سؤال، وعن إيه */
+  function intentOf(t) {
+    var s = String(t || '');
+    var has = function () { for (var i = 0; i < arguments.length; i++) if (s.indexOf(arguments[i]) >= 0) return true; return false; };
+    var amt = amountIn(s);
+    var isCash = has('خزنة', 'خزنه', 'كاش', 'الخزينة', 'الصندوق');
+    var zero = has('صفر', 'صفّر', 'صفره', 'فضّي', 'فضي', 'هوّي', 'هوي', 'اقفل الخزنة');
+    var pull = has('اسحب', 'سحب', 'اطلع', 'طلع', 'حوّل', 'حول', 'انقل');
+    var exp = has('مصروف', 'مصاريف', 'اصرف', 'صرف', 'دفعت');
+    var rec = has('تحصيل', 'حصل', 'قبض', 'استلم', 'وصلني');
+    if (isCash && (zero || (pull && !amt))) return { kind: 'command', what: 'zero', amount: amt };
+    if (pull && isCash && amt) return { kind: 'command', what: 'withdraw', amount: amt };
+    if (exp && amt) return { kind: 'command', what: 'expense', amount: amt };
+    if (rec && amt) return { kind: 'command', what: 'receipt', amount: amt };
+    if (has('كام', 'قد ايه', 'قد إيه', 'رصيد', 'فاضل', 'متبقي') && isCash) return { kind: 'ask', what: 'cash' };
+    if (has('تحصيل', 'التحصيلات', 'محصل')) return { kind: 'ask', what: 'collections' };
+    if (has('مدفوعات', 'موردين', 'دفعنا', 'دفعات')) return { kind: 'ask', what: 'payments' };
+    if (has('مصاريف', 'مصروفات', 'المصروف')) return { kind: 'ask', what: 'expenses' };
+    if (has('ربح', 'مكسب', 'خسارة')) return { kind: 'ask', what: 'profit' };
+    if (isCash || has('فلوس', 'كاش', 'الخزنة')) return { kind: 'ask', what: 'cash' };
+    return { kind: 'ask', what: 'unknown' };
+  }
+  /* ملخّص العملية قبل التنفيذ: أرقام حقيقية + اللي هيحصل بالظبط */
+  function planOf(db, what, amount) {
+    var cash = cashAcc(db);
+    var bal = cashBalance(db);
+    var others = (db.accounts || []).filter(function (a) { return !cash || a.id !== cash.id; });
+    if (what === 'expense') {
+      var cat = (GM.ensureExpCats(db) || [])[0] || null;
+      if (!cash) return { error: 'مفيش خزنة مسجلة — اعمل حساب خزنة الأول.' };
+      if (!(amount > 0)) return { error: 'اكتب المبلغ.' };
+      return { kind: 'expense', amount: amount, accountId: cash.id, cat: cat ? cat.id : '',
+        label: 'مصروف ' + num(amount) + ' ج.م من ' + cash.name + (cat ? ' — بند ' + cat.name : ''),
+        after: 'الخزنة بعدها ' + num(bal - amount) + ' ج.م' };
+    }
+    if (what === 'receipt') {
+      var cust = (db.partners || []).filter(function (p) { return p.kind === 'customer'; })[0];
+      if (!cash) return { error: 'مفيش خزنة مسجلة.' };
+      if (!cust) return { error: 'مفيش عميل مسجل — سجّل العميل الأول عشان التحصيل يتسجل عليه.' };
+      return { kind: 'receipt', amount: amount, accountId: cash.id, partnerId: cust.id,
+        label: 'تحصيل ' + num(amount) + ' ج.م من ' + cust.name + ' في ' + cash.name,
+        after: 'الخزنة بعدها ' + num(bal + amount) + ' ج.م' };
+    }
+    if (what === 'withdraw' || what === 'zero') {
+      var amt = (what === 'zero') ? bal : amount;
+      if (!(amt > 0)) return { error: 'الخزنة فيها ' + num(bal) + ' ج.م — مفيش حاجة تتحول.' };
+      if (!others.length) return { error: 'مفيش حساب تاني أحوّل عليه. اعمل حساب بنك أو حساب تاني الأول، وبعدها أقدر أحوّل.' };
+      return { kind: 'transfer', amount: amt, fromId: cash.id, toId: others[0].id,
+        label: 'تحويل ' + num(amt) + ' ج.م من ' + cash.name + ' إلى ' + others[0].name,
+        after: 'الخزنة بعدها ' + num(bal - amt) + ' ج.م' };
+    }
+    return { error: 'مش فاهمة الطلب.' };
+  }
+  /* تنفيذ العملية بعد تأكيد صريح من المستخدم — بتتسجل باسمه في السجل */
+  function run(db, plan, by) {
+    if (!plan || !plan.kind) return { error: 'مفيش عملية محددة' };
+    var r = null;
+    if (plan.kind === 'expense') r = GM.addExpense(db, { amount: plan.amount, accountId: plan.accountId, cat: plan.cat, date: GM.today(), note: by ? ('من الشات — ' + by) : 'من الشات' });
+    else if (plan.kind === 'receipt') r = GM.addReceipt(db, { partnerId: plan.partnerId, amount: plan.amount, accountId: plan.accountId, ref: by ? ('شات — ' + by) : 'شات' });
+    else if (plan.kind === 'transfer') {
+      if (GM.accountBalance(db, plan.fromId) < plan.amount) return { error: 'الرصيد في ' + (cashAcc(db) || {}).name + ' مش كفاية.' };
+      var doc = { id: GM.uid('d'), kind: 'acctransfer', no: GM.nextNo(db, 'AC'), date: GM.today(), status: 'posted',
+        lines: [{ qty: 1, price: plan.amount }], pay: [{ accountId: plan.fromId, amount: -plan.amount }, { accountId: plan.toId, amount: plan.amount }] };
+      db.docs.push(doc); GM.log(db, 'تحويل بين الحسابات', doc.no + ' ' + GM.money(plan.amount) + (by ? ' — ' + by : '')); r = doc;
+    }
+    if (!r) return { error: 'مش عارفة أنفذ العملية دي.' };
+    if (r.error) return { error: r.error };
+    try { GM.log(db, 'تنفيذ أمر من الشات', (plan.label || '') + (by ? ' — ' + by : '')); } catch (e) { }
+    return { ok: r, no: r.no || '' };
+  }
   function answer(id, q, db) {
     var t = String(q || '').trim();
     var has = function () { for (var i = 0; i < arguments.length; i++) if (t.indexOf(arguments[i]) >= 0) return true; return false; };
@@ -212,12 +306,41 @@ var GM_TEAM = (function () {
       var o = ROSTER.filter(function (e) { return e.id === oid; })[0];
       return { text: 'دي مش شغلتي — ' + topic + ' عند ' + (o ? o.name : 'زميلي') + '. اسأله هو.', to: oid };
     };
+    if (!t) return { text: 'اكتب سؤالك وأنا أرد من أرقام الشركة.' };
     if (id === 'finance') {
-      if (has('خزنة', 'فلوس', 'رصيد', 'كاش', 'مدفوعات', 'تحصيل', 'مصروف', 'ربح', 'إيراد', 'ايراد')) {
-        var cash = cashOf(db), rec = sumDocs(db, ['receipt'], 'pay'), pay = sumDocs(db, ['payment'], 'pay'), exp = sumDocs(db, ['expense'], 'total');
-        return { text: 'الخزنة دلوقتي ' + num(cash) + ' ج.م. التحصيلات ' + num(Math.abs(rec)) + '، المدفوعات للموردين ' + num(Math.abs(pay)) + '، المصاريف ' + num(exp) + '. كله من حركات الشركة دي.' };
+      var it = intentOf(t);
+      if (it.kind === 'command') {
+        var plan = planOf(db, it.what, it.amount);
+        if (plan.error) return { text: plan.error };
+        return { text: 'فهمت: ' + plan.label + '. ' + plan.after + '. أنفّذ؟', plan: plan, confirm: true };
       }
-      return { text: 'أنا مسؤول ' + SCOPE.finance + '. اسألني عن الخزنة أو التحصيل أو المصاريف.' };
+      if (it.what === 'cash') {
+        var a = cashAcc(db), bal = cashBalance(db);
+        var lines = (db.accounts || []).map(function (x) { return x.name + ' ' + num(GM.accountBalance(db, x.id)) + ' ج.م'; });
+        return { text: 'الخزنة (' + (a ? a.name : 'مفيش حساب') + ') فيها ' + num(bal) + ' ج.م.' + (lines.length > 1 ? ' وكل الحسابات: ' + lines.join('، ') + '.' : '') };
+      }
+      if (it.what === 'collections') {
+        var rec = Math.abs(sumDocs(db, ['receipt'], 'pay'));
+        var cnt = (db.docs || []).filter(function (d) { return d.kind === 'receipt' && !d.reversed; }).length;
+        return { text: 'التحصيلات ' + num(rec) + ' ج.م في ' + cnt + ' إيصال تحصيل.' };
+      }
+      if (it.what === 'payments') {
+        var pay = Math.abs(sumDocs(db, ['payment'], 'pay'));
+        var pc = (db.docs || []).filter(function (d) { return d.kind === 'payment' && !d.reversed; }).length;
+        return { text: pc ? ('دفعنا للموردين ' + num(pay) + ' ج.م في ' + pc + ' دفعة.') : 'مفيش أي مدفوعات مسجلة للموردين.' };
+      }
+      if (it.what === 'expenses') {
+        var exp = sumDocs(db, ['expense'], 'total');
+        var ec = (db.docs || []).filter(function (d) { return d.kind === 'expense' && !d.reversed; }).length;
+        return { text: ec ? ('المصاريف ' + num(exp) + ' ج.م في ' + ec + ' مستند.') : 'مفيش مصاريف مسجلة.' };
+      }
+      if (it.what === 'profit') {
+        var sales = sumDocs(db, ['invoice'], 'total');
+        var costs = 0;
+        (db.docs || []).forEach(function (d) { if (d.kind === 'invoice' && !d.reversed) (d.lines || []).forEach(function (l) { costs += (Number(l.qty) || 0) * (Number(l.cost) || 0); }); });
+        return { text: 'المبيعات ' + num(sales) + ' ج.م وتكلفة البضاعة ' + num(costs) + ' ج.م — الفرق ' + num(sales - costs) + ' ج.م. مش بحسب ضرائب ولا مصاريف تشغيل في الرقم ده.' };
+      }
+      return { text: 'مش عارفة أجاوب على السؤال ده. أقدر أقولك: الخزنة كام، التحصيلات، المدفوعات، المصاريف، والربح. وأقدر أنفّذ مصروف أو تحصيل أو تحويل من الخزنة بعد ما تأكدلي.' };
     }
     if (id === 'acc') {
       if (has('فاتورة', 'فواتير', 'صنف', 'أصناف', 'اصناف', 'سعر', 'مبيعات', 'عملاء')) {
@@ -227,7 +350,8 @@ var GM_TEAM = (function () {
         return { text: 'عندك ' + inv.length + ' فاتورة بإجمالي ' + num(tot) + ' ج.م، و' + (db.items || []).length + ' صنف' + (noPrice ? ' — منهم ' + noPrice + ' من غير سعر بيع' : ' وكلهم عليهم سعر') + '.' };
       }
       if (has('مخزون', 'حركة', 'حركات', 'كمية')) return other('wh', 'المخزون');
-      return { text: 'أنا مسؤول ' + SCOPE.acc + '. اسألني عن الفواتير أو الأصناف.' };
+      if (has('خزنة', 'فلوس', 'مصروف')) return other('finance', 'الفلوس');
+      return { text: 'مش عارفة أجاوب على ده. أنا مسؤول ' + SCOPE.acc + ' — اسألني عن الفواتير أو الأصناف.' };
     }
     if (id === 'wh' || id === 'store') {
       if (has('مخزون', 'حركة', 'حركات', 'صنف', 'أصناف', 'كمية', 'قطعة', 'قطع')) {
@@ -237,7 +361,7 @@ var GM_TEAM = (function () {
         return { text: 'الحركات المسجلة ' + moves.length + ' (' + ins + ' دخول و' + outs + ' خروج) على ' + (db.items || []).length + ' صنف. مش بحسب قيمة مخزون من دماغي — القيمة بتطلع من اللوطات.' };
       }
       if (has('فلوس', 'خزنة', 'فاتورة', 'فواتير')) return other('finance', 'الفلوس');
-      return { text: 'أنا مسؤول ' + SCOPE.store + '. اسألني عن الحركات والأصناف.' };
+      return { text: 'مش عارفة أجاوب على ده. أنا مسؤول ' + SCOPE.store + ' — اسألني عن الحركات والأصناف.' };
     }
     if (id === 'hr') {
       if (has('موظف', 'موظفين', 'عمال', 'عمالة', 'أجور', 'اجور', 'وظيفة', 'وظايف', 'صلاحيات', 'دور')) {
@@ -246,7 +370,7 @@ var GM_TEAM = (function () {
         return { text: 'المستخدمين على البرنامج ' + users + '، وأوامر التشغيل ' + prods + '. التعيين عندي = مستخدم + دور بصلاحياته، ومش برمجة.' };
       }
       if (has('فاتورة', 'خزنة', 'مخزون')) return other('acc', 'الفواتير');
-      return { text: 'أنا مسؤولة ' + SCOPE.hr + '. اسأليني عن الموظفين والأدوار.' };
+      return { text: 'مش عارفة أجاوب على ده. أنا مسؤولة ' + SCOPE.hr + ' — اسأليني عن الموظفين والأدوار.' };
     }
     if (id === 'qc') {
       var runs = auditRuns();
@@ -255,20 +379,9 @@ var GM_TEAM = (function () {
         var r0 = runs[0];
         return { text: 'آخر فحص: ' + (r0.failed ? r0.failed + ' فرق محتاج مراجعة' : 'كل البنود سليمة') + ' (' + ((r0.checks || []).length) + ' بند).' };
       }
-      return { text: 'أنا مسؤول ' + SCOPE.qc + '. اسألني عن الفحص والفروق.' };
+      return { text: 'مش عارفة أجاوب على ده. أنا مسؤول ' + SCOPE.qc + ' — اسألني عن الفحص والفروق.' };
     }
-    return { text: 'أنا ' + who.name + ' — قوللي عايز تعرف إيه.' };
-  }
-
-
-  /* ---------- الاجتماع: محادثة حقيقية بين المدراء ----------
-     كل واحد بيتكلم من أرقام شغله هو، وبيسأل زميله اللي في إيده الحاجة.
-     مفيش سؤال افتراضي: الأسئلة بتتولد من النقص الحقيقي في الدفتر.
-     وآخر سطر قرار من صاحب الحاجة المفتوحة، بالاسم والرقم. */
-  function qtyOf(db, id) {
-    var t = 0;
-    (db.moves || []).forEach(function (m) { if (m.itemId === id && !m.reversed) t += Number(m.qty) || 0; });
-    return t;
+    return { text: 'مش عارفة أجاوب على ده — أنا ' + who.name + '.' };
   }
   function meeting(db) {
     var turns = [];
@@ -353,6 +466,7 @@ var GM_TEAM = (function () {
 
   return {
     ROSTER: ROSTER, PROBES: PROBES, STATE_AR: STATE_AR, PLACE_AR: PLACE_AR,
-    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction, answer: answer, SCOPE: SCOPE, meeting: meeting
+    stateOf: stateOf, auditRuns: auditRuns, lastAction: lastAction, answer: answer, SCOPE: SCOPE, meeting: meeting, run: run, intentOf: intentOf, amountIn: amountIn
   };
 })();
+if (typeof module !== 'undefined') module.exports = GM_TEAM;

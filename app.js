@@ -6904,6 +6904,11 @@ var GM_XLSX = (function () {
     closeModal: closeModal,
     allowed: allowed,
     GM: GM,
+    /* تنفيذ أوامر الشات: الحفظ والرسم والاسم اللي الحركة بتتسجل باسمه */
+    save: function () { try { save(); } catch (e) { } },
+    render: function () { try { render(); } catch (e) { } },
+    actor: function () { try { return (typeof deviceActorName === 'function' ? deviceActorName() : ''); } catch (e) { return ''; } },
+    toast: function (m, bad) { try { toast(m, bad); } catch (e) { } },
     coName: function () { try { return coName(coActive()) || 'الشركة'; } catch (e) { return 'الشركة'; } },
     coActive: function () { try { return coActive(); } catch (e) { return ''; } },
     fmtDate: function (d) {

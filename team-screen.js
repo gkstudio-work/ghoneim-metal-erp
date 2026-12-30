@@ -150,9 +150,37 @@ var GM_TEAM_SCREEN = (function () {
         }).join('') : '<p class="tm-none">اسأله أي حاجة عن ' + H.esc(T.SCOPE[id] || 'شغله') + '.</p>';
         return '<div class="tm-chat-head"><span class="tm-pill s-work"><i class="tm-dot s-work"></i>' + H.esc(e.title) + '</span></div>' +
           '<div id="tmChatList" class="tm-chat-list">' + lines + '</div>' +
+          '<div id="tmPlan"></div>' +
           '<div class="tm-chat-in"><input id="tmChatIn" placeholder="اكتب سؤالك…" autocomplete="off"><button class="btn primary" id="tmChatSend">ابعت</button></div>';
       };
       H.openModal(e.name, '<div class="tm-chat">' + body() + '</div>', '<button class="btn ghost" data-close>إغلاق</button><button class="btn" id="tmChatInfo">بياناته</button>');
+      var PEND = null;
+      function paintPlan() {
+        var box = document.getElementById('tmPlan');
+        if (!box) return;
+        if (!PEND) { box.innerHTML = ''; return; }
+        box.innerHTML = '<div style="background:#fff4e5;border:1px solid #f0b429;border-radius:8px;padding:8px 10px;margin:8px 0;line-height:1.9"><div><b>مستني تأكيدك:</b> ' + H.esc(PEND.plan.label) + '</div>' +
+          '<div style="margin-top:6px"><button class="btn primary sm" id="tmPlanOk">أيوه، نفّذ</button> <button class="btn ghost sm" id="tmPlanNo">لأ</button></div></div>';
+        var ok = document.getElementById('tmPlanOk'), no = document.getElementById('tmPlanNo');
+        if (ok) ok.onclick = function () {
+          var out = T.run(H.db(), PEND.plan, H.actor ? H.actor() : '');
+          var line = (out && out.ok) ? ('تم ✓ ' + (out.no || '') + ' — ' + PEND.plan.label) : ('مش عارف أنفّذها: ' + ((out && out.error) || 'حصل خطأ'));
+          msgs.push({ who: 'them', text: line, at: Date.now() });
+          PEND = null;
+          chatSave(all);
+          if (out && out.ok) { try { H.save(); } catch (e1) { } try { H.render(); } catch (e2) { } }
+          paintList();
+          paintPlan();
+        };
+        if (no) no.onclick = function () { PEND = null; msgs.push({ who: 'them', text: 'تمام، مش هعمل حاجة.', at: Date.now() }); chatSave(all); paintList(); paintPlan(); };
+      }
+      function paintList() {
+        var list = document.getElementById('tmChatList');
+        if (list) list.innerHTML = msgs.map(function (m) {
+          return '<div class="tm-msg ' + (m.who === 'me' ? 'me' : 'them') + '">' + (m.who === 'me' ? '' : '<b>' + H.esc(e.name) + '</b> ') + H.esc(m.text) + '</div>';
+        }).join('');
+        if (list) list.scrollTop = list.scrollHeight;
+      }
       var wire = function () {
         var inp = document.getElementById('tmChatIn'), btn = document.getElementById('tmChatSend');
         if (!inp || !btn) return;
@@ -167,12 +195,15 @@ var GM_TEAM_SCREEN = (function () {
           }
           msgs.push({ who: 'them', text: txt, at: Date.now() });
           chatSave(all);
+          /* أمر بيتنفذ بعد تأكيد صريح بس — والملخّص فوق بالأرقام */
+          PEND = (r && r.plan) ? { plan: r.plan } : null;
           var list = document.getElementById('tmChatList');
           if (list) list.innerHTML = msgs.map(function (m) {
             return '<div class="tm-msg ' + (m.who === 'me' ? 'me' : 'them') + '">' + (m.who === 'me' ? '' : '<b>' + H.esc(e.name) + '</b> ') + H.esc(m.text) + '</div>';
           }).join('');
           inp.value = '';
           if (list) list.scrollTop = list.scrollHeight;
+          paintPlan();
         };
         btn.onclick = send;
         inp.onkeydown = function (ev) { if (ev.key === 'Enter') send(); };
