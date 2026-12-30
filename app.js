@@ -2149,8 +2149,9 @@ var GM_XLSX = (function () {
       (t.note ? '<p class="muted" style="font-size:12px">' + esc(t.note) + '</p>' : '');
     openModal(t.title || 'مصدر الرقم', body, '', true);
   }
-  function confirmBox(title, msg, okLabel, cb, danger) {
-    openModal(title, '<p class="muted">' + esc(msg) + '</p><label class="fld"><span>السبب (اختياري)</span><input id="cReason" type="text"></label>',
+  function confirmBox(title, msg, okLabel, cb, danger, raw) {
+    /* raw = الرسالة جاهزة ومتأمّنة من الكود نفسه (فيها تنسيق)، مش نص المستخدم */
+    openModal(title, '<p class="muted">' + (raw ? msg : esc(msg)) + '</p><label class="fld"><span>السبب (اختياري)</span><input id="cReason" type="text"></label>',
       '<button class="btn ghost" data-close>إلغاء</button><button class="btn ' + (danger ? 'danger' : 'primary') + '" id="cOk">' + esc(okLabel) + '</button>');
     $('#cOk').onclick = function () { var r = $('#cReason').value.trim(); closeModal(); cb(r); };
   }
@@ -2753,7 +2754,7 @@ var GM_XLSX = (function () {
             'متأكد — أصدر الفاتورة', function () {
               var r4 = act(function () { return GM.invoiceSO(db, id, qtys, { allowZeroCost: true }); });
               if (r4 && r4.ok) { toast('فاتورة ' + r4.ok.no + ' — ' + GM.money(GM.docTotal(r4.ok))); save(); render(); }
-            });
+            }, false, true);
           return;
         }
         /* الترقيم بيتقفل بعد أول فاتورة متسلسلة فعلية — من غير ما يتغير أي رقم موجود */
@@ -7385,9 +7386,9 @@ var GM_XLSX = (function () {
         ? '<div style="background:#fff4e5;border:1px solid #f0b429;border-radius:8px;padding:8px 10px;margin:8px 0;line-height:1.9"><b>⚠ تحذير:</b> الأمر ده مفيهوش خامات ولا أجور. يعني ' +
           item(pr.itemId).name + ' هيدخل المخزن <b>بتكلفة صفر</b>، وأي بيع ليه هيطلع <b>ربح ١٠٠٪</b> ومش هتبان تكلفته الحقيقية.</div>'
         : '';
-      confirmBox('إنهاء ' + pr.no, zeroWarn + 'هيتضاف ' + GM.fmt(pr.qty) + ' ' + item(pr.itemId).name + ' للمخزن.' + matsTxt + ' أجور العمالة ' + GM.money(GM.labourTotal(pr)) + '.', (noMats && noLabour) ? 'متأكد — اقفله بتكلفة صفر' : 'إنهاء', function () {
+      confirmBox('إنهاء ' + pr.no, zeroWarn + '<div>هيتضاف ' + GM.fmt(pr.qty) + ' ' + esc(item(pr.itemId).name) + ' للمخزن.' + matsTxt + ' أجور العمالة ' + GM.money(GM.labourTotal(pr)) + '.</div>', (noMats && noLabour) ? 'متأكد — اقفله بتكلفة صفر' : 'إنهاء', function () {
         var r = act(function () { return GM.finishPR(db, pr.id, { allowNoMats: true }); }); if (r) toast('اتقفل ودخل المخزن');
-      });
+      }, false, true);
       return;
     }
     if (t.dataset.collect) {
