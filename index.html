@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='b3a9e907adf3';window.GM_BUILD_FP='b3a9e907adf3';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T03:36:10Z';</script>
+<script>window.GM_BUILD='a821d749990a';window.GM_BUILD_FP='a821d749990a';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T03:38:46Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -16643,7 +16643,8 @@ var GM_XLSX = (function () {
   function makeDefaultRoles() {
     var base = {
       admin: { name: 'المالك', screens: '*', noPrices: false, readOnly: false },
-      accountant: { name: 'محاسب', screens: [], noPrices: false, readOnly: false },
+      /* المحاسب مابيشوفش أسعار ولا تكاليف افتراضيًا — وده قابل للتغيير من شاشة الصلاحيات */
+      accountant: { name: 'محاسب', screens: [], noPrices: true, readOnly: false },
       store: { name: 'مخزن', screens: [], noPrices: true, readOnly: false },
       sales: { name: 'مبيعات', screens: [], noPrices: false, readOnly: false },
       dataentry: { name: 'إدخال بيانات', screens: [], noPrices: true, readOnly: false },

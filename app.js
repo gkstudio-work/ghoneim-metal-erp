@@ -5568,7 +5568,8 @@ var GM_XLSX = (function () {
   function makeDefaultRoles() {
     var base = {
       admin: { name: 'المالك', screens: '*', noPrices: false, readOnly: false },
-      accountant: { name: 'محاسب', screens: [], noPrices: false, readOnly: false },
+      /* المحاسب مابيشوفش أسعار ولا تكاليف افتراضيًا — وده قابل للتغيير من شاشة الصلاحيات */
+      accountant: { name: 'محاسب', screens: [], noPrices: true, readOnly: false },
       store: { name: 'مخزن', screens: [], noPrices: true, readOnly: false },
       sales: { name: 'مبيعات', screens: [], noPrices: false, readOnly: false },
       dataentry: { name: 'إدخال بيانات', screens: [], noPrices: true, readOnly: false },
