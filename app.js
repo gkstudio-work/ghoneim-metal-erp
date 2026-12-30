@@ -700,7 +700,11 @@ var GM_XLSX = (function () {
   function onSyncConflict(table, oldRow, newRow) {
     var id = (oldRow && oldRow.id) || (newRow && newRow.id) || '';
     var no = (oldRow && (oldRow.no || oldRow.name)) || (newRow && (newRow.no || newRow.name)) || id;
-    SYNC_CONFLICTS.push({ table: table, id: id, label: String(no), old: oldRow || null, new: newRow || null, at: new Date().toISOString() });
+    /* مين عدّل على الجهاز التاني: السيرفر بيشيل اسم آخر مستخدم عدّل الصف ووقته */
+    var by = (newRow && (newRow.by || newRow.updated_by)) || '';
+    var byAt = (newRow && (newRow.byAt || newRow.updated_at)) || '';
+    SYNC_CONFLICTS.push({ table: table, id: id, label: String(no), old: oldRow || null, new: newRow || null,
+      at: new Date().toISOString(), by: String(by || ''), byAt: String(byAt || '') });
   }
   function flushSyncConflicts() {
     if (!SYNC_CONFLICTS.length) return;
@@ -753,7 +757,7 @@ var GM_XLSX = (function () {
       ? GM_SYNC.refreshSession(SYNC_CFG.url, SYNC_CFG.key, saved.refresh).then(keep, fresh)
       : (saved && saved.token ? Promise.resolve(saved) : fresh());
     auth.then(function (au) {
-      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') });
       tr.userId = au.userId;
       return GM_SYNC.ensureCompany(localStorage, {
         createCompany: function (id, nm) { return tr.createCompany(id, nm, au.userId, 'جهاز'); }
@@ -840,7 +844,7 @@ var GM_XLSX = (function () {
       var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
       var cid = cloudCoId();
       if (!au || !au.token || !cid || !prefix) return resolve(null);
-      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') });
       tr.rpc('next_doc_no', { cid: cid, prefix: String(prefix) }).then(function (no) {
         resolve(typeof no === 'string' && no ? no : null);
       }, function () { resolve(null); });
@@ -892,7 +896,7 @@ var GM_XLSX = (function () {
     });
     getAu.then(function (au) {
       if (!au || !au.token) { startSyncIfOn(); return; }
-      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
+      var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') });
       return tr.get('company_members?select=company_id&user_id=eq.' + encodeURIComponent(au.userId || '')).then(function (rows) {
         if (!Array.isArray(rows) || !rows.length) { startSyncIfOn(); return; }
         var ids = rows.map(function (r) { return r.company_id; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
@@ -1114,7 +1118,7 @@ var GM_XLSX = (function () {
   /* بعد أي دخول: نشوف الشركة اللي الحساب عضو فيها، ونربطها بالشركة المحلية المفتوحة */
   function accLinkCompany(au) {
     if (!au || !au.token) return Promise.resolve('');
-    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
+    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') });
     /* الأولوية للحجز بالاسم: الحساب المالك بياخد شركته المحجوزة قبل أي عضوية تانية */
     var uname0 = String(au.username || '');
     var claim0 = uname0 ? fetch(SYNC_CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/claim_by_username', {
@@ -1329,7 +1333,7 @@ var GM_XLSX = (function () {
     var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
     var cid = cloudCoId();
     if (!au || !au.token || !cid) return;
-    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
+    var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') });
     var detail = r.checks.filter(function (c) { return !c.ok; })
       .map(function (c) { return c.title + ': ' + (c.detail || ''); }).join(' | ').slice(0, 600);
     try { tr.post('audit_log', [{ company_id: cid, user_id: au.userId || null, action: 'فحص الحسابات: فيه فرق', detail: detail }]).then(function () { }, function () { }); } catch (e) { }
@@ -3735,7 +3739,7 @@ var GM_XLSX = (function () {
     if (!syncOn()) return { error: 'النسخة السحابية مطفية. شغّلها من الإعدادات عشان الحركات توصلك.' };
     if (!au || !au.token) return { error: 'الجهاز لسه ماسجلش دخول للسحابة. شغّل النسخة السحابية من الإعدادات.' };
     if (!id) return { error: NOT_LINKED_AR };
-    return { companyId: id, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, storage: localStorage }) };
+    return { companyId: id, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') }) };
   }
   function inboxLoad() {
     var box = $('#inboxList'); if (!box) return;
@@ -3868,7 +3872,7 @@ var GM_XLSX = (function () {
       var cid = cloudCoId();
       if (!au || !au.token) return fn({ error: 'الجهاز لسه ماسجلش دخول للسحابة. شغّل النسخة السحابية من الكارت اللي فوق الأول.' });
       if (!cid) return fn({ error: 'الشركة مش مربوطة بالسحابة.' });
-      fn({ cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage }) });
+      fn({ cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') }) });
     });
   }
   function teamCtx() {
@@ -3876,7 +3880,7 @@ var GM_XLSX = (function () {
     var au = null; try { au = JSON.parse(localStorage.getItem('gm_sync_auth') || 'null'); } catch (e) { }
     if (!au || !au.token) return { error: 'الجهاز لسه ماسجلش دخول للسحابة. شغّل النسخة السحابية من الكارت اللي فوق الأول.' };
     if (!cid) return { error: 'الشركة مش مربوطة بالسحابة.' };
-    return { cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage }) };
+    return { cid: cid, au: au, tr: GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') }) };
   }
   function teamLoad() {
     var box = $('#teamList'); if (!box) return;
@@ -4182,7 +4186,7 @@ var GM_XLSX = (function () {
     Object.keys(o).forEach(function (k) { keys[k] = 1; });
     Object.keys(n).forEach(function (k) { keys[k] = 1; });
     Object.keys(keys).forEach(function (k) {
-      if (k === 'id' || k === 'company_id' || k === 'rev') return;
+      if (k === 'id' || k === 'company_id' || k === 'rev' || k === 'by' || k === 'byAt' || k === 'updated_by' || k === 'updated_at') return;
       if (JSON.stringify(o[k]) === JSON.stringify(n[k])) return;
       out.push({ k: k, old: o[k], new: n[k] });
     });
@@ -4232,7 +4236,9 @@ var GM_XLSX = (function () {
       var c = x.c, d = confDiff(c.old, c.new);
       return '<div class="card" style="margin-bottom:10px">' +
         '<div class="card-h"><h3>' + esc(confTableAr(c.table)) + ' — ' + esc(c.label || c.id) + '</h3>' +
-        '<span class="muted" style="font-size:12px">اتغيّر على جهاز تاني: ' + esc(confTime(c.at)) + '</span></div>' +
+        '<span class="muted" style="font-size:12px">' + (c.by
+          ? ('عدّله ' + esc(c.by) + ' — ' + esc(confTime(c.byAt || c.at)))
+          : ('اتغيّر على جهاز تاني — ' + esc(confTime(c.at)))) + '</span></div>' +
         '<div class="tblwrap"><table class="tbl"><thead><tr><th>الحقل</th><th>نسخة الجهاز ده</th><th>نسخة السيرفر</th></tr></thead><tbody>' +
         (d.length ? d.map(function (f) {
           return '<tr><td>' + esc(confFieldAr(f.k)) + '</td><td><b>' + esc(confVal(f.old)) + '</b></td><td>' + esc(confVal(f.new)) + '</td></tr>';
@@ -7448,7 +7454,7 @@ var GM_XLSX = (function () {
         return toast('الجهاز ده فيه بيانات بالفعل. الانضمام بكود للجهاز الفاضي بس — نزّل نسخة احتياطية الأول لو محتاج', true);
       }
       var finish = function (au) {
-        var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage });
+        var tr = GM_SYNC.postgrest(SYNC_CFG.url, SYNC_CFG.key, { token: au.token, userId: au.userId, storage: localStorage, actor: (GM.actorName ? GM.actorName() : '') });
         toast('بندخل الكود…');
         tr.rpc('join_company', { p_code: code, p_device: 'جهاز ' + String(navigator.platform || '').slice(0, 20) }).then(function (uuid) {
           if (typeof uuid !== 'string' || !uuid) return toast('كود الدعوة مش صالح أو انتهت مدته (٧ أيام ولمرة واحدة) — اعمل كود جديد من الجهاز الأساسي', true);

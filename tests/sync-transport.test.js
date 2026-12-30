@@ -87,6 +87,22 @@ global.fetch = function (url, opt) {
   ok('a real change to the document is logged', logsA, 2);
   global.fetch = realFA;
 
+
+  /* تتبّع المصدر: كل مستند بيطلع للسيرفر ومعاه اسم اللي عدّله ووقت التعديل */
+  var sentDoc = null;
+  var realF2 = global.fetch;
+  global.fetch = function (url, opt) {
+    if (String(url).indexOf('/rest/v1/documents') > 0 && ((opt || {}).method || '') === 'POST') {
+      try { sentDoc = JSON.parse((opt || {}).body || '[]')[0]; } catch (e) { sentDoc = null; }
+    }
+    return Promise.resolve({ ok: true, status: 201, text: function () { return Promise.resolve(''); } });
+  };
+  var tWho = GM_SYNC.postgrest(url, key, { token: 'tok', userId: 'u1', actor: 'منى' });
+  await tWho.push('co-1', [{ table: 'documents', id: 'd9', op: 'upsert', row: { id: 'd9', kind: 'invoice', no: 'INV-9', doc_date: '2026-01-04', status: 'posted' } }]);
+  ok('the document carries who changed it', (sentDoc && sentDoc.updated_by), 'منى');
+  ok('the document carries when it changed', !!(sentDoc && sentDoc.updated_at), true);
+  global.fetch = realF2;
+
   /* a 4xx must not lose the queue */
   status = 400;
   var bad = GM_SYNC.create({

@@ -366,7 +366,8 @@
             var sigL = [dd.no, dd.date, dd.partnerId, Number(dd.netAmt) || 0, Number(dd.totalCost) || 0, dd.status || '', !!dd.reversed].join('|');
             var sigS = [row.no, row.doc_date, row.partner_id, Number(row.net_amt) || 0, Number(row.total_cost) || 0, row.status || '', !!row.reversed].join('|');
             if (sigL !== sigS) log('documents', { id: dd.id, no: dd.no, date: dd.date, partnerId: dd.partnerId, netAmt: dd.netAmt, status: dd.status, reversed: !!dd.reversed },
-              { id: row.id, no: row.no, date: row.doc_date, partnerId: row.partner_id, netAmt: row.net_amt, status: row.status, reversed: !!row.reversed });
+              { id: row.id, no: row.no, date: row.doc_date, partnerId: row.partner_id, netAmt: row.net_amt, status: row.status, reversed: !!row.reversed,
+                by: row.updated_by || '', byAt: row.updated_at || '' });
             if (ch) applied++;
           }
         }
@@ -439,6 +440,13 @@
     function pushTable(companyId, table, list, hooks) {
       var ups = list.filter(function (c) { return c.op === 'upsert'; }).map(function (c) {
         var row = {}; Object.keys(c.row).forEach(function (k) { row[k] = c.row[k]; }); row.company_id = companyId;
+        /* تتبّع المصدر: كل مستند بيشيل اسم اللي عدّله فعلاً ووقت التعديل.
+           الاسم جاي من المستخدم اللي داخل على البرنامج، مش قيمة ثابتة. */
+        if (table === 'documents') {
+          var who = (opts3 && opts3.actor) || '';
+          if (who) row.updated_by = String(who);
+          row.updated_at = new Date().toISOString();
+        }
         /* كل صف لازم يطلع بـid — السيرفر بيرفض صف بـid فاضي (23502) ويسيب الجدول فاضي */
         if (row.id == null || row.id === '') row.id = c.id || (table + '-' + Math.random().toString(36).slice(2, 10));
         /* doc_payments في النسخة المنشورة id بتاعه bigserial، فمابنكتبوش من العميل.
