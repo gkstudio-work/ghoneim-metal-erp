@@ -2785,7 +2785,8 @@ var GM_XLSX = (function () {
               var r4 = act(function () { return GM.invoiceSO(db, id, qtys, { allowZeroCost: true }); });
               if (r4 && r4.ok) { toast('فاتورة ' + r4.ok.no + ' — ' + GM.money(GM.docTotal(r4.ok))); save(); render(); }
             }, false, true);
-          return;
+          /* مهم: مانرجّعش undefined — الفورم بيقفل المودال ويتمسح التحذير قبل ما حد يشوفه */
+          return false;
         }
         /* الترقيم بيتقفل بعد أول فاتورة متسلسلة فعلية — من غير ما يتغير أي رقم موجود */
         try {

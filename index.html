@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>window.GM_BUILD='6cdabe41f17f';window.GM_BUILD_FP='6cdabe41f17f';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-30T13:32:56Z';</script>
+<script>window.GM_BUILD='2a045fe13215';window.GM_BUILD_FP='2a045fe13215';window.GM_BUILD_GIT='';window.GM_BUILD_AT='2026-12-31T02:10:31Z';</script>
 <meta charset="utf-8">
 <script>try{if(localStorage.getItem("gm_dark")==="1")document.documentElement.classList.add("gm-dark");}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -14065,7 +14065,8 @@ var GM_XLSX = (function () {
               var r4 = act(function () { return GM.invoiceSO(db, id, qtys, { allowZeroCost: true }); });
               if (r4 && r4.ok) { toast('فاتورة ' + r4.ok.no + ' — ' + GM.money(GM.docTotal(r4.ok))); save(); render(); }
             }, false, true);
-          return;
+          /* مهم: مانرجّعش undefined — الفورم بيقفل المودال ويتمسح التحذير قبل ما حد يشوفه */
+          return false;
         }
         /* الترقيم بيتقفل بعد أول فاتورة متسلسلة فعلية — من غير ما يتغير أي رقم موجود */
         try {
