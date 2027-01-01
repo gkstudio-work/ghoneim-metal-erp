@@ -13,9 +13,17 @@ function ok(r, what) { if (!r || r.error) throw new Error((what || 'المتوق
 function near(a, b, what) { if (Math.abs(Number(a) - Number(b)) > 0.005) throw new Error((what || 'مش متساوي') + ': ' + a + ' ≠ ' + b); }
 function eq(a, b, what) { if (a !== b) throw new Error((what || 'مش متساوي') + ': ' + JSON.stringify(a) + ' ≠ ' + JSON.stringify(b)); }
 
+/* التواريخ بتتحسب من النهارده — عشان العرض ماينتهيش لوحده لما التقويم يعدّي */
+function dstr(off) {
+  var t = new Date(); t.setDate(t.getDate() + (off || 0));
+  var m = t.getMonth() + 1, dd = t.getDate();
+  return t.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (dd < 10 ? '0' + dd : dd);
+}
+var D = dstr(-5);   /* العرض اتعمل قبل ٥ أيام وصلاحيته ٣٠ يوم — لسه ساري */
+
 /* دفتر بضاعة: صنف من غير ضريبة عشان الأرقام تبان من غير ضرائب */
 function book() {
-  var b = Q.emptyBook('2026-12-01');
+  var b = Q.emptyBook(D);
   b.items.push({ id: 'i1', name: 'حديد', unit: 'طن', buy: 50, price: 20, tax: false });
   b.items.push({ id: 'i2', name: 'مسامير', unit: 'كجم', buy: 50, price: 20, tax: false });
   b.partners.push({ id: 'sup', kind: 'supplier', name: 'مورد' });
@@ -24,14 +32,14 @@ function book() {
   return b;
 }
 function withStock(b, qty) {
-  var po = ok(GM.createPO(b, { partnerId: 'sup', date: '2026-12-01', lines: [{ itemId: 'i1', qty: qty, price: 50 }, { itemId: 'i2', qty: qty, price: 50 }] }));
-  ok(GM.receivePO(b, po.id, { date: '2026-12-01' }));
+  var po = ok(GM.createPO(b, { partnerId: 'sup', date: D, lines: [{ itemId: 'i1', qty: qty, price: 50 }, { itemId: 'i2', qty: qty, price: 50 }] }));
+  ok(GM.receivePO(b, po.id, { date: D }));
   return b;
 }
 function quote(b, lines, extra) {
-  var r = ok(Q.createQuote(b, Object.assign({ partnerId: 'cus', date: '2026-12-01', validDays: 30, lines: lines }, extra || {})));
-  var nb = ok(Q.sendQuote(r.book, r.ok.id, { asOf: '2026-12-01' })).book;
-  nb = ok(Q.acceptQuote(nb, r.ok.id, { asOf: '2026-12-01' })).book;
+  var r = ok(Q.createQuote(b, Object.assign({ partnerId: 'cus', date: D, validDays: 30, lines: lines }, extra || {})));
+  var nb = ok(Q.sendQuote(r.book, r.ok.id, { asOf: D })).book;
+  nb = ok(Q.acceptQuote(nb, r.ok.id, { asOf: D })).book;
   return { book: nb, id: r.ok.id, no: r.ok.no };
 }
 function soOf(b) { return b.docs.filter(function (d) { return d.kind === 'sale'; }).slice(-1)[0]; }
